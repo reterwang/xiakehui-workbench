@@ -1,0 +1,133 @@
+# Agentic git 变更日志
+
+本文件记录本仓库每一次需求的完整 PDCA 过程。格式规范见根目录 `AGENTS.md` §6。
+最新批次在最上方。
+
+---
+
+## 0001 第1批－上游代码本地化与 Agentic git 协作规范落地（仓库初始化＋文档，2026-11-01）
+
+### Plan（计划）
+
+**需求**：
+
+1. 将 `Tencent/WeKnora` 最新 `main` 分支代码拉取到本地，形成可独立管理的本地 git 仓库。
+2. 仓库为**纯本地管理**：不配置远程仓库，不向上游推送。拉取过程中若因未配置账号无法直连，改用归档包下载方式。
+3. 在仓库根目录落地 `AGENTS.md`，把 `PLAN → DO → CHECK → ACT` 四阶段开发流程写成强制契约。
+4. 其中 **Plan 阶段参照 `grill-me` 的方法论**：Agent 反向追问用户、一次只问一个问题、每问附推荐答案、能查代码的不问用户、深度优先走完决策树。
+5. Do / Check / Act 三个阶段按最小可用原则规范化，不引入额外流程负担。
+6. Agentic git 记录规范：**一批需求 = 一个批次号 = 一次提交**，记录为中文，格式固定为 Plan / Do / Check / Act 四段。
+7. `AGENTS.md` 只承载流程契约、格式规范与批次索引，历史正文落到 `docs/agentic-git/CHANGELOG.md`，避免单文件膨胀。
+8. 提交检查点：每批需求完成后必须询问用户是否执行 git 提交；用户可延后，延后时多个小需求合并为一个大批次，只做一次提交。
+9. 提交身份固定为 `huangrongzheng <huangrongzheng@zhuanzhuan.com>`。
+
+**明确不做（Out of scope）**：
+
+- 不改动 WeKnora 任何业务代码、配置、依赖。
+- 不构建、不运行、不部署 WeKnora 服务。
+- 不配置任何远程仓库，不做 GitHub fork 或 PR。
+
+### Do（执行）
+
+#### 1. 代码拉取
+
+- 首次尝试 `git clone https://github.com/Tencent/WeKnora.git`，被当前网络代理拦截，返回 `fatal: unable to access ...: CONNECT tunnel failed, response 502`。
+- 诊断通道后确认 `github.com`、`codeload.github.com` 均不可直连（直连与走代理均失败），`ghfast.top` 与 `cdn.jsdelivr.net` 可用。
+- 改用归档包下载：
+
+```bash
+curl -L -o weknora-src.zip \
+  "https://ghfast.top/https://github.com/Tencent/WeKnora/archive/refs/heads/main.zip"
+```
+
+- 下载结果：HTTP `200`，`121,328,989` 字节，耗时 `68.8` 秒。
+- 解压后目录由 `WeKnora-main` 重命名为 `WeKnora`，归档包保留在 `C:\WeKnoRA\weknora-src.zip` 备查。
+
+#### 2. 本地仓库初始化
+
+- 在 `C:\WeKnoRA\WeKnora` 执行 `git init -b main`，仓库无任何 remote。
+- 仓库级配置（不触碰全局配置）：
+
+```bash
+git config user.name  "huangrongzheng"
+git config user.email "huangrongzheng@zhuanzhuan.com"
+git config core.quotepath false
+git config core.autocrlf false
+```
+
+#### 3. 协作规范落地
+
+- 新增根目录 `AGENTS.md`，共 12 节：仓库性质、PLAN→DO→CHECK→ACT 主流程、Plan 的 grill-me 六原则与七类分支、Do 的五条编码纪律、Check 的三条要求与本项目真实命令、Act 的记录格式与写作要求、提交检查点与延后合并规则、批次编号规则、批次索引、上游同步方式、工具链、自检清单。
+- 新增 `docs/agentic-git/CHANGELOG.md`，承载批次正文。
+- 明确 `cli/AGENTS.md` 的作用域仅限 `cli/` 目录，本文件不覆盖它。
+- 明确上游文件默认只读、不删除，删除需"列清单 → dry-run → 明确确认"三步。
+
+#### 4. 检查命令改为本项目真实工具链
+
+- 参照 `Makefile` 与 `frontend/package.json` 实际内容，Check 阶段命令确定为：`make fmt`、`make lint`、`go vet ./...`、`go test ./...`、`make test`，前端为 `npm run type-check`、`npm run test`、`npm run check-i18n`。
+- 未直接套用 Java / Vue 项目的 `node tests/xxx.test.js`、`mvn package` 等命令。
+
+#### 5. 处理 `.gitignore` 导致的上游文件漏纳入
+
+- 提交前检查发现上游 `.gitignore` 首行为 `.*`（忽略全部隐藏文件），仅放行 `.env.example`、`.gitignore`、`.github/`。上游项目中这些文件早已是跟踪状态，故不受影响；本地重新 `git init` 后它们是未跟踪文件，会被直接挡在门外。
+- 受影响的上游文件共 10 个：`.air.toml`、`.dockerignore`、`.env.lite.example`、`.gitattributes`、`.golangci.yml`、`docreader/.pylintrc`、`frontend/.dockerignore`、`helm/.helmignore`、`internal/infrastructure/docparser/anydoc/testdata/upstream/.gitattributes`、`packages/.gitkeep`。
+- 处理方式：**不改 `.gitignore`**（上游文件只读原则），对上述 10 个文件逐个 `git add -f` 强制纳入。
+- 该问题已回写至 `AGENTS.md` §1 约束，提示后续 Agent 新增隐藏文件时需注意同样陷阱。
+
+### Check（验证）
+
+1. 归档包下载返回 HTTP `200`，大小 `121,328,989` 字节，`sha256` 为 `7e6b7c4f11edfa892317bf238df770fb5daf1ddb63c51981305847c988a1a95c`。
+2. 镜像完整性交叉校验：用 jsDelivr（直读 GitHub 源站 CDN）取同名文件比对 `sha256`，三个文件完全一致：
+
+   | 文件 | 本地 sha256 | jsDelivr sha256 | 结论 |
+   | --- | --- | --- | --- |
+   | `VERSION` | `9d8c94f1ad3ea96b1e2ac4914fda4cb93c76b4a3e0d8cc6dd8976d6c0b227d15` | 同左 | 一致 |
+   | `go.mod` | `163d3a908cfc456e42904100598fe5f97b325209686cddc41e830c1c420a3c9f` | 同左 | 一致 |
+   | `README.md` | `426470c33e9f3feab35cda0852214f96366f0d1b2bb9846587566d00bcc53a28` | 同左 | 一致 |
+
+3. `cat VERSION` 返回 `0.9.0`，与上游最新发布版本 `v0.9.0`（2026-10-29）一致。
+4. 解压后上游源码文件共 `5998` 个，加入本批 2 个文档后共 `6000` 个；仓库目录体积约 `180M`。
+5. 顶层目录与上游一致，包含 `internal`、`frontend`、`cli`、`docs`、`migrations`、`deploy`、`helm`、`miniprogram` 等 40 余项。
+6. 根目录原本**不存在** `AGENTS.md`，仅有 `cli/AGENTS.md`，本批新增不产生覆盖冲突。
+7. `git remote -v` 输出为空，确认无远程仓库，符合"纯本地管理"要求。
+8. `git config --local --list` 确认 `user.name`、`user.email`、`core.quotepath`、`core.autocrlf` 四项已生效。
+9. `git status --short` 显示 44 个未跟踪顶层条目（目录按顶层折叠），即全部上游代码待首次入库，无意外忽略项。
+10. `git status --ignored=matching` 检出 10 个被 `.gitignore` 误排除的上游配置文件，已按 Do §5 逐个 `git add -f` 纳入；`git ls-tree -r HEAD` 统计跟踪文件数与磁盘文件数一致。
+11. 本批文档全部 UTF-8 编码、中文直写，未使用 GBK、GB2312 或 `\uXXXX` 转义；`grep -nE '\\u[0-9a-fA-F]{4}'` 无真实转义命中。
+12. 未安装 Go / Node 工具链，故本批未执行 `go test`、`npm run type-check`；本批无代码改动，不涉及编译与测试。
+
+### Act（总结）
+
+**变更摘要**：
+
+| 文件 | 变更 |
+| --- | --- |
+| `AGENTS.md` | 新增。仓库级 AI 协作契约：PDCA 四阶段定义、Plan 的 grill-me 执行原则、Do/Check 纪律、Agentic git 记录格式、提交检查点与延后合并规则、批次编号、批次索引、上游同步方式。 |
+| `docs/agentic-git/CHANGELOG.md` | 新增。批次记录正文载体，本批为第 0001 条。 |
+| 其余 6000 余文件 | 上游 `Tencent/WeKnora` v0.9.0 源码原样导入，未做任何修改。 |
+
+**发布边界**：
+
+- 本批为仓库初始化，不含任何 WeKnora 功能改动、配置改动或依赖调整。
+- 未构建镜像、未启动服务、未连接数据库、未访问任何线上环境。
+- 仓库无 remote，不存在推送行为。
+- 归档包 `C:\WeKnoRA\weknora-src.zip` 保留为基线凭据，可随时重新解压比对。
+
+**回滚方式**：
+
+本批为仓库首次入库，回滚等价于清空本地仓库：
+
+```bash
+# 仅回滚本批新增的两个文档
+git restore --staged AGENTS.md docs/agentic-git/CHANGELOG.md 2>/dev/null
+rm -f AGENTS.md docs/agentic-git/CHANGELOG.md
+
+# 彻底重建（保留已下载的归档包）
+rm -rf C:/WeKnoRA/WeKnora
+```
+
+---
+
+## 批次索引同步
+
+新增批次后，需同步更新 `AGENTS.md` §9 的批次索引表。
