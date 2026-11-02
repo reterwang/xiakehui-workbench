@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { productionAPI, type ProductionDocument } from '@/api/production'
+import { folderMetadata } from './folder'
+
+const emit = defineEmits<{ imported: [] }>()
+const dialog = ref<HTMLDialogElement>()
+type Row = { path: string; document?: Partial<ProductionDocument>; type?: string; domain?: string; status: string; error: string }
+const rows = ref<Row[]>([]), busy = ref(false)
+const pending = computed(() => rows.value.filter(r => r.document && r.status === '待导入'))
+const message = ref('')
+const failure = (e: unknown) => {
+  const err = e as { response?: { data?: { message?: string } }; message?: string }
+  return err.response?.data?.message || err.message || '操作失败'
+}
+async function choose(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  rows.value = []; message.value = ''; busy.value = true
+  try {
+    for (const file of files.sort((a, b) => a.webkitRelativePath.localeCompare(b.webkitRelativePath))) {
+      const row: Row = { path: file.webkitRelativePath, status: '待导入', error: '' }
+      try {
+        const metadata = folderMetadata(row.path)
+        row.type = metadata.document_type; row.domain = metadata.domain
+        if (file.size > 120000) throw new Error('超过 120 KB')
+        const body = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+        if (!body.trim()) throw new Error('正文为空')
+        row.document = { ...metadata, body }
+      } catch (e) { row.status = '已跳过'; row.error = failure(e) }
+      rows.value.push(row)
+    }
+    if (!files.length) message.value = '未读取到文件，请重新选择文件夹。'
+  } finally { busy.value = false }
+}
+async function run() {
+  busy.value = true; message.value = ''
+  try {
+    for (const row of pending.value) {
+      try { await productionAPI.import(row.document!); row.status = '已导入'; row.document = undefined }
+      catch (e) { row.status = '失败'; row.error = failure(e) }
+    }
+    message.value = `已导入 ${rows.value.filter(r => r.status === '已导入').length} 份，失败 ${rows.value.filter(r => r.status === '失败').length} 份，跳过 ${rows.value.filter(r => r.status === '已跳过').length} 份。`
+    emit('imported')
+  } finally { busy.value = false }
+}
+function retry() {
+  rows.value.filter(r => r.status === '失败').forEach(r => { r.status = '待导入'; r.error = '' })
+  run()
+}
+</script>
+
+<template>
+  <button type="button" class="button" @click="dialog?.showModal()">导入文件夹</button>
+  <dialog ref="dialog" @cancel="busy && $event.preventDefault()">
+    <h2>导入文件夹</h2>
+    <p>请选择资料类型文件夹，例如“04-会议纪要”。自动读取所有子目录中的文件，以第二层目录作为业务领域，保留完整来源目录。</p>
+    <p>仅支持 UTF-8 Markdown／文本，每份最大 120 KB。此操作读取本次选择的文件，不会持续监听本地目录；再次选择会重新导入。</p>
+    <input aria-label="选择资料类型文件夹" type="file" webkitdirectory multiple :disabled="busy" @change="choose" />
+    <p v-if="rows.length">共 {{ rows.length }} 个文件，{{ pending.length }} 个待导入。请核对识别结果。</p>
+    <div class="preview"><table v-if="rows.length"><thead><tr><th>文件路径</th><th>资料类型</th><th>业务领域</th><th>状态</th></tr></thead><tbody><tr v-for="row in rows" :key="row.path"><td>{{ row.path }}</td><td>{{ row.type }}</td><td>{{ row.domain }}</td><td>{{ row.status }}<span v-if="row.error">：{{ row.error }}</span></td></tr></tbody></table></div>
+    <p role="status">{{ busy ? '正在处理，请稍候…' : message }}</p>
+    <footer><button class="button" :disabled="busy" @click="dialog?.close()">关闭</button><button v-if="rows.some(r => r.status === '失败')" class="button" :disabled="busy" @click="retry">重试失败项</button><button class="button primary" :disabled="busy || !pending.length" @click="run">确认导入 {{ pending.length }} 份</button></footer>
+  </dialog>
+</template>
+
+<style scoped>
+.button{border:1px solid #d9e2da;background:white;border-radius:6px;padding:9px 14px;color:#284637;cursor:pointer}.button.primary{background:#078265;color:white;border-color:#078265}.button:disabled{opacity:.5;cursor:default}
+dialog{width:min(960px,94vw);max-height:90vh;overflow:auto;border:1px solid #d9e2da;border-radius:12px;padding:24px;color:#284637}dialog::backdrop{background:#172b255c}h2{font-size:20px}p{font-size:13px;line-height:1.8;margin:14px 0}.preview{max-height:45vh;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}td,th{padding:10px;border-bottom:1px solid #d9e2da;overflow-wrap:anywhere}td:first-child{max-width:380px}footer{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+</style>

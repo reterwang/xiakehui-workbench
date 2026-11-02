@@ -5,6 +5,7 @@ import { listModels, type ModelConfig } from '@/api/model'
 import { productionAPI, type ProductionDetail, type ProductionDocument, type ProductionTag, type ProductionUnit } from '@/api/production'
 import { useAuthStore } from '@/stores/auth'
 import { downloadText, mergeUnits, splitUnit, unitText } from './units'
+import FolderImport from './FolderImport.vue'
 
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const tab = ref('sources'), query = ref(''), documents = ref<ProductionDocument[]>([])
@@ -203,7 +204,7 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(timer); 
   <main class="production-workbench">
     <header class="page-header">
       <div><div class="eyebrow">KNOWLEDGE PRODUCTION</div><h1>知识生产工作台 <span>初版</span></h1><p>保留资料原貌，让每一段知识都有上下文、有属性、有来源。</p></div>
-      <div class="header-actions"><button class="button" :disabled="saving" @click="refresh">刷新</button><button v-if="canEdit" class="button primary" @click="importDialog?.showModal()">＋ 导入资料</button></div>
+      <div class="header-actions"><FolderImport v-if="canEdit" @imported="refresh" /><button class="button" :disabled="saving" @click="refresh">刷新</button><button v-if="canEdit" class="button primary" @click="importDialog?.showModal()">＋ 导入资料</button></div>
     </header>
     <div class="pipeline" aria-label="生产流程"><span>01 <b>清洗资料</b></span><i>→</i><span>02 <b>内容单元</b></span><i>→</i><span>03 <b>语义打标</b></span><i>→</i><span>04 <b>通用成果</b></span><small>后续接入 Wiki，再审核发布</small></div>
     <div v-if="error" class="banner danger" role="alert">{{ error }}<button aria-label="关闭错误提示" @click="error = ''">×</button></div>
