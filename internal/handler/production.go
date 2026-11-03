@@ -84,15 +84,16 @@ func (h *ProductionHandler) Review(c *gin.Context) {
 func (h *ProductionHandler) UpdateTag(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16000)
 	var input struct {
-		Name       string `json:"name"`
-		Definition string `json:"definition"`
-		Example    string `json:"example"`
+		Name       string               `json:"name"`
+		Definition string               `json:"definition"`
+		Example    string               `json:"example"`
+		GoodCases  production.GoodCases `json:"good_cases"`
 	}
 	if c.ShouldBindJSON(&input) != nil {
 		productionResponse(c, nil, production.ErrInvalid)
 		return
 	}
-	productionResponse(c, true, h.service.UpdateTag(c.Request.Context(), c.Param("id"), input.Name, input.Definition, input.Example))
+	productionResponse(c, true, h.service.UpdateTag(c.Request.Context(), c.Param("id"), input.Name, input.Definition, input.Example, input.GoodCases))
 }
 func (h *ProductionHandler) Edit(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2000000)

@@ -119,6 +119,9 @@ func setup(t *testing.T) (*Service, *testQueue, *testChat) {
 	migration, err := os.ReadFile("../../migrations/sqlite/000053_production_libraries.up.sql")
 	require.NoError(t, err)
 	require.NoError(t, db.Exec(string(migration)).Error)
+	goodCases, err := os.ReadFile("../../migrations/sqlite/000054_production_tag_good_cases.up.sql")
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(string(goodCases)).Error)
 	q, m := &testQueue{}, &testChat{}
 	return NewService(db, &testModels{chat: m}, q), q, m
 }
@@ -159,6 +162,9 @@ func TestProductionRoundTripAndIsolation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", detail.Runs[0].Status)
 	require.NotEmpty(t, detail.Units)
+	for _, tag := range detail.Dictionary {
+		require.Len(t, tag.GoodCases, 3, "run snapshot keeps the three goodcases")
+	}
 	var joined strings.Builder
 	for _, u := range detail.Units {
 		for _, b := range detail.Blocks[u.Start-1 : u.End] {
@@ -181,6 +187,17 @@ func TestProductionRoundTripAndIsolation(t *testing.T) {
 	tags, err := s.Tags(ctx)
 	require.NoError(t, err)
 	require.Len(t, tags, 4)
+	for _, tag := range tags {
+		if tag.Status != "active" {
+			continue
+		}
+		require.Len(t, tag.GoodCases, 3, tag.Key)
+		for _, item := range tag.GoodCases {
+			require.NotEmpty(t, item.Text)
+			require.NotEmpty(t, item.SourceTitle)
+			require.NotEmpty(t, item.Why)
+		}
+	}
 	other := types.WithCaller(caller(1, "bob"), types.Caller{TenantID: 1, UserID: "bob", Role: types.TenantRoleContributor})
 	otherTags, e := s.Tags(other)
 	require.NoError(t, e)
@@ -198,6 +215,9 @@ func TestProductionRoundTripAndIsolation(t *testing.T) {
 	require.ErrorIs(t, s.ReviewTag(other, candidate.ID, "active", "越权", "Another", "示例"), ErrForbidden)
 	require.NoError(t, s.db.First(&candidate, "id = ?", candidate.ID).Error)
 	require.Equal(t, "active", candidate.Status)
+	require.Len(t, candidate.GoodCases, 1)
+	require.Equal(t, "先 A 后 B", candidate.GoodCases[0].Text)
+	require.Equal(t, "候选批准", candidate.GoodCases[0].SourceTitle)
 	require.Error(t, s.ReviewTag(ctx, candidate.ID, "rejected", "重复审核", "", ""))
 	merged := Tag{ID: "merge-candidate", TenantID: 1, Key: "candidate_merge", Name: "概念别名", Definition: "定义", Status: "candidate", RunID: r.ID}
 	require.NoError(t, s.db.Create(&merged).Error)
@@ -207,10 +227,28 @@ func TestProductionRoundTripAndIsolation(t *testing.T) {
 	detail, err = s.Detail(ctx, d.ID, r.ID)
 	require.NoError(t, err)
 	require.Len(t, detail.Dictionary, 3, "old run keeps dictionary snapshot")
-	require.NoError(t, s.UpdateTag(ctx, detail.Dictionary[0].ID, "新名称", "经过样本校验的定义", "正向示例"))
+	updatedCases := GoodCases{
+		{Text: "新的示例 A", SourceTitle: "飞书知识库", SourceSection: "业务介绍", SourceURL: "https://example.com/wiki", Why: "解释业务概念"},
+		{Text: "新的示例 B", SourceTitle: "飞书知识库", SourceSection: "业务介绍", Why: "区分相近概念"},
+		{Text: "新的示例 C", SourceTitle: "飞书知识库", SourceSection: "业务介绍", Why: "说明边界"},
+	}
+	require.ErrorIs(t, s.UpdateTag(ctx, detail.Dictionary[0].ID, "新名称", "经过样本校验的定义", "", nil), ErrInvalid)
+	require.ErrorIs(t, s.UpdateTag(ctx, detail.Dictionary[0].ID, "新名称", "经过样本校验的定义", "", append(updatedCases, GoodCase{Text: "第四条", SourceTitle: "来源", Why: "理由"})), ErrInvalid)
+	require.NoError(t, s.UpdateTag(ctx, detail.Dictionary[0].ID, "新名称", "经过样本校验的定义", "", updatedCases))
 	unchanged, e := s.Detail(ctx, d.ID, r.ID)
 	require.NoError(t, e)
 	require.NotEqual(t, "新名称", unchanged.Dictionary[0].Name)
+	fresh, e := s.Tags(ctx)
+	require.NoError(t, e)
+	updated := false
+	for _, tag := range fresh {
+		if tag.ID == detail.Dictionary[0].ID {
+			updated = true
+			require.Equal(t, "新名称", tag.Name)
+			require.Len(t, tag.GoodCases, 3)
+		}
+	}
+	require.True(t, updated)
 	units := detail.Units
 	units[0].Tags = []string{"Experience"}
 	require.NoError(t, s.SaveEdits(ctx, r.ID, 0, units))
@@ -226,6 +264,34 @@ func TestProductionRoundTripAndIsolation(t *testing.T) {
 	units[0].Start = 2
 	require.ErrorIs(t, s.SaveEdits(ctx, r.ID, 1, units), ErrInvalid)
 }
+func TestLegacySeedGoodCasesBackfillOnlyWhenUntouched(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := caller(1, "alice")
+	legacy := legacySeedTags["Concept"]
+	require.NoError(t, s.db.Exec(
+		"INSERT INTO production_tags (id, tenant_id, key, name, definition, example, good_cases, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		"legacy-concept", 1, "Concept", "业务概念", legacy.Definition, legacy.Example, "", "active",
+	).Error)
+	_, err := s.Tags(ctx)
+	require.NoError(t, err)
+	var updated Tag
+	require.NoError(t, s.db.First(&updated, "id = ?", "legacy-concept").Error)
+	require.Len(t, updated.GoodCases, 3)
+	require.NotEqual(t, legacy.Definition, updated.Definition)
+
+	edited := legacySeedTags["Rule"]
+	require.NoError(t, s.db.Exec(
+		"INSERT INTO production_tags (id, tenant_id, key, name, definition, example, good_cases, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		"edited-rule", 2, "Rule", "业务规则", "管理员已经改写的定义。", edited.Example, "", "active",
+	).Error)
+	_, err = s.Tags(caller(2, "bob"))
+	require.NoError(t, err)
+	var untouched Tag
+	require.NoError(t, s.db.First(&untouched, "id = ?", "edited-rule").Error)
+	require.Empty(t, untouched.GoodCases)
+	require.Equal(t, "管理员已经改写的定义。", untouched.Definition)
+}
+
 func TestInvalidModelOutputFailsWithoutExport(t *testing.T) {
 	s, q, m := setup(t)
 	ctx := caller(1, "alice")

@@ -2,7 +2,12 @@
 // It deliberately does not publish knowledge or generate Wiki pages.
 package production
 
-import "time"
+import (
+	"database/sql/driver"
+	"encoding/json"
+	"fmt"
+	"time"
+)
 
 const TaskType = "production:process"
 const ProtocolVersion = "production.v1"
@@ -30,6 +35,59 @@ type Document struct {
 
 func (Document) TableName() string { return "production_documents" }
 
+// GoodCase is a source-backed excerpt that explains one tag boundary. It is a
+// reference for the model, never a document that should be tagged by itself.
+type GoodCase struct {
+	Text          string `json:"text"`
+	SourceTitle   string `json:"source_title"`
+	SourceSection string `json:"source_section"`
+	SourceURL     string `json:"source_url"`
+	Why           string `json:"why"`
+}
+
+// GoodCases is persisted as JSON text so SQLite and PostgreSQL share one schema.
+type GoodCases []GoodCase
+
+func (g GoodCases) Value() (driver.Value, error) {
+	if g == nil {
+		return "[]", nil
+	}
+	data, err := json.Marshal(g)
+	if err != nil {
+		return nil, err
+	}
+	return string(data), nil
+}
+
+func (g *GoodCases) Scan(value any) error {
+	if g == nil {
+		return fmt.Errorf("无法读取正向示例")
+	}
+	var data []byte
+	switch v := value.(type) {
+	case nil:
+		*g = GoodCases{}
+		return nil
+	case string:
+		data = []byte(v)
+	case []byte:
+		data = v
+	default:
+		return fmt.Errorf("正向示例格式无效：%T", value)
+	}
+	if len(data) == 0 {
+		*g = GoodCases{}
+		return nil
+	}
+	if err := json.Unmarshal(data, g); err != nil {
+		return fmt.Errorf("正向示例格式无效：%w", err)
+	}
+	if *g == nil {
+		*g = GoodCases{}
+	}
+	return nil
+}
+
 type Tag struct {
 	ID          string    `json:"id" gorm:"primaryKey;size:36"`
 	TenantID    uint64    `json:"-" gorm:"uniqueIndex:production_tag_key"`
@@ -37,6 +95,7 @@ type Tag struct {
 	Name        string    `json:"name"`
 	Definition  string    `json:"definition" gorm:"type:text"`
 	Example     string    `json:"example" gorm:"type:text"`
+	GoodCases   GoodCases `json:"good_cases" gorm:"type:text"`
 	Status      string    `json:"status"`
 	Reason      string    `json:"reason" gorm:"type:text"`
 	RunID       string    `json:"run_id"`

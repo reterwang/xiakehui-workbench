@@ -104,18 +104,16 @@ func (s *Service) Tags(ctx context.Context) ([]Tag, error) {
 	if c.TenantID == 0 || c.UserID == "" {
 		return nil, invalid("需要登录")
 	}
-	seeds := []Tag{
-		{Key: "Concept", Name: "业务概念", Definition: "定义业务对象、术语及其含义、边界或关系。", Example: "示例：冻结期是指规则中约定的暂不允许操作的时间段。"},
-		{Key: "Rule", Name: "业务规则", Definition: "描述业务约束、条件、判定或执行规则；保留原文适用条件与是否已确认的表述，标签本身不表示规则已批准。", Example: "示例：当订单满足条件 A 时，按照文中规则进入状态 B。"},
-		{Key: "Experience", Name: "业务经验", Definition: "来自实践、复盘或观察的经验、建议与教训，不将个别经验提升为普遍规则。", Example: "示例：本次复盘发现，提前核对资料有助于减少返工。"},
-	}
+	seeds := seedTags()
 	for _, t := range seeds {
 		t.ID = uuid.NewString()
 		t.TenantID = c.TenantID
-		t.Status = "active"
 		if err := s.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "key"}}, DoNothing: true}).Create(&t).Error; err != nil {
 			return nil, err
 		}
+	}
+	if err := s.backfillSeedGoodCases(ctx, c.TenantID, seeds); err != nil {
+		return nil, err
 	}
 	items := []Tag{}
 	query := s.db.WithContext(ctx).Where("tenant_id = ?", c.TenantID)
@@ -124,11 +122,48 @@ func (s *Service) Tags(ctx context.Context) ([]Tag, error) {
 	}
 	err := query.Order("created_at ASC, key ASC").Find(&items).Error
 	for i, t := range items {
+		cases := t.GoodCases
+		if cases == nil {
+			cases = GoodCases{}
+		}
 		if t.Status == "active" {
-			items[i] = Tag{ID: t.ID, Key: t.Key, Name: t.Name, Definition: t.Definition, Example: t.Example, Status: t.Status, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+			items[i] = Tag{ID: t.ID, Key: t.Key, Name: t.Name, Definition: t.Definition, Example: t.Example, GoodCases: cases, Status: t.Status, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+		} else {
+			t.GoodCases = cases
+			items[i] = t
 		}
 	}
 	return items, err
+}
+
+// backfillSeedGoodCases upgrades only the original seed rows. Once an
+// administrator changes a definition or example, the row no longer matches and
+// is left untouched.
+func (s *Service) backfillSeedGoodCases(ctx context.Context, tenantID uint64, seeds []Tag) error {
+	for _, t := range seeds {
+		legacy, ok := legacySeedTags[t.Key]
+		if !ok {
+			continue
+		}
+		err := s.db.WithContext(ctx).Model(&Tag{}).Where(
+			"tenant_id = ? AND key = ? AND status = ? AND good_cases = ? AND definition = ? AND example = ?",
+			tenantID, t.Key, "active", "", legacy.Definition, legacy.Example,
+		).Updates(map[string]any{
+			"name":       t.Name,
+			"definition": t.Definition,
+			"example":    t.Example,
+			"good_cases": goodCasesJSON(t.GoodCases),
+		}).Error
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func goodCasesJSON(goodCases GoodCases) string {
+	data, _ := json.Marshal(goodCases)
+	return string(data)
 }
 
 func (s *Service) Detail(ctx context.Context, id, runID string) (*Detail, error) {
@@ -159,6 +194,11 @@ func (s *Service) Detail(ctx context.Context, id, runID string) (*Detail, error)
 	if r.Dictionary != "" {
 		if err = json.Unmarshal([]byte(r.Dictionary), &out.Dictionary); err != nil {
 			return nil, err
+		}
+		for i := range out.Dictionary {
+			if out.Dictionary[i].GoodCases == nil {
+				out.Dictionary[i].GoodCases = GoodCases{}
+			}
 		}
 	}
 	result := r.Result
@@ -313,6 +353,11 @@ func (s *Service) ReviewTag(ctx context.Context, id, decision, note, key, exampl
 			}
 			changes["key"] = key
 			changes["example"] = example
+			changes["good_cases"] = goodCasesJSON(GoodCases{{
+				Text:        example,
+				SourceTitle: "候选批准",
+				Why:         "候选批准时补充的正向示例；后续可在正式标签中完善来源与判定理由。",
+			}})
 		}
 		res := tx.Model(&Tag{}).Where("id = ? AND status = ?", id, "candidate").Updates(changes)
 		if res.Error != nil {
@@ -327,15 +372,24 @@ func (s *Service) ReviewTag(ctx context.Context, id, decision, note, key, exampl
 
 // Updating definitions affects only future dictionary snapshots. Stable keys
 // cannot be renamed, so previously exported labels keep their meaning/history.
-func (s *Service) UpdateTag(ctx context.Context, id, name, definition, example string) error {
+func (s *Service) UpdateTag(ctx context.Context, id, name, definition, example string, goodCases GoodCases) error {
 	if err := requireRole(ctx, types.TenantRoleAdmin); err != nil {
 		return err
 	}
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(definition) == "" || strings.TrimSpace(example) == "" || len(name) > 120 || len(definition) > 2000 || len(example) > 2000 {
-		return invalid("请填写名称、定义和正向示例，并控制在允许长度内")
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(definition) == "" || len(name) > 120 || len(definition) > 2000 {
+		return invalid("请填写名称和定义，并控制在允许长度内")
+	}
+	cases, err := normalizeGoodCases(goodCases, example)
+	if err != nil {
+		return invalid(err.Error())
 	}
 	c := types.CallerFromContext(ctx)
-	res := s.db.WithContext(ctx).Model(&Tag{}).Where("tenant_id = ? AND id = ? AND status = ?", c.TenantID, id, "active").Updates(map[string]any{"name": name, "definition": definition, "example": example})
+	res := s.db.WithContext(ctx).Model(&Tag{}).Where("tenant_id = ? AND id = ? AND status = ?", c.TenantID, id, "active").Updates(map[string]any{
+		"name":       name,
+		"definition": definition,
+		"example":    cases[0].Text,
+		"good_cases": goodCasesJSON(cases),
+	})
 	if res.Error != nil {
 		return res.Error
 	}
@@ -343,6 +397,40 @@ func (s *Service) UpdateTag(ctx context.Context, id, name, definition, example s
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+// normalizeGoodCases enforces one to three source-backed examples. The legacy
+// example field is accepted as a one-item fallback for older callers.
+func normalizeGoodCases(goodCases GoodCases, fallback string) (GoodCases, error) {
+	if len(goodCases) == 0 {
+		text := strings.TrimSpace(fallback)
+		if text == "" {
+			return nil, fmt.Errorf("请至少提供一条正向示例")
+		}
+		goodCases = GoodCases{{Text: text, SourceTitle: "管理员维护", Why: "管理员维护的正向示例。"}}
+	}
+	if len(goodCases) > 3 {
+		return nil, fmt.Errorf("每个标签最多保留三条正向示例")
+	}
+	out := make(GoodCases, 0, len(goodCases))
+	for _, item := range goodCases {
+		item.Text = strings.TrimSpace(item.Text)
+		item.SourceTitle = strings.TrimSpace(item.SourceTitle)
+		item.SourceSection = strings.TrimSpace(item.SourceSection)
+		item.SourceURL = strings.TrimSpace(item.SourceURL)
+		item.Why = strings.TrimSpace(item.Why)
+		if item.Text == "" || item.SourceTitle == "" || item.Why == "" {
+			return nil, fmt.Errorf("每条正向示例都需要原文片段、来源文档和判定理由")
+		}
+		if len(item.Text) > 2000 || len(item.Why) > 1000 || len(item.SourceTitle) > 300 || len(item.SourceSection) > 300 || len(item.SourceURL) > 2000 {
+			return nil, fmt.Errorf("正向示例的原文、来源或判定理由过长")
+		}
+		if item.SourceURL != "" && !strings.HasPrefix(item.SourceURL, "https://") && !strings.HasPrefix(item.SourceURL, "http://") {
+			return nil, fmt.Errorf("正向示例来源链接须为 http 或 https 地址")
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }
 
 func (s *Service) Export(ctx context.Context, documentID, runID string) (map[string]any, error) {

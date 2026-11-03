@@ -10,12 +10,15 @@ export interface ProductionBlock {
   id: number; start_byte: number; end_byte: number; chapter: string; text: string;
 }
 export interface ProductionCandidate { name: string; definition: string; reason: string }
+export interface ProductionGoodCase {
+  text: string; source_title: string; source_section: string; source_url: string; why: string;
+}
 export interface ProductionUnit {
   id: string; start_block: number; end_block: number; tags: string[];
   candidates: ProductionCandidate[];
 }
 export interface ProductionTag {
-  id: string; key: string; name: string; definition: string; example: string;
+  id: string; key: string; name: string; definition: string; example: string; good_cases: ProductionGoodCase[];
   status: 'active' | 'candidate' | 'rejected' | 'merged'; reason: string; run_id: string;
   unit_id: string; evidence: string; source_title: string; reviewer: string; review_note: string; created_at: string;
 }
@@ -44,7 +47,7 @@ export const productionAPI = {
   detail: (id: string, runId = '') => data(get<{ success: boolean; data: ProductionDetail }>(`${base}/documents/${id}`, { params: { run_id: runId } })),
   start: (id: string, modelId: string) => data(post<{ success: boolean; data: ProductionRun }>(`${base}/documents/${id}/runs`, { model_id: modelId })),
   tags: () => data(get<{ success: boolean; data: ProductionTag[] }>(`${base}/tags`)),
-  updateTag: (id: string, name: string, definition: string, example: string) => data(put<{ success: boolean; data: boolean }>(`${base}/tags/${id}`, { name, definition, example })),
+  updateTag: (id: string, name: string, definition: string, goodCases: ProductionGoodCase[]) => data(put<{ success: boolean; data: boolean }>(`${base}/tags/${id}`, { name, definition, good_cases: goodCases })),
   review: (id: string, decision: string, note: string, key: string, example: string) => data(post<{ success: boolean; data: boolean }>(`${base}/tags/${id}/review`, { decision, note, key, example })),
   edit: (id: string, revision: number, units: ProductionUnit[]) => data(put<{ success: boolean; data: boolean }>(`${base}/runs/${id}/units`, { revision, units })),
   export: (id: string, runId: string) => data(get<{ success: boolean; data: Record<string, unknown> }>(`${base}/documents/${id}/export`, { params: { run_id: runId } })),
