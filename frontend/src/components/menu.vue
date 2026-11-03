@@ -458,7 +458,9 @@ const isMenuItemActive = (itemPath: string): boolean => {
                 currentRoute === 'knowledgeBaseDetail' ||
                 currentRoute === 'knowledgeBaseSettings';
         case 'production':
-            return currentRoute === 'knowledgeProduction';
+            return currentRoute === 'knowledgeProduction' ||
+                currentRoute === 'productionLibraryDetail' ||
+                currentRoute === 'productionWorkbench';
         case 'agents':
             return currentRoute === 'agentList';
         case 'toolbox':
@@ -1149,7 +1151,9 @@ const getIcon = (path: string) => {
     const kbActiveState = getIconActiveState('knowledge-bases');
     const creatChatActiveState = getIconActiveState('creatChat');
     const settingsActiveState = getIconActiveState('settings');
-    const productionActiveState = route.name === 'knowledgeProduction';
+    const productionActiveState = route.name === 'knowledgeProduction' ||
+        route.name === 'productionLibraryDetail' ||
+        route.name === 'productionWorkbench';
     const agentsActiveState = route.name === 'agentList';
     const artifactsActiveState = route.name === 'artifactLibrary';
     const organizationsActiveState = route.name === 'organizationList';

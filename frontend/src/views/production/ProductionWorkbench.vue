@@ -2,16 +2,17 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { listModels, type ModelConfig } from '@/api/model'
-import { productionAPI, type ProductionDetail, type ProductionDocument, type ProductionGoodCase, type ProductionTag, type ProductionUnit } from '@/api/production'
+import { productionAPI, type ProductionDetail, type ProductionDocument, type ProductionGoodCase, type ProductionLibrary, type ProductionTag, type ProductionUnit } from '@/api/production'
 import { useAuthStore } from '@/stores/auth'
 import { downloadText, mergeUnits, splitUnit, unitText } from './units'
 import FolderImport from './FolderImport.vue'
 import { markdownResult } from './export'
+import { setProductionFlash, takeProductionFlash } from './navigation'
 
-const props = defineProps<{ libraryId: string; libraryName: string }>()
-const emit = defineEmits<{ back: [] }>()
+const props = defineProps<{ libraryId: string; documentId: string }>()
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
-const tab = ref('sources'), query = ref(''), documents = ref<ProductionDocument[]>([])
+const libraries = ref<ProductionLibrary[]>([])
+const tab = ref(['sources', 'dictionary', 'candidates', 'tasks'].includes(String(route.query.tab)) ? String(route.query.tab) : 'sources'), query = ref(''), documents = ref<ProductionDocument[]>([])
 const tags = ref<ProductionTag[]>([]), models = ref<ModelConfig[]>([]), modelId = ref('')
 const detail = ref<ProductionDetail>(), selectedId = ref(''), runId = ref(''), selectedUnit = ref(0)
 const units = ref<ProductionUnit[]>([]), dirty = ref(false), saving = ref(false), loading = ref(true)
@@ -33,6 +34,8 @@ const busy = computed(() => detail.value?.runs.some(r => ['queued', 'running'].i
 const canEdit = computed(() => auth.hasRole('contributor'))
 const canReview = computed(() => auth.hasRole('admin'))
 const current = computed(() => units.value[selectedUnit.value])
+const libraryName = computed(() => libraries.value.find(l => l.id === props.libraryId)?.name || '')
+const documentTitle = computed(() => detail.value?.document.title || '资料')
 const stateLabel: Record<string, string> = { queued: '等待处理', running: '生产中', succeeded: '生产完成', failed: '处理失败' }
 const date = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 const modelOptions = computed(() => models.value.map(m => ({ label: m.display_name || m.name, value: m.id })))
@@ -58,13 +61,24 @@ async function loadDetail(id: string, requestedRun = '') {
   if (!modelId.value) modelId.value = result.runs[0]?.model_id || models.value[0]?.id || ''
 }
 function mayLeave() { if (folderImporting.value) return false; return !dirty.value || window.confirm('有尚未保存的标注调整，是否放弃这些调整？') }
-async function selectDocument(id: string) {
+function setTab(value: string) {
+  tab.value = value
+  const next = { ...route.query }
+  if (value === 'sources') delete next.tab
+  else next.tab = value
+  router.replace({ name: 'productionWorkbench', params: { libraryId: props.libraryId, documentId: props.documentId }, query: next })
+}
+async function selectDocument(id: string, nextTab = 'sources') {
+  if (id === props.documentId || !mayLeave()) return
+  await router.push({ name: 'productionWorkbench', params: { libraryId: props.libraryId, documentId: id }, query: nextTab === 'sources' ? {} : { tab: nextTab } })
+}
+async function goLibraryDetail() {
   if (!mayLeave()) return
-  await action(async () => {
-    await loadDetail(id)
-    await router.replace({ query: { ...route.query, document: id } })
-    tab.value = 'sources'
-  })
+  await router.push({ name: 'productionLibraryDetail', params: { libraryId: props.libraryId } })
+}
+async function goLibraryList() {
+  if (!mayLeave()) return
+  await router.push({ name: 'knowledgeProduction' })
 }
 async function selectRun(value: string | number) {
   const next = String(value)
@@ -82,11 +96,9 @@ async function refresh() {
 async function importDocument() {
   await action(async () => {
     const source = await productionAPI.import({ ...form, library_id: props.libraryId })
-    documents.value = await productionAPI.list(props.libraryId)
-    await loadDetail(source.id)
     importDialog.value?.close(); Object.assign(form, emptyForm())
-    await router.replace({ query: { ...route.query, document: source.id } })
-    tab.value = 'sources'; notice.value = '资料已保存。选择模型后即可开始生产。'
+    setProductionFlash('资料已保存。选择模型后即可开始生产。')
+    await router.push({ name: 'productionWorkbench', params: { libraryId: props.libraryId, documentId: source.id }, query: {} })
   })
 }
 async function readFile(event: Event) {
@@ -201,25 +213,28 @@ function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value || folderImpor
 onBeforeRouteLeave(() => mayLeave())
 watch(() => auth.effectiveTenantId, () => {
   requestVersion++; selectedId.value = ''; runId.value = ''; detail.value = undefined
-  units.value = []; documents.value = []; tags.value = []; models.value = []; dirty.value = false; modelId.value = ''
+  units.value = []; documents.value = []; tags.value = []; models.value = []; libraries.value = []; dirty.value = false; modelId.value = ''
   importDialog.value?.close(); reviewDialog.value?.close(); dictionaryDialog.value?.close()
   Object.assign(form, emptyForm()); error.value = ''; notice.value = ''
   action(async () => {
-    const [sources, dictionary, availableModels] = await Promise.all([productionAPI.list(props.libraryId), productionAPI.tags(), listModels('KnowledgeQA')])
-    documents.value = sources; tags.value = dictionary; models.value = availableModels; modelId.value = availableModels[0]?.id || ''
+    const [sources, dictionary, availableModels, availableLibraries] = await Promise.all([productionAPI.list(props.libraryId), productionAPI.tags(), listModels('KnowledgeQA'), productionAPI.libraries().catch(() => [] as ProductionLibrary[])])
+    documents.value = sources; tags.value = dictionary; models.value = availableModels; libraries.value = availableLibraries; modelId.value = availableModels[0]?.id || ''
   })
 })
 onMounted(async () => {
+  const flash = takeProductionFlash()
   await action(async () => {
-    const result = await Promise.allSettled([productionAPI.list(props.libraryId), productionAPI.tags(), listModels('KnowledgeQA')])
+    const result = await Promise.allSettled([productionAPI.list(props.libraryId), productionAPI.tags(), listModels('KnowledgeQA'), productionAPI.libraries()])
     if (result[0].status === 'fulfilled') documents.value = result[0].value
     if (result[1].status === 'fulfilled') tags.value = result[1].value
     if (result[2].status === 'fulfilled') { models.value = result[2].value; modelId.value = models.value[0]?.id || '' }
-    const failed = result.find(r => r.status === 'rejected')
+    if (result[3].status === 'fulfilled') libraries.value = result[3].value
+    const failed = result.slice(0, 3).find(r => r.status === 'rejected')
     if (failed?.status === 'rejected') throw failed.reason
-    const id = documents.value.find(d => d.id === route.query.document)?.id || documents.value[0]?.id
+    const id = documents.value.find(d => d.id === props.documentId)?.id || props.documentId || documents.value[0]?.id
     if (id) await loadDetail(id)
   })
+  if (!error.value && flash) notice.value = flash
   loading.value = false; poll(); window.addEventListener('beforeunload', beforeUnload)
 })
 onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(timer); window.removeEventListener('beforeunload', beforeUnload) })
@@ -228,13 +243,13 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(timer); 
 <template>
   <main class="production-workbench">
     <header class="page-header">
-      <div class="page-title"><div class="breadcrumb"><button type="button" class="breadcrumb-link" :disabled="saving || folderImporting" @click="mayLeave() && emit('back')">资料库</button></div><h1>{{ props.libraryName }}</h1><p>保留资料原貌，让每一段知识都有上下文、有属性、有来源。</p></div>
-      <div class="header-actions"><t-button variant="outline" :disabled="saving || folderImporting" @click="mayLeave() && emit('back')">← 资料列表</t-button><FolderImport :library-id="props.libraryId" :disabled="saving" v-if="canEdit" @busy="folderImporting = $event" @imported="() => nextTick(refresh)" /><t-button variant="outline" :disabled="saving" @click="refresh">刷新</t-button><t-button v-if="canEdit" theme="primary" @click="importDialog?.showModal()">＋ 导入资料</t-button></div>
+      <div class="page-title"><div class="breadcrumb"><button type="button" class="breadcrumb-link" :disabled="saving || folderImporting" @click="goLibraryList">资料库</button><t-icon v-if="libraryName" name="chevron-right" class="breadcrumb-sep" /><button v-if="libraryName" type="button" class="breadcrumb-link" :disabled="saving || folderImporting" @click="goLibraryDetail">{{ libraryName }}</button><t-icon name="chevron-right" class="breadcrumb-sep" /><span class="breadcrumb-current">{{ documentTitle }}</span></div><h1>{{ libraryName || '资料库' }}</h1><p>保留资料原貌，让每一段知识都有上下文、有属性、有来源。</p></div>
+      <div class="header-actions"><t-button variant="outline" :disabled="saving || folderImporting" @click="goLibraryDetail">← 资料列表</t-button><FolderImport :library-id="props.libraryId" :disabled="saving" v-if="canEdit" @busy="folderImporting = $event" @imported="() => nextTick(refresh)" /><t-button variant="outline" :disabled="saving" @click="refresh">刷新</t-button><t-button v-if="canEdit" theme="primary" @click="importDialog?.showModal()">＋ 导入资料</t-button></div>
     </header>
     <div class="pipeline" aria-label="生产流程"><span>01 <b>清洗资料</b></span><i>→</i><span>02 <b>内容单元</b></span><i>→</i><span>03 <b>语义打标</b></span><i>→</i><span>04 <b>通用成果</b></span><small>后续接入 Wiki，再审核发布</small></div>
     <div v-if="error" class="banner danger" role="alert">{{ error }}<button aria-label="关闭错误提示" @click="error = ''">×</button></div>
     <div v-if="notice" class="banner success" role="status">{{ notice }}<button aria-label="关闭提示" @click="notice = ''">×</button></div>
-    <nav class="tabs" aria-label="工作台模块"><button v-for="item in tabs" :key="item.key" :class="{ active: tab === item.key }" @click="tab = item.key">{{ item.title }}<span v-if="item.key === 'candidates' && candidates.length" class="count">{{ candidates.length }}</span></button><span class="scope-note">个人资料 · 空间标签字典</span></nav>
+    <nav class="tabs" aria-label="工作台模块"><button v-for="item in tabs" :key="item.key" :class="{ active: tab === item.key }" @click="setTab(item.key)">{{ item.title }}<span v-if="item.key === 'candidates' && candidates.length" class="count">{{ candidates.length }}</span></button><span class="scope-note">个人资料 · 空间标签字典</span></nav>
     <div v-if="loading" class="empty" role="status">正在加载工作台…</div>
     <div v-else-if="tab === 'sources'" class="source-layout">
       <aside class="source-list"><label class="search-label"><span class="sr-only">搜索资料</span><input v-model="query" placeholder="搜索标题、业务或目录" /></label><div class="list-caption">来源资料 <span>{{ documents.length }} 份</span></div>
@@ -261,7 +276,7 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(timer); 
     </div>
     <section v-else-if="tab === 'dictionary'" class="module-panel"><div class="module-heading"><div><h2>正式语义标签</h2><p>标签描述内容性质，多选且平级。业务领域与场景另行保存。</p></div><span>{{ activeTags.length }} 个正式标签</span></div><div class="tag-grid"><article v-for="tag in activeTags" :key="tag.id" class="dictionary-card"><span class="tag-key">{{ tag.key }}</span><h3>{{ tag.name }}</h3><button v-if="canReview" class="text-link" @click="openDictionary(tag)">维护标签定义</button><p>{{ tag.definition }}</p><div v-for="(item, index) in tag.good_cases" :key="tag.id + '-' + index" class="positive-example"><small>正向示例 {{ index + 1 }} · {{ item.source_title }}<template v-if="item.source_section"> / {{ item.source_section }}</template><a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer" class="source-link">来源 ↗</a></small><p>{{ item.text }}</p><p class="goodcase-why">判定理由：{{ item.why }}</p></div><div v-if="!tag.good_cases?.length" class="positive-example"><small>正向示例</small><p>{{ tag.example }}</p></div></article></div><p class="detail-footnote">初始三项定义与正向示例来自飞书知识库“01-业务运营 / 3）自由市场 / 业务介绍”，每条示例保留原文、来源与判定理由；待确认和规划中内容暂不纳入。每次生产固定使用当时的正式字典快照；候选批准不会改变旧成果。</p></section>
     <section v-else-if="tab === 'candidates'" class="module-panel"><div class="module-heading"><div><h2>标签扩展候选</h2><p>只决定标签能否进入正式字典，与知识发布审核分开。空间管理员可处理。</p></div><span>{{ candidates.length }} 项待处理</span></div><div v-if="!candidates.length" class="empty compact"><h3>暂无标签扩展候选</h3><p>模型遇到正式字典无法覆盖的属性时，会在这里提出建议。</p></div><article v-for="tag in tags.filter(t => t.status !== 'active')" :key="tag.id" class="candidate-row"><div><h3>{{ tag.name }} <span v-if="tag.status === 'merged'" class="status succeeded">已归并</span><span v-if="tag.status === 'rejected'" class="status failed">已退回</span></h3><p>{{ tag.definition }}</p><p class="muted">提出原因：{{ tag.reason }}</p><details v-if="tag.evidence" class="candidate-evidence"><summary>查看原文依据 · {{ tag.source_title }}</summary><pre>{{ tag.evidence }}</pre></details><small>依据单元：{{ tag.unit_id }} · {{ date(tag.created_at) }}</small><p v-if="tag.review_note">审核说明：{{ tag.review_note }}</p></div><button v-if="canReview && tag.status === 'candidate'" class="button" @click="openReview(tag)">处理候选</button></article></section>
-    <section v-else class="module-panel"><div class="module-heading"><div><h2>生产处理记录</h2><p>选择资料查看处理批次、模型、字典快照及标注修订。失败可重新生产，不覆盖旧成果。</p></div></div><label class="record-select">来源资料 <select :value="selectedId" @change="selectDocument(($event.target as HTMLSelectElement).value).then(() => tab = 'tasks')"><option value="" disabled>请选择资料</option><option v-for="d in documents" :key="d.id" :value="d.id">{{ d.title }}</option></select></label><div class="table-wrap"><table><thead><tr><th>创建时间</th><th>状态</th><th>模型</th><th>字典快照</th><th>标注修订</th><th>操作</th></tr></thead><tbody><tr v-for="r in detail?.runs || []" :key="r.id"><td>{{ date(r.created_at) }}</td><td><span class="status" :class="r.status">{{ stateLabel[r.status] }}</span><p v-if="r.error" class="run-error">{{ r.error }}</p></td><td>{{ models.find(m => m.id === r.model_id)?.display_name || models.find(m => m.id === r.model_id)?.name || r.model_id }}</td><td><code :title="r.dictionary_hash">{{ r.dictionary_hash.slice(0, 10) }}</code></td><td>{{ r.revision }}</td><td><button class="text-link" @click="action(async () => { if (!mayLeave()) return; await loadDetail(selectedId, r.id); tab = 'sources' })">查看结果</button></td></tr></tbody></table></div><div v-if="!detail?.runs.length" class="empty compact">暂无生产记录</div><div v-if="detail?.edits.length" class="edit-history"><h3>当前成果的标注调整历史</h3><details v-for="edit in detail.edits" :key="edit.id" class="candidate-evidence"><summary>修订 {{ edit.revision }} · {{ date(edit.created_at) }} · 操作人 {{ edit.actor }}</summary><pre>{{ edit.units_json }}</pre></details></div></section>
+    <section v-else class="module-panel"><div class="module-heading"><div><h2>生产处理记录</h2><p>选择资料查看处理批次、模型、字典快照及标注修订。失败可重新生产，不覆盖旧成果。</p></div></div><label class="record-select">来源资料 <select :value="selectedId" @change="selectDocument(($event.target as HTMLSelectElement).value, 'tasks')"><option value="" disabled>请选择资料</option><option v-for="d in documents" :key="d.id" :value="d.id">{{ d.title }}</option></select></label><div class="table-wrap"><table><thead><tr><th>创建时间</th><th>状态</th><th>模型</th><th>字典快照</th><th>标注修订</th><th>操作</th></tr></thead><tbody><tr v-for="r in detail?.runs || []" :key="r.id"><td>{{ date(r.created_at) }}</td><td><span class="status" :class="r.status">{{ stateLabel[r.status] }}</span><p v-if="r.error" class="run-error">{{ r.error }}</p></td><td>{{ models.find(m => m.id === r.model_id)?.display_name || models.find(m => m.id === r.model_id)?.name || r.model_id }}</td><td><code :title="r.dictionary_hash">{{ r.dictionary_hash.slice(0, 10) }}</code></td><td>{{ r.revision }}</td><td><button class="text-link" @click="action(async () => { if (!mayLeave()) return; await loadDetail(selectedId, r.id); setTab('sources') })">查看结果</button></td></tr></tbody></table></div><div v-if="!detail?.runs.length" class="empty compact">暂无生产记录</div><div v-if="detail?.edits.length" class="edit-history"><h3>当前成果的标注调整历史</h3><details v-for="edit in detail.edits" :key="edit.id" class="candidate-evidence"><summary>修订 {{ edit.revision }} · {{ date(edit.created_at) }} · 操作人 {{ edit.actor }}</summary><pre>{{ edit.units_json }}</pre></details></div></section>
 
     <dialog ref="importDialog" class="workbench-dialog"><form @submit.prevent="importDocument"><div class="dialog-heading"><div><h2>导入清洗资料</h2><p>保存原文及来源快照，不在这里重复清洗。</p></div><button type="button" aria-label="关闭导入" @click="importDialog?.close()">×</button></div><div class="dialog-body"><label class="upload-zone">选择 Markdown／文本文件 <input type="file" accept=".md,.markdown,.txt" @change="readFile" /><small>UTF-8 · 最大 120 KB，也可以直接粘贴正文</small></label><label>资料标题 *<input v-model="form.title" required maxlength="100" placeholder="例如：商业化业务讨论纪要" /></label><div class="form-grid"><label>资料类型 *<select v-model="form.document_type"><option v-for="type in ['会议纪要', '业务沟通记录', '复盘', '双周报', 'BRD', 'PRD', '其他']" :key="type">{{ type }}</option></select></label><label>业务领域 *<input v-model="form.domain" required placeholder="按已有业务目录填写" /></label><label>来源目录 *<input v-model="form.source_path" required placeholder="04-会议纪要 / 商业化" /></label><label>业务场景<input v-model="form.scenario" placeholder="沿用已有场景，可选" /></label><label>资料时间或范围<input v-model="form.document_time" placeholder="例如：2026-11-02，或双周报时间范围" /></label><label>来源链接<input v-model="form.source_url" type="url" placeholder="https://…" /></label><label>来源文档标识<input v-model="form.source_id" placeholder="可选，保留来源身份" /></label><label>来源版本<input v-model="form.source_version" placeholder="可选" /></label></div><label>原文正文 *<textarea v-model="form.body" required rows="10" placeholder="粘贴清洗后的结构化原文，保留章节、表格、条件及附录。" /></label><div v-if="error" class="banner danger" role="alert">{{ error }}</div></div><div class="dialog-footer"><button type="button" class="button" @click="importDialog?.close()">取消</button><button class="button primary" type="submit" :disabled="saving">{{ saving ? '正在保存…' : '保存资料' }}</button></div></form></dialog>
     <dialog ref="dictionaryDialog" class="workbench-dialog review-dialog"><form @submit.prevent="updateDictionary"><div class="dialog-heading"><h2>维护正式标签 · {{ dictionaryForm.key }}</h2><button type="button" aria-label="关闭标签维护" @click="dictionaryDialog?.close()">×</button></div><div class="dialog-body"><p class="muted">稳定标识保持不变。新定义仅用于后续生产任务。</p><label>标签名称 *<input v-model="dictionaryForm.name" required maxlength="40" /></label><label>标签定义 *<textarea v-model="dictionaryForm.definition" required rows="4" maxlength="650" /></label><div class="goodcase-editors"><fieldset v-for="(item, index) in dictionaryForm.goodCases" :key="index" class="goodcase-editor"><legend>正向示例 {{ index + 1 }}</legend><label>原文片段 *<textarea v-model="item.text" required rows="3" maxlength="650" /></label><div class="form-grid"><label>来源文档 *<input v-model="item.source_title" required maxlength="120" /></label><label>章节<input v-model="item.source_section" maxlength="120" /></label></div><label>来源链接<input v-model="item.source_url" type="url" maxlength="500" placeholder="https://…" /></label><label>判定理由 *<textarea v-model="item.why" required rows="2" maxlength="300" /></label><button v-if="dictionaryForm.goodCases.length > 1" type="button" class="text-link" @click="removeGoodCase(index)">删除这条示例</button></fieldset></div><button v-if="dictionaryForm.goodCases.length < 3" type="button" class="button small" @click="addGoodCase">＋ 添加 GoodCase（最多 3 条）</button><div v-if="error" class="banner danger" role="alert">{{ error }}</div></div><div class="dialog-footer"><button type="button" class="button" @click="dictionaryDialog?.close()">取消</button><button type="submit" class="button primary" :disabled="saving">保存定义</button></div></form></dialog>
@@ -293,8 +308,22 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(timer); 
 }
 
 .breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
+}
+
+.breadcrumb-sep {
+  color: var(--td-text-color-placeholder);
+  font-size: 16px;
+}
+
+.breadcrumb-current {
+  color: var(--td-text-color-primary);
+  overflow-wrap: anywhere;
 }
 
 .breadcrumb-link {

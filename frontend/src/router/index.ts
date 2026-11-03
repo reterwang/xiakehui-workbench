@@ -18,6 +18,16 @@ const LITE_LAST_PATH_KEY = 'weknora_lite_last_path'
 // Rendering Settings.vue here would mount a second, independent copy.
 const SettingsRouteOutlet = defineComponent({ name: 'SettingsRouteOutlet', render: () => null })
 
+// 旧版资料库把库和文档放在查询参数里，进入嵌套路由后保留旧链接可访问。
+function legacyProductionRedirect(to: RouteLocationNormalized) {
+  const libraryId = typeof to.query.library === 'string' ? to.query.library : ''
+  if (!libraryId) return true
+  const documentId = typeof to.query.document === 'string' ? to.query.document : ''
+  return documentId
+    ? { name: 'productionWorkbench', params: { libraryId, documentId } }
+    : { name: 'productionLibraryDetail', params: { libraryId } }
+}
+
 function isLiteEdition(authStore: ReturnType<typeof useAuthStore>) {
   return authStore.isLiteMode || localStorage.getItem('weknora_lite_mode') === 'true'
 }
@@ -116,9 +126,31 @@ const router = createRouter({
         },
         {
           path: "production",
-          name: "knowledgeProduction",
-          component: () => import("../views/production/ProductionLibraries.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          component: () => import("../views/production/ProductionLayout.vue"),
+          meta: { requiresInit: true, requiresAuth: true },
+          children: [
+            {
+              path: "",
+              name: "knowledgeProduction",
+              component: () => import("../views/production/ProductionLibraries.vue"),
+              beforeEnter: legacyProductionRedirect,
+              meta: { requiresInit: true, requiresAuth: true }
+            },
+            {
+              path: "libraries/:libraryId",
+              name: "productionLibraryDetail",
+              component: () => import("../views/production/ProductionLibraryDetail.vue"),
+              props: true,
+              meta: { requiresInit: true, requiresAuth: true }
+            },
+            {
+              path: "libraries/:libraryId/documents/:documentId",
+              name: "productionWorkbench",
+              component: () => import("../views/production/ProductionWorkbench.vue"),
+              props: true,
+              meta: { requiresInit: true, requiresAuth: true }
+            },
+          ]
         },
         {
           path: "knowledge-bases/:kbId",
