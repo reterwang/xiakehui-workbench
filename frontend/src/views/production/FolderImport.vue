@@ -63,7 +63,7 @@ function retry() {
 </script>
 
 <template>
-  <button type="button" class="button" :disabled="disabled || busy" @click="dialog?.showModal()">导入文件夹</button>
+  <t-button variant="outline" :disabled="disabled || busy" @click="dialog?.showModal()">导入文件夹</t-button>
   <dialog ref="dialog" @cancel="busy && $event.preventDefault()">
     <h2>导入文件夹</h2>
     <p>请选择资料类型文件夹，例如“04-会议纪要”。自动读取所有子目录中的文件，以第二层目录作为业务领域，保留完整来源目录。</p>
@@ -72,11 +72,20 @@ function retry() {
     <p v-if="rows.length">共 {{ rows.length }} 个文件，{{ pending.length }} 个待导入。请核对识别结果。</p>
     <div class="preview"><table v-if="rows.length"><thead><tr><th>文件路径</th><th>资料类型</th><th>业务领域</th><th>状态</th></tr></thead><tbody><tr v-for="row in rows" :key="row.path"><td>{{ row.path }}</td><td>{{ row.type }}</td><td>{{ row.domain }}</td><td>{{ row.status }}<span v-if="row.error">：{{ row.error }}</span></td></tr></tbody></table></div>
     <p role="status">{{ busy ? '正在处理，请稍候…' : message }}</p>
-    <footer><button class="button" :disabled="busy" @click="dialog?.close()">关闭</button><button v-if="rows.some(r => r.status === '失败')" class="button" :disabled="busy" @click="retry">重试失败项</button><button class="button primary" :disabled="busy || !pending.length" @click="run">确认导入 {{ pending.length }} 份</button></footer>
+    <footer><t-button variant="outline" :disabled="busy" @click="dialog?.close()">关闭</t-button><t-button v-if="rows.some(r => r.status === '失败')" variant="outline" :disabled="busy" @click="retry">重试失败项</t-button><t-button theme="primary" :disabled="busy || !pending.length" @click="run">确认导入 {{ pending.length }} 份</t-button></footer>
   </dialog>
 </template>
 
 <style scoped>
-.button{border:1px solid #d9e2da;background:white;border-radius:6px;padding:9px 14px;color:#284637;cursor:pointer}.button.primary{background:#078265;color:white;border-color:#078265}.button:disabled{opacity:.5;cursor:default}
-dialog{width:min(960px,94vw);max-height:90vh;overflow:auto;border:1px solid #d9e2da;border-radius:12px;padding:24px;color:#284637}dialog::backdrop{background:#172b255c}h2{font-size:20px}p{font-size:13px;line-height:1.8;margin:14px 0}.preview{max-height:45vh;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}td,th{padding:10px;border-bottom:1px solid #d9e2da;overflow-wrap:anywhere}td:first-child{max-width:380px}footer{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+dialog{width:min(960px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-xl);padding:24px;background:var(--td-bg-color-container);color:var(--td-text-color-primary);box-shadow:0 12px 48px color-mix(in srgb,var(--td-text-color-primary) 18%,transparent)}
+dialog::backdrop{background:color-mix(in srgb,var(--td-text-color-primary) 32%,transparent)}
+h2{font-size:var(--app-text-xl);font-weight:600;margin:0 0 12px}
+p{margin:12px 0;color:var(--td-text-color-secondary);font-size:var(--app-text-sm);line-height:20px}
+input{box-sizing:border-box;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-sm);padding:8px 11px;background:var(--td-bg-color-container);color:var(--td-text-color-primary);font:inherit;font-size:var(--app-text-sm)}
+.preview{max-height:45vh;overflow:auto;margin-top:12px;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-md)}
+table{width:100%;border-collapse:collapse;font-size:var(--app-text-sm);text-align:left}
+th{background:var(--td-bg-color-page);color:var(--td-text-color-secondary);font-weight:500}
+td,th{padding:10px 12px;border-bottom:1px solid var(--td-component-stroke);overflow-wrap:anywhere}
+td:first-child{max-width:380px}
+footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 </style>

@@ -1157,7 +1157,7 @@ const getIcon = (path: string) => {
     // 知识库图标：只在知识库页面显示绿色
     knowledgeIcon.value = kbActiveState.isKbActive ? 'zhishiku-green.svg' : 'zhishiku.svg';
 
-    // 知识生产图标：只在知识生产页面显示绿色
+    // 资料库图标：只在资料库页面显示绿色
     productionIcon.value = productionActiveState ? 'production-green.svg' : 'production.svg';
 
     // 智能体图标：只在智能体页面显示绿色

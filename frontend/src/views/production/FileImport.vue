@@ -5,7 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ libraryId: string; disabled?: boolean }>()
 const emit = defineEmits<{ imported: []; busy: [value: boolean] }>()
-const auth = useAuthStore(), dialog = ref<HTMLDialogElement>(), busy = ref(false)
+const auth = useAuthStore(), dialog = ref<HTMLDialogElement>(), fileInput = ref<HTMLInputElement>(), busy = ref(false)
 type Row = { filename: string; title: string; body?: string; status: string; error: string }
 const rows = ref<Row[]>([]), message = ref('')
 const metadata = reactive({ document_type: '', domain: '', source_path: '' })
@@ -60,18 +60,31 @@ async function run() {
 </script>
 
 <template>
-  <label class="upload" :class="{ disabled }">＋ 添加文档<input type="file" accept=".md,.markdown,.txt" multiple :disabled="disabled || busy" @change="choose" /></label>
+  <t-button variant="outline" :disabled="disabled || busy" @click="fileInput?.click()">＋ 添加文档</t-button>
+  <input ref="fileInput" class="hidden-input" type="file" accept=".md,.markdown,.txt" multiple :disabled="disabled || busy" @change="choose" />
   <dialog ref="dialog" @cancel="busy && $event.preventDefault()">
     <form @submit.prevent="run">
       <h2>导入文档</h2><p>本批文件使用相同的业务信息；不同类型或业务的资料可分批添加。支持 UTF-8 Markdown／TXT，每份最大 120 KB。</p>
       <div class="fields"><label>资料类型 *<input v-model="metadata.document_type" required :disabled="busy" placeholder="例如：会议纪要" /></label><label>业务领域 *<input v-model="metadata.domain" required :disabled="busy" placeholder="按已有业务目录填写" /></label><label>来源目录 *<input v-model="metadata.source_path" required :disabled="busy" placeholder="例如：04-会议纪要/商业化" /></label></div>
       <div class="preview"><table><thead><tr><th>文件</th><th>状态</th></tr></thead><tbody><tr v-for="(row, index) in rows" :key="index"><td>{{ row.filename }}</td><td>{{ row.status }}<span v-if="row.error">：{{ row.error }}</span></td></tr></tbody></table></div>
       <p role="status">{{ busy ? '正在处理，请稍候…' : message }}</p>
-      <footer><button type="button" :disabled="busy" @click="dialog?.close()">关闭</button><button class="primary" :disabled="busy || !pending.length">确认导入 {{ pending.length }} 份</button></footer>
+      <footer><t-button variant="outline" :disabled="busy" @click="dialog?.close()">关闭</t-button><t-button theme="primary" type="submit" :disabled="busy || !pending.length">确认导入 {{ pending.length }} 份</t-button></footer>
     </form>
   </dialog>
 </template>
 
 <style scoped>
-.upload,button{font:inherit;font-size:13px;border:1px solid #d9e2da;border-radius:7px;padding:9px 12px;cursor:pointer;background:white;color:#284637}.upload,.primary{background:#00bd65;color:white;border-color:#00bd65}.upload input{display:none}.disabled,button:disabled{opacity:.5;cursor:default}dialog{width:min(720px,90vw);max-height:90vh;overflow:auto;box-sizing:border-box;border:1px solid #d9e2da;border-radius:12px;padding:24px;color:#284637}dialog::backdrop{background:#17362566}h2{font-size:20px}p{font-size:13px;line-height:1.8}.fields{display:flex;flex-direction:column;gap:14px;margin:20px 0}.fields label{font-size:13px;display:flex;flex-direction:column;gap:8px}input{font:inherit;border:1px solid #d9e2da;border-radius:7px;padding:9px}.preview{max-height:35vh;overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}td,th{padding:12px;border-bottom:1px solid #e5eae6;overflow-wrap:anywhere}footer{display:flex;justify-content:flex-end;gap:12px}
+.hidden-input{display:none}
+dialog{width:min(720px,90vw);max-height:90vh;overflow:auto;box-sizing:border-box;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-xl);padding:24px;background:var(--td-bg-color-container);color:var(--td-text-color-primary);box-shadow:0 12px 48px color-mix(in srgb,var(--td-text-color-primary) 18%,transparent)}
+dialog::backdrop{background:color-mix(in srgb,var(--td-text-color-primary) 32%,transparent)}
+h2{font-size:var(--app-text-xl);font-weight:600;margin:0 0 12px}
+p{margin:0;color:var(--td-text-color-secondary);font-size:var(--app-text-sm);line-height:20px}
+.fields{display:flex;flex-direction:column;gap:14px;margin:20px 0}
+.fields label{display:flex;flex-direction:column;gap:6px;color:var(--td-text-color-secondary);font-size:var(--app-text-sm)}
+input{box-sizing:border-box;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-sm);padding:8px 11px;background:var(--td-bg-color-container);color:var(--td-text-color-primary);font:inherit;font-size:var(--app-text-sm)}
+.preview{max-height:35vh;overflow:auto;margin-top:12px;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-md)}
+table{width:100%;border-collapse:collapse;font-size:var(--app-text-sm);text-align:left}
+th{background:var(--td-bg-color-page);color:var(--td-text-color-secondary);font-weight:500}
+td,th{padding:10px 12px;border-bottom:1px solid var(--td-component-stroke);overflow-wrap:anywhere}
+footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 </style>

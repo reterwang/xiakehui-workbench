@@ -4,6 +4,8 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { productionAPI, type ProductionDocument, type ProductionLibrary } from '@/api/production'
 import { listModels, type ModelConfig } from '@/api/model'
 import { useAuthStore } from '@/stores/auth'
+import EmptyState from '@/components/EmptyState.vue'
+import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import FolderImport from './FolderImport.vue'
 import FileImport from './FileImport.vue'
 import ProductionWorkbench from './ProductionWorkbench.vue'
@@ -17,9 +19,14 @@ const detail = computed(() => !!route.query.document && !!library.value)
 const search = ref(''), status = ref(''), sort = ref('newest')
 const loading = ref(false), working = ref(false), importing = ref(false), error = ref(''), notice = ref('')
 const busy = computed(() => loading.value || working.value || importing.value)
-const dialog = ref<HTMLDialogElement>(), name = ref(''), description = ref('')
+const createVisible = ref(false), name = ref(''), description = ref('')
 const canEdit = computed(() => auth.hasRole('contributor'))
 const labels: Record<string, string> = { unprocessed: '未处理', queued: '等待处理', running: '生产中', succeeded: '生产完成', failed: '处理失败' }
+const statusOptions = computed(() => [{ label: '全部状态', value: '' }, ...Object.entries(labels).map(([value, label]) => ({ label, value }))])
+const sortOptions = [{ label: '导入时间：最新', value: 'newest' }, { label: '导入时间：最早', value: 'oldest' }, { label: '文档名称', value: 'title' }]
+const modelOptions = computed(() => models.value.map(m => ({ label: m.display_name || m.name, value: m.id })))
+const statusTheme = (value: string): 'default' | 'primary' | 'warning' | 'success' | 'danger' => value === 'succeeded' ? 'success' : value === 'failed' ? 'danger' : value === 'running' ? 'primary' : value === 'queued' ? 'warning' : 'default'
+const formatDate = (value: string) => new Date(value).toLocaleDateString('zh-CN')
 const visible = computed(() => documents.value.filter(d => `${d.title} ${d.source_path} ${d.domain}`.toLowerCase().includes(search.value.toLowerCase()) && (!status.value || d.status === status.value)).sort((a, b) => sort.value === 'title' ? a.title.localeCompare(b.title, 'zh-CN') : sort.value === 'oldest' ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at)))
 const allSelected = computed(() => visible.value.length > 0 && visible.value.every(d => selected.value.includes(d.id)))
 let generation = 0, scopeVersion = 0, timer: ReturnType<typeof setTimeout> | undefined, disposed = false
@@ -58,7 +65,7 @@ async function create() {
   await action(async () => {
     const check = scopeCheck(), l = await productionAPI.createLibrary(name.value, description.value); check()
     const libs = await productionAPI.libraries(); check()
-    libraries.value = libs; dialog.value?.close(); name.value = ''; description.value = ''
+    libraries.value = libs; createVisible.value = false; name.value = ''; description.value = ''
     await router.replace({ query: { library: l.id } })
   })
 }
@@ -66,6 +73,9 @@ async function openDocument(id: string) { if (!busy.value) await router.replace(
 async function closeDocument() { await router.replace({ query: { library: library.value!.id } }); await load() }
 async function imported() { try { await refresh() } catch (e) { error.value = message(e) } }
 function toggleAll() { selected.value = allSelected.value ? selected.value.filter(id => !visible.value.some(d => d.id === id)) : [...new Set([...selected.value, ...visible.value.map(d => d.id)])] }
+function toggleRow(id: string, checked: boolean) {
+  selected.value = checked ? [...new Set([...selected.value, id])] : selected.value.filter(item => item !== id)
+}
 async function processSelected() {
   if (!selected.value.length || !model.value || !library.value) return
   await action(async () => {
@@ -97,7 +107,7 @@ async function poll() {
 watch(() => route.query.library, () => { generation++; documents.value = []; selected.value = []; search.value = ''; status.value = ''; load() })
 watch(() => auth.effectiveTenantId, () => {
   scopeVersion++; generation++; libraries.value = []; documents.value = []; selected.value = []; models.value = []; model.value = ''
-  working.value = false; importing.value = false; dialog.value?.close(); name.value = ''; description.value = ''
+  working.value = false; importing.value = false; createVisible.value = false; name.value = ''; description.value = ''
   if (route.query.library) router.replace({ query: {} }); else load()
 })
 function mayLeave() { if (working.value || importing.value) { notice.value = '正在导入、提交或导出，请等待完成后离开。'; return false } return true }
@@ -110,20 +120,371 @@ onBeforeUnmount(() => { disposed = true; generation++; scopeVersion++; clearTime
 <template>
   <ProductionWorkbench v-if="detail && library" :key="library.id" :library-id="library.id" :library-name="library.name" @back="closeDocument" />
   <main v-else class="libraries">
-    <header><div><div class="breadcrumb"><button v-if="library" :disabled="busy" @click="back">知识生产</button><span v-else>知识生产</span><span v-if="library"> / {{ library.name }}</span></div><h1>{{ library ? library.name : '资料库' }}</h1><p>{{ library ? library.description || '管理项目资料，识别内容单元并进行语义打标。' : '按项目组织清洗后的资料，独立管理生产过程和成果。' }}</p></div><button v-if="!library && canEdit" class="primary" :disabled="busy" @click="dialog?.showModal()">＋ 创建资料库</button></header>
-    <div v-if="error" class="banner error" role="alert">{{ error }}</div><div v-if="notice" class="banner" role="status">{{ notice }}</div>
-    <p v-if="loading">正在加载…</p>
-    <template v-else-if="!library"><div v-if="route.query.library" class="banner error">资料库不存在或无权访问，请返回资料库列表。</div><div class="cards"><button v-for="l in libraries" :key="l.id" class="library-card" :disabled="busy" @click="openLibrary(l.id)"><span class="folder">▤</span><h2>{{ l.name }}</h2><p>{{ l.description || '项目生产资料' }}</p><small>{{ l.document_count }} 份资料 · {{ new Date(l.created_at).toLocaleDateString('zh-CN') }}</small></button></div></template>
-    <template v-else>
-      <div class="toolbar"><span>{{ documents.length }} 份资料</span><input v-model="search" placeholder="搜索文档名称、业务或目录" aria-label="搜索资料" /><select v-model="status" aria-label="筛选状态"><option value="">全部状态</option><option v-for="(label, key) in labels" :key="key" :value="key">{{ label }}</option></select><select v-model="sort" aria-label="排序"><option value="newest">导入时间：最新</option><option value="oldest">导入时间：最早</option><option value="title">文档名称</option></select><button :disabled="busy" @click="action(refresh)">刷新</button><button :disabled="busy || !documents.length" @click="exportAll">导出整库 ZIP</button><FolderImport v-if="canEdit" :key="`folder-${auth.effectiveTenantId}-${library.id}`" :library-id="library.id" :disabled="busy" @busy="importing = $event" @imported="imported" /><FileImport v-if="canEdit" :key="`files-${auth.effectiveTenantId}-${library.id}`" :library-id="library.id" :disabled="busy" @busy="importing = $event" @imported="imported" /></div>
-      <div v-if="documents.length" class="batch"><span>已选择 {{ selected.length }} 份</span><select v-model="model" :disabled="busy" aria-label="批量生产模型"><option value="">选择对话模型</option><option v-for="m in models" :key="m.id" :value="m.id">{{ m.display_name || m.name }}</option></select><button v-if="canEdit" class="primary" :disabled="busy || !selected.length || !model" @click="processSelected">识别打标（{{ selected.length }}）</button><span class="muted">已完成资料再次处理将保留历史；运行中的任务自动跳过。</span></div>
-      <div v-if="!documents.length" class="empty"><span>▤</span><h2>资料库为空，添加文档开始生产</h2><p>支持 UTF-8 Markdown／TXT，或选择飞书导出的资料类型文件夹。</p><p>导入文件夹会继承目录中的资料类型、业务领域和完整路径。</p></div>
-      <div v-else class="table-wrap"><table><thead><tr><th><input type="checkbox" aria-label="全选筛选结果" :checked="allSelected" :disabled="busy" @change="toggleAll" /></th><th>文档名称</th><th>业务领域 / 资料类型</th><th>来源目录</th><th>处理状态</th><th>导入时间</th><th>操作</th></tr></thead><tbody><tr v-for="d in visible" :key="d.id"><td><input v-model="selected" type="checkbox" :value="d.id" :aria-label="`选择 ${d.title}`" :disabled="busy" /></td><td><button class="link" :disabled="busy" @click="openDocument(d.id)">{{ d.title }}</button></td><td>{{ d.domain || '未填写' }} / {{ d.document_type || '未填写' }}</td><td>{{ d.source_path || '本地文件' }}</td><td><span class="status" :class="d.status">{{ labels[d.status] || d.status }}</span></td><td>{{ new Date(d.created_at).toLocaleString('zh-CN') }}</td><td><button class="link" :disabled="busy" @click="openDocument(d.id)">查看 / 生产</button></td></tr></tbody></table><p v-if="!visible.length" class="empty">没有匹配的资料</p></div>
-    </template>
-    <dialog ref="dialog" @cancel="busy && $event.preventDefault()"><form @submit.prevent="create"><h2>创建资料库</h2><p>用于项目分组管理，与知识库独立；资料仍按个人和空间隔离。</p><label>名称<input v-model="name" required maxlength="100" placeholder="例如：商业化项目" /></label><label>项目说明<textarea v-model="description" maxlength="600" rows="3" /></label><p v-if="error" role="alert">{{ error }}</p><footer><button type="button" :disabled="busy" @click="dialog?.close()">取消</button><button class="primary" :disabled="busy || !name.trim()">创建</button></footer></form></dialog>
+    <header class="page-header">
+      <div class="page-title">
+        <div class="title-row">
+          <h2 v-if="!library"><ResourceIcon type="knowledge" :size="24" />资料库</h2>
+          <h2 v-else><button type="button" class="breadcrumb-link" :disabled="busy" @click="back">资料库</button><t-icon name="chevron-right" class="breadcrumb-sep" /><span>{{ library.name }}</span></h2>
+          <div class="header-actions">
+            <t-button v-if="!library && canEdit" variant="text" theme="default" size="small" class="header-action-btn" :disabled="busy" @click="createVisible = true">
+              <template #icon><t-icon name="folder-add" size="16px" /></template>
+              创建资料库
+            </t-button>
+          </div>
+        </div>
+        <p class="page-subtitle">{{ library ? (library.description || '管理项目资料，识别内容单元并进行语义打标。') : '按项目组织清洗后的资料，独立管理生产过程和成果。' }}</p>
+      </div>
+    </header>
+    <div v-if="error" class="page-alert"><t-alert theme="error" :message="error" :close="false" /></div>
+    <div v-if="notice" class="page-alert"><t-alert theme="success" :message="notice" :close="false" /></div>
+    <div v-if="loading" class="libraries-main loading-state"><t-loading size="small" /><span>正在加载…</span></div>
+    <div v-else-if="!library" class="libraries-main">
+      <div v-if="route.query.library" class="page-alert"><t-alert theme="error" message="资料库不存在或无权访问，请返回资料库列表。" :close="false" /></div>
+      <div v-if="libraries.length" class="cards">
+        <button v-for="l in libraries" :key="l.id" type="button" class="library-card" :disabled="busy" @click="openLibrary(l.id)">
+          <div class="card-header"><span class="library-avatar"><t-icon name="folder" size="18px" /></span><span class="card-title">{{ l.name }}</span></div>
+          <div class="card-content"><p class="card-description">{{ l.description || '项目生产资料' }}</p></div>
+          <div class="card-bottom"><span class="library-meta">{{ l.document_count }} 份资料</span><span class="library-meta">{{ formatDate(l.created_at) }}</span></div>
+        </button>
+      </div>
+      <EmptyState v-else title="还没有资料库" description="创建项目资料库，开始整理清洗后的资料。" icon="folder">
+        <t-button v-if="canEdit" theme="primary" @click="createVisible = true">创建资料库</t-button>
+      </EmptyState>
+    </div>
+    <div v-else class="libraries-main">
+      <div class="libraries-toolbar">
+        <span class="count-label">{{ documents.length }} 份资料</span>
+        <t-input v-model="search" class="toolbar-search" placeholder="搜索文档名称、业务或目录" clearable>
+          <template #prefix-icon><t-icon name="search" size="16px" /></template>
+        </t-input>
+        <t-select v-model="status" class="toolbar-select" :options="statusOptions" placeholder="全部状态" clearable />
+        <t-select v-model="sort" class="toolbar-select" :options="sortOptions" />
+        <t-button variant="outline" :disabled="busy" @click="action(refresh)">刷新</t-button>
+        <t-button variant="outline" :disabled="busy || !documents.length" @click="exportAll">导出整库 ZIP</t-button>
+        <FolderImport v-if="canEdit" :key="`folder-${auth.effectiveTenantId}-${library.id}`" :library-id="library.id" :disabled="busy" @busy="importing = $event" @imported="imported" />
+        <FileImport v-if="canEdit" :key="`files-${auth.effectiveTenantId}-${library.id}`" :library-id="library.id" :disabled="busy" @busy="importing = $event" @imported="imported" />
+      </div>
+      <div v-if="documents.length" class="batch-bar">
+        <t-checkbox :checked="allSelected" :disabled="busy" @change="toggleAll" />
+        <span>已选择 {{ selected.length }} 份</span>
+        <t-select v-model="model" class="batch-model" :options="modelOptions" placeholder="选择对话模型" />
+        <t-button v-if="canEdit" theme="primary" :disabled="busy || !selected.length || !model" @click="processSelected">识别打标（{{ selected.length }}）</t-button>
+        <span class="muted">已完成资料再次处理将保留历史；运行中的任务自动跳过。</span>
+      </div>
+      <EmptyState v-if="!documents.length" title="资料库为空" description="支持 UTF-8 Markdown／TXT，或选择飞书导出的资料类型文件夹。导入文件夹会继承目录中的资料类型、业务领域和完整路径。" icon="folder" />
+      <div v-else class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="check-cell"><t-checkbox :checked="allSelected" :disabled="busy" @change="toggleAll" /></th>
+              <th>文档名称</th><th>业务领域 / 资料类型</th><th>来源目录</th><th>处理状态</th><th>导入时间</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="d in visible" :key="d.id">
+              <td class="check-cell"><t-checkbox :checked="selected.includes(d.id)" :disabled="busy" @change="(checked: boolean) => toggleRow(d.id, checked)" /></td>
+              <td><button class="doc-title" :disabled="busy" @click="openDocument(d.id)">{{ d.title }}</button></td>
+              <td>{{ d.domain || '未填写' }} / {{ d.document_type || '未填写' }}</td>
+              <td>{{ d.source_path || '本地文件' }}</td>
+              <td><t-tag variant="light" :theme="statusTheme(d.status)">{{ labels[d.status] || d.status }}</t-tag></td>
+              <td>{{ new Date(d.created_at).toLocaleString('zh-CN') }}</td>
+              <td><t-button variant="text" size="small" :disabled="busy" @click="openDocument(d.id)">查看 / 生产</t-button></td>
+            </tr>
+          </tbody>
+        </table>
+        <EmptyState v-if="!visible.length" title="没有匹配的资料" description="调整搜索或筛选条件后重试。" icon="search" />
+      </div>
+    </div>
+    <t-dialog v-model:visible="createVisible" header="创建资料库" :footer="false" width="520px">
+      <form @submit.prevent="create" class="create-form">
+        <p class="dialog-hint">用于项目分组管理，与知识库独立；资料仍按个人和空间隔离。</p>
+        <label>名称<t-input v-model="name" maxlength="100" placeholder="例如：商业化项目" /></label>
+        <label>项目说明<t-textarea v-model="description" maxlength="600" :autosize="{ minRows: 3, maxRows: 6 }" /></label>
+        <div v-if="error" class="page-alert"><t-alert theme="error" :message="error" :close="false" /></div>
+        <div class="dialog-actions">
+          <t-button variant="outline" :disabled="busy" @click="createVisible = false">取消</t-button>
+          <t-button theme="primary" type="submit" :disabled="busy || !name.trim()">创建</t-button>
+        </div>
+      </form>
+    </t-dialog>
   </main>
 </template>
 
-<style scoped>
-.libraries{padding:32px 40px;color:var(--td-text-color-primary,#25382d);background:var(--td-bg-color-container,#fff);height:100%;min-height:0;overflow-y:auto;box-sizing:border-box}header,.toolbar,.batch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:28px}.breadcrumb{font-size:14px;color:#748078;margin-bottom:18px}.breadcrumb button{border:0;padding:0;color:#078265}h1{font-size:26px;margin:0 0 10px}h2{font-size:18px}p{font-size:13px;line-height:1.8;color:#78847c}button,.upload,select,input,textarea{font:inherit;border:1px solid #dce4de;border-radius:7px;padding:9px 12px;background:var(--td-bg-color-container,#fff);color:inherit;box-sizing:border-box}button,.upload{cursor:pointer;font-size:13px}button:disabled{opacity:.5;cursor:default}.primary{background:#00bd65;color:#fff;border-color:#00bd65}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px}.library-card{padding:26px;text-align:left;min-height:190px;overflow-wrap:anywhere}.library-card:hover{border-color:#00bd65;box-shadow:0 4px 16px #174b2410}.library-card small,.muted{font-size:12px;color:#859087}.folder{font-size:30px;color:#00bd65}.toolbar{justify-content:flex-start;border-bottom:1px solid #e5eae6;padding-bottom:22px;font-size:13px}.toolbar>input{flex:1;min-width:180px}.upload input{display:none}.batch{justify-content:flex-start;background:#f5faf7;padding:14px;margin:18px 0;font-size:13px}.batch select{max-width:300px}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}td,th{padding:16px 10px;border-bottom:1px solid #e8ece9;max-width:300px;overflow-wrap:anywhere}th{color:#839086;font-weight:500}.link{border:0;padding:0;background:none;color:#078265;text-align:left}.status{white-space:nowrap;font-size:12px}.succeeded{color:#078265}.failed{color:#b34836}.running,.queued{color:#a67724}.empty{text-align:center;padding:80px 20px;color:#859087}.empty>span{font-size:58px;color:#00bd65}.banner{padding:14px;border-radius:6px;background:#eef8f1;font-size:13px;margin:14px 0;white-space:pre-wrap;overflow-wrap:anywhere}.error{background:#fff2ef;color:#a33c2c}dialog{width:min(520px,90vw);border:1px solid #dce4de;border-radius:12px;padding:24px;color:inherit}dialog::backdrop{background:#17362566}dialog label{display:flex;flex-direction:column;gap:8px;margin:20px 0;font-size:13px}footer{display:flex;justify-content:flex-end;gap:12px}@media(max-width:800px){.libraries{padding:24px 18px}.toolbar input{width:100%;flex-basis:100%}.batch .muted{width:100%}}
+<style scoped lang="less">
+@import (reference) '@/components/css/resource-card.less';
+
+.libraries {
+  .resource-list-content();
+  background: transparent;
+}
+
+.libraries-main {
+  .resource-list-main();
+}
+
+.page-header {
+  flex-shrink: 0;
+  margin-bottom: 16px;
+}
+
+.page-title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.title-row h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-3xl);
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.breadcrumb-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--td-text-color-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.breadcrumb-link:hover:not(:disabled) {
+  color: var(--td-text-color-primary);
+}
+
+.breadcrumb-link:disabled {
+  cursor: default;
+  opacity: .5;
+}
+
+.breadcrumb-sep {
+  color: var(--td-text-color-placeholder);
+  font-size: 16px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.page-subtitle {
+  margin: 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-base);
+  line-height: 22px;
+}
+
+.page-alert {
+  margin: 8px 0;
+}
+
+.loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.cards {
+  .resource-card-grid();
+}
+
+.library-card {
+  .resource-card();
+  .resource-card-footer();
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  appearance: none;
+}
+
+.library-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-brand-color);
+}
+
+.library-meta {
+  color: var(--td-text-color-placeholder);
+  font-size: var(--app-text-sm);
+}
+
+.libraries-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--td-component-stroke);
+}
+
+.count-label {
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+  white-space: nowrap;
+}
+
+.toolbar-search {
+  width: 260px;
+}
+
+.toolbar-select {
+  width: 150px;
+}
+
+.batch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.batch-model {
+  width: 220px;
+}
+
+.muted {
+  color: var(--td-text-color-placeholder);
+  font-size: var(--app-text-sm);
+}
+
+.table-wrap {
+  overflow: auto;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+  text-align: left;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+td {
+  padding: 12px;
+  border-bottom: 1px solid var(--td-component-stroke);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+tbody tr:hover {
+  background: var(--td-bg-color-container-hover);
+}
+
+.check-cell {
+  width: 40px;
+}
+
+.doc-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--td-text-color-primary);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-title:hover:not(:disabled) {
+  color: var(--td-brand-color);
+}
+
+.doc-title:disabled {
+  cursor: default;
+  opacity: .5;
+}
+
+.create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.create-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.dialog-hint {
+  margin: 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+  line-height: 20px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .libraries {
+    padding: var(--app-space-4) var(--app-space-4) 0;
+  }
+
+  .toolbar-search,
+  .toolbar-select,
+  .batch-model {
+    width: 100%;
+  }
+
+  .batch-bar .muted {
+    width: 100%;
+  }
+
+  .table-wrap {
+    margin-top: 4px;
+  }
+}
 </style>
