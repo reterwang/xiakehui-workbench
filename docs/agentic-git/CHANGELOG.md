@@ -2,6 +2,34 @@
 
 本文件保存中文批次记录，最新记录置顶，当前规则见根目录 AGENTS.md。历史记录反映当时的决策与执行，不作为当前指令；0001 中的旧审批、索引及回滚说明已由当前规范替代，其历史校验结论不代表本轮重新验证。
 
+## 0014 第14批－安装依赖并启动本地标准版（环境，2026-11-03）
+
+### Plan（计划）
+
+按用户确认，检查并关闭其他本地 WeKnora 实例，缺少依赖则安装配置，使用标准版启动，不切换 Lite 或以缺少依赖为由裁减标准功能；保留已有数据和未提交修改。
+
+### Do（执行）
+
+- 排查 Windows 进程、监听端口及 Ubuntu WSL 进程，未发现运行中的旧 WeKnora；没有误停其他程序，也未删除旧 SQLite 文件。
+- 在现有 Ubuntu WSL2 安装 Docker Engine 29.1.3、Compose 2.40.3 和 Buildx，启用 Docker 服务；配置可访问的容器、Go、Debian、npm 和 Rust 下载源，解决下载超时及 Rust 连接失败。
+- 启动 PostgreSQL／ParadeDB、Redis、v0.9.0 docreader；前后端采用当前工作区源码。前端利用已有锁定依赖构建，再按现有 Nginx 运行层打包；后端复用官方 v0.9.0 运行层，从源码编译 standard 及 anydoc 引擎，保留本地知识生产模块和 BrowserSkill 运行资源。
+- 最终后端镜像为 weknora-local-app:standard-anydoc，前端为 weknora-local-ui:standard。标准版使用 PostgreSQL 检索和数据库、Redis／Asynq、独立 docreader，前端访问 http://localhost，容器宿主侧后端端口 8080。
+- 本地 .env、.compose.standard.yaml、.standard-runtime/ 保存部署配置与构建材料，已确认被 Git 忽略；密钥随机生成，不写入提交。数据库、文件及 Redis 使用持久卷，未迁移旧 Lite 数据。
+
+### Check（验证）
+
+- 前端类型检查和 Vite 生产构建通过，保留既有大包提示；后端 standard 与带 anydoc 构建均完成，最终运行带 anydoc 的成果，没有停留在中途不带该引擎的镜像。
+- 五个标准服务运行；app、PostgreSQL 和 docreader 健康检查通过，后端 /health 返回 status=ok，Redis 任务处理器正常启动。数据库迁移到 135，dirty=false；production_documents 表存在，生产接口未登录返回 401。
+- Windows Edge 实际打开 http://localhost/login，中文登录页显示正常，无页面脚本错误；前端 HTTP 200，反向代理的 /api/v1/auth/config 正常返回。
+- 没有创建测试用户或填入模型凭据；未执行登录后的真实模型问答、知识生产、文档解析效果或业务功能验收。现有 Lite 账号／资料不会自动出现在新的 PostgreSQL 中。
+- 检查完整任务差异和 git diff --check，仅暂存本条记录；保留原有批次 0008、生产方案修改及演示稿重命名。
+
+### Act（总结）
+
+标准版已运行，按规则创建本地中文提交，不推送。后续可在仓库目录执行 wsl -d Ubuntu -u root -- docker compose ps 查看状态，执行 wsl -d Ubuntu -u root -- docker compose up -d --no-build 启动现有成果；配置由本地 .env 的 COMPOSE_FILE 指向标准部署覆盖文件。重建需使用本地 .standard-runtime/Dockerfile.anydoc 和前端构建材料，避免误用纯上游镜像覆盖定制后端。首次使用需创建账户及配置真实模型；本批不声称完成业务效果验收。
+
+---
+
 ## 0013 第13批－区分知识生产侧栏图标（界面，2026-11-03）
 
 ### Plan（计划）
