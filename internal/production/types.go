@@ -9,6 +9,8 @@ const ProtocolVersion = "production.v1"
 const PolicyVersion = "blocks.v1"
 
 type Document struct {
+	LibraryID     string    `json:"library_id" gorm:"size:36;index"`
+	Status        string    `json:"status" gorm:"->;-:migration"`
 	ID            string    `json:"id" gorm:"primaryKey;size:36"`
 	TenantID      uint64    `json:"-" gorm:"index"`
 	OwnerID       string    `json:"-" gorm:"size:64"`

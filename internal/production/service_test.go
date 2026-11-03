@@ -116,6 +116,9 @@ func setup(t *testing.T) (*Service, *testQueue, *testChat) {
 	script, err := os.ReadFile("../../migrations/sqlite/000052_knowledge_production.up.sql")
 	require.NoError(t, err)
 	require.NoError(t, db.Exec(string(script)).Error)
+	migration, err := os.ReadFile("../../migrations/sqlite/000053_production_libraries.up.sql")
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(string(migration)).Error)
 	q, m := &testQueue{}, &testChat{}
 	return NewService(db, &testModels{chat: m}, q), q, m
 }

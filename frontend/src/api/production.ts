@@ -1,10 +1,11 @@
 import { get, post, put } from '@/utils/request'
 
 export interface ProductionDocument {
-  id: string; title: string; body: string; source_url: string; source_id: string;
+  id: string; library_id: string; status: string; title: string; body: string; source_url: string; source_id: string;
   source_version: string; source_path: string; document_type: string; domain: string;
   scenario: string; document_time: string; hash: string; created_at: string;
 }
+export interface ProductionLibrary { id: string; name: string; description: string; created_at: string; document_count: number }
 export interface ProductionBlock {
   id: number; start_byte: number; end_byte: number; chapter: string; text: string;
 }
@@ -36,7 +37,9 @@ async function data<T>(request: Promise<{ success: boolean; data: T }>): Promise
 }
 const base = '/api/v1/production'
 export const productionAPI = {
-  list: () => data(get<{ success: boolean; data: ProductionDocument[] }>(`${base}/documents`)),
+  libraries: () => data(get<{ success: boolean; data: ProductionLibrary[] }>(`${base}/libraries`)),
+  createLibrary: (name: string, description: string) => data(post<{ success: boolean; data: ProductionLibrary }>(`${base}/libraries`, { name, description })),
+  list: (libraryId = '') => data(get<{ success: boolean; data: ProductionDocument[] }>(`${base}/documents`, { params: { library_id: libraryId } })),
   import: (document: Partial<ProductionDocument>) => data(post<{ success: boolean; data: ProductionDocument }>(`${base}/documents`, document)),
   detail: (id: string, runId = '') => data(get<{ success: boolean; data: ProductionDetail }>(`${base}/documents/${id}`, { params: { run_id: runId } })),
   start: (id: string, modelId: string) => data(post<{ success: boolean; data: ProductionRun }>(`${base}/documents/${id}/runs`, { model_id: modelId })),

@@ -33,7 +33,7 @@ func productionResponse(c *gin.Context, data any, err error) {
 	c.JSON(status, gin.H{"success": false, "message": message})
 }
 func (h *ProductionHandler) List(c *gin.Context) {
-	v, e := h.service.Documents(c.Request.Context())
+	v, e := h.service.LibraryDocuments(c.Request.Context(), c.Query("library_id"))
 	productionResponse(c, v, e)
 }
 func (h *ProductionHandler) Import(c *gin.Context) {
@@ -109,5 +109,23 @@ func (h *ProductionHandler) Edit(c *gin.Context) {
 }
 func (h *ProductionHandler) Export(c *gin.Context) {
 	v, e := h.service.Export(c.Request.Context(), c.Param("id"), c.Query("run_id"))
+	productionResponse(c, v, e)
+}
+
+func (h *ProductionHandler) Libraries(c *gin.Context) {
+	v, e := h.service.Libraries(c.Request.Context())
+	productionResponse(c, v, e)
+}
+func (h *ProductionHandler) CreateLibrary(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8000)
+	var input struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		productionResponse(c, nil, production.ErrInvalid)
+		return
+	}
+	v, e := h.service.CreateLibrary(c.Request.Context(), input.Name, input.Description)
 	productionResponse(c, v, e)
 }

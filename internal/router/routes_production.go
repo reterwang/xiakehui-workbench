@@ -13,6 +13,8 @@ func RegisterProductionRoutes(r *gin.RouterGroup, h *handler.ProductionHandler, 
 		return
 	}
 	p := r.Group("/production", g.Viewer())
+	p.GET("/libraries", h.Libraries)
+	p.POST("/libraries", g.Contributor(), h.CreateLibrary)
 	p.GET("/documents", h.List)
 	p.GET("/documents/:id", h.Detail)
 	p.GET("/documents/:id/export", h.Export)

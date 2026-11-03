@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { productionAPI, type ProductionDocument } from '@/api/production'
+import { useAuthStore } from '@/stores/auth'
 import { folderMetadata } from './folder'
 
-const emit = defineEmits<{ imported: [] }>()
+const props = defineProps<{ libraryId: string; disabled?: boolean }>()
+const emit = defineEmits<{ imported: []; busy: [value: boolean] }>()
+const auth = useAuthStore()
 const dialog = ref<HTMLDialogElement>()
 type Row = { path: string; document?: Partial<ProductionDocument>; type?: string; domain?: string; status: string; error: string }
 const rows = ref<Row[]>([]), busy = ref(false)
+let disposed = false
+watch(busy, value => emit('busy', value), { flush: 'sync' })
+onBeforeUnmount(() => { disposed = true })
 const pending = computed(() => rows.value.filter(r => r.document && r.status === '待导入'))
 const message = ref('')
 const failure = (e: unknown) => {
@@ -16,10 +22,12 @@ const failure = (e: unknown) => {
 async function choose(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
+  const tenant = auth.effectiveTenantId
   input.value = ''
   rows.value = []; message.value = ''; busy.value = true
   try {
     for (const file of files.sort((a, b) => a.webkitRelativePath.localeCompare(b.webkitRelativePath))) {
+      if (disposed || tenant !== auth.effectiveTenantId) return
       const row: Row = { path: file.webkitRelativePath, status: '待导入', error: '' }
       try {
         const metadata = folderMetadata(row.path)
@@ -35,12 +43,15 @@ async function choose(event: Event) {
   } finally { busy.value = false }
 }
 async function run() {
+  const tenant = auth.effectiveTenantId, libraryId = props.libraryId
   busy.value = true; message.value = ''
   try {
     for (const row of pending.value) {
-      try { await productionAPI.import(row.document!); row.status = '已导入'; row.document = undefined }
+      if (disposed || tenant !== auth.effectiveTenantId) return
+      try { await productionAPI.import({ ...row.document!, library_id: libraryId }); row.status = '已导入'; row.document = undefined }
       catch (e) { row.status = '失败'; row.error = failure(e) }
     }
+    if (disposed || tenant !== auth.effectiveTenantId) return
     message.value = `已导入 ${rows.value.filter(r => r.status === '已导入').length} 份，失败 ${rows.value.filter(r => r.status === '失败').length} 份，跳过 ${rows.value.filter(r => r.status === '已跳过').length} 份。`
     emit('imported')
   } finally { busy.value = false }
@@ -52,7 +63,7 @@ function retry() {
 </script>
 
 <template>
-  <button type="button" class="button" @click="dialog?.showModal()">导入文件夹</button>
+  <button type="button" class="button" :disabled="disabled || busy" @click="dialog?.showModal()">导入文件夹</button>
   <dialog ref="dialog" @cancel="busy && $event.preventDefault()">
     <h2>导入文件夹</h2>
     <p>请选择资料类型文件夹，例如“04-会议纪要”。自动读取所有子目录中的文件，以第二层目录作为业务领域，保留完整来源目录。</p>

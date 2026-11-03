@@ -66,12 +66,32 @@ func (s *Service) Import(ctx context.Context, input Document) (*Document, error)
 	if c.TenantID == 0 || c.UserID == "" {
 		return nil, invalid("需要登录后导入资料")
 	}
-	d := Document{ID: uuid.NewString(), TenantID: c.TenantID, OwnerID: c.UserID, Title: strings.TrimSpace(input.Title), Body: input.Body, SourceURL: input.SourceURL, SourceID: input.SourceID, SourceVersion: input.SourceVersion, SourcePath: input.SourcePath, DocumentType: input.DocumentType, Domain: input.Domain, Scenario: input.Scenario, DocumentTime: input.DocumentTime, Hash: digest(input.Body)}
+	if input.LibraryID == "" {
+		library, err := s.defaultLibrary(ctx)
+		if err != nil {
+			return nil, err
+		}
+		input.LibraryID = library.ID
+	}
+	if _, err := s.Library(ctx, input.LibraryID); err != nil {
+		return nil, err
+	}
+	d := Document{LibraryID: input.LibraryID, ID: uuid.NewString(), TenantID: c.TenantID, OwnerID: c.UserID, Title: strings.TrimSpace(input.Title), Body: input.Body, SourceURL: input.SourceURL, SourceID: input.SourceID, SourceVersion: input.SourceVersion, SourcePath: input.SourcePath, DocumentType: input.DocumentType, Domain: input.Domain, Scenario: input.Scenario, DocumentTime: input.DocumentTime, Hash: digest(input.Body)}
 	return &d, s.db.WithContext(ctx).Create(&d).Error
 }
 func (s *Service) Documents(ctx context.Context) ([]Document, error) {
+	return s.LibraryDocuments(ctx, "")
+}
+func (s *Service) LibraryDocuments(ctx context.Context, libraryID string) ([]Document, error) {
 	items := []Document{}
-	err := scope(ctx, s.db).Omit("body").Order("created_at DESC").Limit(200).Find(&items).Error
+	query := scope(ctx, s.db.Model(&Document{}))
+	if libraryID != "" {
+		if _, err := s.Library(ctx, libraryID); err != nil {
+			return nil, err
+		}
+		query = query.Where("library_id = ?", libraryID)
+	}
+	err := query.Select("production_documents.id, library_id, title, source_url, source_id, source_version, source_path, document_type, domain, scenario, document_time, hash, created_at, COALESCE((SELECT status FROM production_runs WHERE document_id = production_documents.id ORDER BY created_at DESC, id DESC LIMIT 1), 'unprocessed') AS status").Order("created_at DESC, id DESC").Find(&items).Error
 	return items, err
 }
 func (s *Service) document(ctx context.Context, id string) (*Document, error) {

@@ -6,13 +6,16 @@ import { productionAPI, type ProductionDetail, type ProductionDocument, type Pro
 import { useAuthStore } from '@/stores/auth'
 import { downloadText, mergeUnits, splitUnit, unitText } from './units'
 import FolderImport from './FolderImport.vue'
+import { markdownResult } from './export'
 
+const props = defineProps<{ libraryId: string; libraryName: string }>()
+const emit = defineEmits<{ back: [] }>()
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const tab = ref('sources'), query = ref(''), documents = ref<ProductionDocument[]>([])
 const tags = ref<ProductionTag[]>([]), models = ref<ModelConfig[]>([]), modelId = ref('')
 const detail = ref<ProductionDetail>(), selectedId = ref(''), runId = ref(''), selectedUnit = ref(0)
 const units = ref<ProductionUnit[]>([]), dirty = ref(false), saving = ref(false), loading = ref(true)
-const error = ref(''), notice = ref(''), splitAfter = ref(0)
+const error = ref(''), notice = ref(''), splitAfter = ref(0), folderImporting = ref(false)
 const importDialog = ref<HTMLDialogElement>(), reviewDialog = ref<HTMLDialogElement>()
 const reviewing = ref<ProductionTag>()
 const reviewForm = reactive({ key: '', example: '', note: '' })
@@ -50,7 +53,7 @@ async function loadDetail(id: string, requestedRun = '') {
   splitAfter.value = result.units[0]?.start_block || 0
   if (!modelId.value) modelId.value = result.runs[0]?.model_id || models.value[0]?.id || ''
 }
-function mayLeave() { return !dirty.value || window.confirm('有尚未保存的标注调整，是否放弃这些调整？') }
+function mayLeave() { if (folderImporting.value) return false; return !dirty.value || window.confirm('有尚未保存的标注调整，是否放弃这些调整？') }
 async function selectDocument(id: string) {
   if (!mayLeave()) return
   await action(async () => {
@@ -67,15 +70,15 @@ async function selectRun(event: Event) {
 async function refresh() {
   if (!mayLeave()) return
   await action(async () => {
-    const [sources, dictionary] = await Promise.all([productionAPI.list(), productionAPI.tags()])
+    const [sources, dictionary] = await Promise.all([productionAPI.list(props.libraryId), productionAPI.tags()])
     documents.value = sources; tags.value = dictionary
     if (selectedId.value) await loadDetail(selectedId.value, runId.value)
   })
 }
 async function importDocument() {
   await action(async () => {
-    const source = await productionAPI.import(form)
-    documents.value = await productionAPI.list()
+    const source = await productionAPI.import({ ...form, library_id: props.libraryId })
+    documents.value = await productionAPI.list(props.libraryId)
     await loadDetail(source.id)
     importDialog.value?.close(); Object.assign(form, emptyForm())
     await router.replace({ query: { ...route.query, document: source.id } })
@@ -147,13 +150,19 @@ async function review(decision: string) {
 async function exportResult(format: 'json' | 'markdown') {
   await action(async () => {
     if (dirty.value) throw new Error('请先保存或放弃标注调整，再导出成果')
+    if (!detail.value) return
+    if (currentRun.value?.status !== 'succeeded') {
+      const d = detail.value.document
+      const state = currentRun.value?.status || 'unprocessed'
+      if (format === 'json') downloadText(`${d.title}.source.json`, JSON.stringify({ document: d, blocks: detail.value.blocks, status: state, error: currentRun.value?.error, publication_status: 'not_published' }, null, 2), 'application/json;charset=utf-8')
+      else downloadText(`${d.title}.original.md`, `# ${d.title}\n\n> 尚无已完成成果，当前状态：${stateLabel[state] || '未处理'}。\n\n${d.body}`, 'text/markdown;charset=utf-8')
+      notice.value = '已导出完整原文及来源信息，当前任务尚未完成。'; return
+    }
     const result = await productionAPI.export(selectedId.value, runId.value)
     const name = detail.value?.document.title || '生产成果'
     if (format === 'json') downloadText(`${name}.production.json`, JSON.stringify(result, null, 2), 'application/json;charset=utf-8')
     else {
-      const d = detail.value!
-      const preamble = `# ${d.document.title}\n\n业务领域：${d.document.domain}\n来源目录：${d.document.source_path}\n来源：${d.document.source_url || '本地导入'}\n生产任务：${runId.value}\n\n> 生产成果，不代表知识已经审核发布。结构化映射以 JSON 为准。\n\n`
-      downloadText(`${name}.production.md`, preamble + units.value.map((u, i) => `## 内容单元 ${i + 1}\n\n标签：${u.tags.join('、') || '未匹配'}\n原文块：${u.start_block}–${u.end_block}\n\n${unitText(u, d.blocks)}`).join('\n\n'), 'text/markdown;charset=utf-8')
+      downloadText(`${name}.production.md`, markdownResult(result), 'text/markdown;charset=utf-8')
     }
     notice.value = '成果已导出。生产完成不代表知识已经发布。'
   })
@@ -172,7 +181,7 @@ async function poll() {
   }
   if (!disposed) timer = setTimeout(poll, 3000)
 }
-function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
+function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value || folderImporting.value) { event.preventDefault(); event.returnValue = '' } }
 onBeforeRouteLeave(() => mayLeave())
 watch(() => auth.effectiveTenantId, () => {
   requestVersion++; selectedId.value = ''; runId.value = ''; detail.value = undefined
@@ -180,19 +189,19 @@ watch(() => auth.effectiveTenantId, () => {
   importDialog.value?.close(); reviewDialog.value?.close(); dictionaryDialog.value?.close()
   Object.assign(form, emptyForm()); error.value = ''; notice.value = ''
   action(async () => {
-    const [sources, dictionary, availableModels] = await Promise.all([productionAPI.list(), productionAPI.tags(), listModels('KnowledgeQA')])
+    const [sources, dictionary, availableModels] = await Promise.all([productionAPI.list(props.libraryId), productionAPI.tags(), listModels('KnowledgeQA')])
     documents.value = sources; tags.value = dictionary; models.value = availableModels; modelId.value = availableModels[0]?.id || ''
   })
 })
 onMounted(async () => {
   await action(async () => {
-    const result = await Promise.allSettled([productionAPI.list(), productionAPI.tags(), listModels('KnowledgeQA')])
+    const result = await Promise.allSettled([productionAPI.list(props.libraryId), productionAPI.tags(), listModels('KnowledgeQA')])
     if (result[0].status === 'fulfilled') documents.value = result[0].value
     if (result[1].status === 'fulfilled') tags.value = result[1].value
     if (result[2].status === 'fulfilled') { models.value = result[2].value; modelId.value = models.value[0]?.id || '' }
     const failed = result.find(r => r.status === 'rejected')
     if (failed?.status === 'rejected') throw failed.reason
-    const id = typeof route.query.document === 'string' ? route.query.document : documents.value[0]?.id
+    const id = documents.value.find(d => d.id === route.query.document)?.id || documents.value[0]?.id
     if (id) await loadDetail(id)
   })
   loading.value = false; poll(); window.addEventListener('beforeunload', beforeUnload)
@@ -203,8 +212,8 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(timer); 
 <template>
   <main class="production-workbench">
     <header class="page-header">
-      <div><div class="eyebrow">KNOWLEDGE PRODUCTION</div><h1>知识生产工作台 <span>初版</span></h1><p>保留资料原貌，让每一段知识都有上下文、有属性、有来源。</p></div>
-      <div class="header-actions"><FolderImport v-if="canEdit" @imported="refresh" /><button class="button" :disabled="saving" @click="refresh">刷新</button><button v-if="canEdit" class="button primary" @click="importDialog?.showModal()">＋ 导入资料</button></div>
+      <div><div class="eyebrow">KNOWLEDGE PRODUCTION</div><h1>{{ props.libraryName }}</h1><p>保留资料原貌，让每一段知识都有上下文、有属性、有来源。</p></div>
+      <div class="header-actions"><button class="button" :disabled="saving || folderImporting" @click="mayLeave() && emit('back')">← 资料列表</button><FolderImport :library-id="props.libraryId" :disabled="saving" v-if="canEdit" @busy="folderImporting = $event" @imported="() => nextTick(refresh)" /><button class="button" :disabled="saving" @click="refresh">刷新</button><button v-if="canEdit" class="button primary" @click="importDialog?.showModal()">＋ 导入资料</button></div>
     </header>
     <div class="pipeline" aria-label="生产流程"><span>01 <b>清洗资料</b></span><i>→</i><span>02 <b>内容单元</b></span><i>→</i><span>03 <b>语义打标</b></span><i>→</i><span>04 <b>通用成果</b></span><small>后续接入 Wiki，再审核发布</small></div>
     <div v-if="error" class="banner danger" role="alert">{{ error }}<button aria-label="关闭错误提示" @click="error = ''">×</button></div>
@@ -212,14 +221,14 @@ onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(timer); 
     <nav class="tabs" aria-label="工作台模块"><button v-for="item in tabs" :key="item.key" :class="{ active: tab === item.key }" @click="tab = item.key">{{ item.title }}<span v-if="item.key === 'candidates' && candidates.length" class="count">{{ candidates.length }}</span></button><span class="scope-note">个人资料 · 空间标签字典</span></nav>
     <div v-if="loading" class="empty" role="status">正在加载工作台…</div>
     <div v-else-if="tab === 'sources'" class="source-layout">
-      <aside class="source-list"><label class="search-label"><span class="sr-only">搜索资料</span><input v-model="query" placeholder="搜索标题、业务或目录" /></label><div class="list-caption">来源资料 <span>{{ documents.length }} / 最近 200 份</span></div>
+      <aside class="source-list"><label class="search-label"><span class="sr-only">搜索资料</span><input v-model="query" placeholder="搜索标题、业务或目录" /></label><div class="list-caption">来源资料 <span>{{ documents.length }} 份</span></div>
         <button v-for="d in visibleDocuments" :key="d.id" class="source-item" :class="{ selected: selectedId === d.id }" @click="selectDocument(d.id)"><span class="document-icon">文</span><span><strong>{{ d.title }}</strong><small>{{ d.domain }} · {{ d.document_type }}</small><small class="path">{{ d.source_path }}</small></span></button>
         <div v-if="!visibleDocuments.length" class="aside-empty">{{ documents.length ? '没有匹配的资料' : '导入一份清洗后的资料，开始生产。' }}</div>
       </aside>
       <section v-if="detail" class="production-detail">
         <div class="document-header"><div><h2>{{ detail.document.title }}</h2><p>{{ detail.document.source_path }} <span>／ {{ detail.document.domain }}<template v-if="detail.document.scenario"> · {{ detail.document.scenario }}</template></span></p></div><a v-if="detail.document.source_url" :href="detail.document.source_url" target="_blank" rel="noopener noreferrer" class="text-link">查看来源 ↗</a></div>
         <div class="metadata"><span>资料时间：{{ detail.document.document_time || '未填写' }}</span><span>来源版本：{{ detail.document.source_version || '未提供' }}</span><span>原文快照已保留</span></div>
-        <div class="run-toolbar"><label><span class="sr-only">生产模型</span><select v-model="modelId" :disabled="busy || !canEdit"><option value="">选择对话模型</option><option v-for="m in models" :key="m.id" :value="m.id">{{ m.display_name || m.name }}</option></select></label><button v-if="canEdit" class="button primary" :disabled="saving || busy || !modelId" @click="start">{{ busy ? '正在处理…' : detail.runs.length ? '重新生产' : '开始生产' }}</button><div class="toolbar-spacer" /><button class="button" :disabled="saving || currentRun?.status !== 'succeeded' || dirty" @click="exportResult('json')">导出 JSON</button><button class="button" :disabled="saving || currentRun?.status !== 'succeeded' || dirty" @click="exportResult('markdown')">导出 Markdown</button></div>
+        <div class="run-toolbar"><label><span class="sr-only">生产模型</span><select v-model="modelId" :disabled="busy || !canEdit"><option value="">选择对话模型</option><option v-for="m in models" :key="m.id" :value="m.id">{{ m.display_name || m.name }}</option></select></label><button v-if="canEdit" class="button primary" :disabled="saving || busy || !modelId" @click="start">{{ busy ? '正在处理…' : detail.runs.length ? '重新生产' : '开始生产' }}</button><div class="toolbar-spacer" /><button class="button" :disabled="saving || dirty" @click="exportResult('json')">导出 JSON</button><button class="button" :disabled="saving || dirty" @click="exportResult('markdown')">导出 Markdown</button></div>
         <p v-if="!models.length" class="inline-warning">暂无可用对话模型，请先在设置中配置模型，再刷新工作台。</p>
         <div v-if="detail.runs.length" class="run-status"><label>生产记录 <select :value="runId" @change="selectRun"><option v-for="r in detail.runs" :key="r.id" :value="r.id">{{ date(r.created_at) }} · {{ stateLabel[r.status] }}</option></select></label><span v-if="currentRun" class="status" :class="currentRun.status">{{ stateLabel[currentRun.status] }}<template v-if="currentRun.status === 'running'"> {{ currentRun.progress }}%</template></span><span v-if="dirty" class="unsaved">有未保存调整</span><button v-if="dirty" class="button small" :disabled="saving" @click="save">保存标注</button></div>
         <div v-if="currentRun?.status === 'failed'" class="banner danger">{{ currentRun.error }}<span>可选择模型后重新生产，失败记录会保留。</span></div>

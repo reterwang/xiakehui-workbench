@@ -117,7 +117,7 @@ const router = createRouter({
         {
           path: "production",
           name: "knowledgeProduction",
-          component: () => import("../views/production/ProductionWorkbench.vue"),
+          component: () => import("../views/production/ProductionLibraries.vue"),
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
