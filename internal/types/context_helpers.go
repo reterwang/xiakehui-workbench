@@ -6,6 +6,19 @@ import (
 	"strings"
 )
 
+type wikiReviewAccessKey struct{}
+
+// WithWikiReviewAccess is for the interactive member review/history handler,
+// never for agent retrieval or ordinary page reads.
+func WithWikiReviewAccess(ctx context.Context) context.Context {
+	return context.WithValue(ctx, wikiReviewAccessKey{}, true)
+}
+
+func WikiReviewAccessFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(wikiReviewAccessKey{}).(bool)
+	return v
+}
+
 // EnvLanguage returns the WEKNORA_LANGUAGE environment variable value, or empty string if unset.
 func EnvLanguage() string {
 	return strings.TrimSpace(os.Getenv("WEKNORA_LANGUAGE"))

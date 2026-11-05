@@ -23,6 +23,7 @@
             :class="{ 'wiki-rev-item--active': selectedVersion === rev.version }" @click="selectRevision(rev)">
             <div class="wiki-rev-item-primary">
               <span class="wiki-rev-version">v{{ rev.version }}</span>
+              <t-tag v-if="rev.review_state" size="small" :theme="rev.review_state === 'pending' ? 'warning' : 'default'">{{ reviewLabel(rev.review_state) }}</t-tag>
             </div>
             <div class="wiki-rev-item-secondary">
               <span>{{ sourceLabel(rev.edit_source) }}</span>
@@ -43,6 +44,21 @@
 
       <!-- Detail pane -->
       <div class="wiki-rev-detail">
+        <div v-if="reviewDetail?.review_state" class="wiki-review-panel">
+          <div>{{ reviewLabel(reviewDetail.review_state) }} · {{ sourceLabel(reviewDetail.edit_source) }}<span v-if="reviewDetail.editor_id"> · 修改人 {{ reviewDetail.editor_id }}</span></div>
+          <div v-if="reviewDetail.reviewer_id">审核人 {{ reviewDetail.reviewer_id }} · {{ formatShortTime(reviewDetail.reviewed_at) }}</div>
+          <div v-if="reviewDetail.review_reason">退回原因：{{ reviewDetail.review_reason }}</div>
+          <div v-if="reviewDetail.source_refs?.length">来源：{{ reviewDetail.source_refs.map(ref => ref.split('|').slice(1).join('|') || ref).join('、') }}</div>
+          <template v-if="canReview && reviewDetail.review_state === 'pending' && reviewDetail.version === currentPage?.review_version">
+            <p>审核已发布版本到本次修订的累计差异；通过后立即发布。</p>
+            <t-textarea v-model="reviewReason" placeholder="退回原因（退回时必填）" :maxlength="1000" :autosize="{ minRows: 2, maxRows: 4 }" />
+            <div class="wiki-review-actions">
+              <t-button size="small" theme="primary" :loading="reviewing" :disabled="loadingDetail || diffLoading || !diffPair || snapshotMissing" @click="doReview('approve')">通过并发布</t-button>
+              <t-button size="small" variant="outline" theme="warning" :disabled="loadingDetail || reviewing || !reviewReason.trim()" @click="doReview('reject')">退回</t-button>
+            </div>
+          </template>
+          <t-button v-if="canEdit && (reviewDetail.review_state === 'rejected' || reviewDetail.review_state === 'pending') && reviewDetail.version === currentPage?.review_version" size="small" variant="text" @click="emit('edit-proposal')">修改后重新提交</t-button>
+        </div>
         <template v-if="selectedVersion !== null && canShowDiff">
           <div class="wiki-rev-detail-head">
             <div class="wiki-rev-detail-context">
@@ -58,7 +74,7 @@
                   {{ option.label }}
                 </button>
               </div>
-              <t-popconfirm v-if="canEdit && selectedRevision"
+              <t-popconfirm v-if="canEdit && selectedRevision && selectedRevision.version < (currentVersion || 0)"
                 :content="t('knowledgeEditor.wikiBrowser.revertConfirm', { ver: selectedRevision.version })"
                 @confirm="doRevert">
                 <t-button size="small" variant="text" theme="warning" :loading="reverting">
@@ -104,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
@@ -112,6 +128,8 @@ import {
   listWikiRevisions,
   getWikiRevision,
   revertWikiPage,
+  reviewWikiRevision,
+  getWikiPage,
   type WikiPage,
   type WikiPageRevision,
 } from '@/api/wiki'
@@ -137,11 +155,13 @@ const props = defineProps<{
   slug: string
   currentPage: WikiPage | null
   canEdit?: boolean
+  canReview?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:visible', visible: boolean): void
   (e: 'reverted', page: WikiPage): void
+  (e: 'edit-proposal'): void
 }>()
 
 const { t } = useI18n()
@@ -163,10 +183,40 @@ const loadingList = ref(false)
 
 const selectedVersion = ref<number | null>(null)
 const selectedRevision = ref<WikiPageRevision | null>(null)
+const currentRevision = ref<WikiPageRevision | null>(null)
+const reviewDetail = computed(() => isCurrentSelected.value ? currentRevision.value : selectedRevision.value)
 const detailContent = ref('')
 const loadingDetail = ref(false)
 const viewMode = ref<ViewMode>('incremental')
 const reverting = ref(false)
+const reviewing = ref(false)
+const reviewReason = ref('')
+function reviewLabel(state?: string) { return ({ pending: '待审核', rejected: '已退回', approved: '已发布', superseded: '已被后续修订替代' } as Record<string, string>)[state || ''] || '' }
+async function doReview(action: 'approve' | 'reject') {
+  if (!props.currentPage || !selectedRevision.value || loadingDetail.value || diffLoading.value || reviewing.value) return
+  const kbId = props.kbId, slug = props.slug
+  reviewing.value = true
+  try {
+    const res: any = await reviewWikiRevision(kbId, { slug, version: selectedRevision.value.version, published_version: props.currentPage.version, action, reason: reviewReason.value })
+    if (props.kbId !== kbId || props.slug !== slug) return
+    emit('reverted', res.data || res)
+    MessagePlugin.success(action === 'approve' ? '审核通过，已发布' : '已退回，原已发布内容保持可用')
+    reviewReason.value = ''
+    await nextTick()
+    resetAndLoad()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || '审核失败')
+    if (e?.status === 409 && props.kbId === kbId && props.slug === slug) {
+      try {
+        const res: any = await getWikiPage(kbId, slug)
+        if (props.kbId !== kbId || props.slug !== slug) return
+        emit('reverted', res.data || res)
+        await nextTick()
+        resetAndLoad()
+      } catch { MessagePlugin.error('最新修订加载失败，请关闭后重新打开版本历史') }
+    }
+  } finally { reviewing.value = false }
+}
 const diffLoading = ref(false)
 const diffPair = ref<DiffPair | null>(null)
 // True when the selected version's own snapshot is gone (e.g. pruned between
@@ -187,7 +237,7 @@ const canShowDiff = computed(() => {
   if (selectedVersion.value === null || !props.currentPage) return false
   if (viewMode.value === 'raw') return true
   if (viewMode.value === 'cumulative') {
-    return !isCurrentSelected.value && selectedVersion.value! < currentVersion.value!
+    return !isCurrentSelected.value
   }
   // incremental: v1 diffs from empty; later versions diff from the previous one
   return selectedVersion.value! >= 1
@@ -199,7 +249,7 @@ const viewModeOptions = computed(() => {
   const cur = currentVersion.value!
   const options: Array<{ value: ViewMode; label: string }> = []
   options.push({ value: 'incremental', label: t('knowledgeEditor.wikiBrowser.revisionDiffIncremental') })
-  if (ver < cur) {
+  if (ver !== cur) {
     options.push({ value: 'cumulative', label: t('knowledgeEditor.wikiBrowser.revisionDiffCumulative') })
   }
   options.push({ value: 'raw', label: t('knowledgeEditor.wikiBrowser.revisionRaw') })
@@ -221,6 +271,7 @@ const versionRangeLabel = computed(() => {
 })
 
 const contextHint = computed(() => {
+  if (selectedVersion.value! > (currentVersion.value || 0) && viewMode.value !== 'raw') return '已发布内容 → 所选修订的累计差异'
   if (viewMode.value === 'raw' && selectedRevision.value) {
     return [
       sourceLabel(selectedRevision.value.edit_source),
@@ -269,10 +320,12 @@ const diffSections = computed(() => {
 })
 
 watch(
-  () => [props.visible, props.slug] as const,
+  () => [props.visible, props.slug, props.kbId] as const,
   ([visible]) => {
     if (visible && props.slug) {
       resetAndLoad()
+    } else {
+      listRequestSeq++; detailRequestSeq++; diffRequestSeq++
     }
   },
 )
@@ -302,6 +355,7 @@ function snapshotFromPage(page: WikiPage): WikiRevisionSnapshot {
     title: page.title || '',
     summary: page.summary || '',
     content: page.content || '',
+    aliases: JSON.stringify(page.aliases || []), page_type: page.page_type || '', status: page.status || '',
   }
 }
 
@@ -310,6 +364,7 @@ function snapshotFromRevisionData(data: WikiPageRevision, content: string): Wiki
     title: data.title || '',
     summary: data.summary || '',
     content,
+    aliases: JSON.stringify(data.aliases || []), page_type: data.page_type || '', status: data.status || '',
   }
 }
 
@@ -356,7 +411,10 @@ async function loadDiffPair() {
   let fromVer = 0
   let toVer = 0
 
-  if (viewMode.value === 'incremental') {
+  if (selectedVersion.value! > currentVer) {
+    fromVer = currentVer
+    toVer = selectedVersion.value!
+  } else if (viewMode.value === 'incremental') {
     toVer = isCurrentSelected.value ? currentVer : selectedVersion.value!
     fromVer = toVer - 1
   } else {
@@ -410,6 +468,8 @@ async function loadDiffPair() {
 }
 
 function resetAndLoad() {
+  reviewReason.value = ''
+  listRequestSeq++
   detailRequestSeq++
   diffRequestSeq++
   snapshotCache.clear()
@@ -417,6 +477,7 @@ function resetAndLoad() {
   total.value = 0
   selectedVersion.value = props.currentPage?.version ?? null
   selectedRevision.value = null
+  currentRevision.value = null
   detailContent.value = ''
   loadingDetail.value = false
   diffPair.value = null
@@ -427,14 +488,18 @@ function resetAndLoad() {
   void loadDiffPair()
 }
 
+let listRequestSeq = 0
 async function loadList(offset: number) {
+  const seq = ++listRequestSeq
   loadingList.value = true
   try {
     const res = await listWikiRevisions(props.kbId, props.slug, { limit: PAGE_SIZE, offset })
     const data = (res as any).data || (res as any)
+    if (seq !== listRequestSeq) return
     const items: WikiPageRevision[] = data.revisions || []
     if (offset === 0) {
       revisions.value = items
+      currentRevision.value = data.current_revision || null
     } else {
       // Snapshots are created while the user pages through, which shifts the
       // newest-first window. Drop versions we already hold so an overlapping
@@ -443,10 +508,14 @@ async function loadList(offset: number) {
       revisions.value = [...revisions.value, ...items.filter((r) => !seen.has(r.version))]
     }
     total.value = data.total ?? revisions.value.length
+    if (offset === 0 && props.canReview && props.currentPage?.review_version && props.currentPage.review_version > props.currentPage.version) {
+      const latest = items.find(item => item.version === props.currentPage?.review_version)
+      if (latest) await selectRevision(latest)
+    }
   } catch (e: any) {
-    MessagePlugin.error(e?.message || t('knowledgeEditor.wikiBrowser.revisionLoadFailed'))
+    if (seq === listRequestSeq) MessagePlugin.error(e?.message || t('knowledgeEditor.wikiBrowser.revisionLoadFailed'))
   } finally {
-    loadingList.value = false
+    if (seq === listRequestSeq) loadingList.value = false
   }
 }
 
@@ -456,6 +525,7 @@ function loadMore() {
 }
 
 function selectCurrent() {
+  reviewReason.value = ''
   detailRequestSeq++
   selectedVersion.value = props.currentPage?.version ?? null
   selectedRevision.value = null
@@ -470,6 +540,7 @@ function selectCurrent() {
 let detailRequestSeq = 0
 
 async function selectRevision(rev: WikiPageRevision) {
+  reviewReason.value = ''
   const seq = ++detailRequestSeq
   selectedVersion.value = rev.version
   selectedRevision.value = rev
@@ -501,7 +572,7 @@ async function doRevert() {
   try {
     const res = await revertWikiPage(props.kbId, props.slug, selectedRevision.value.version)
     const updated = ((res as any).data || (res as any)) as WikiPage
-    MessagePlugin.success(t('knowledgeEditor.wikiBrowser.revertSuccess', { ver: selectedRevision.value.version }))
+    MessagePlugin.success(updated.review_state === 'pending' ? '历史内容已提交审核，通过后生效' : t('knowledgeEditor.wikiBrowser.revertSuccess', { ver: selectedRevision.value.version }))
     emit('reverted', updated)
     // Stay open: reload so the just-created snapshot of the pre-revert
     // version shows up and the "current" entry reflects the new version.
@@ -521,6 +592,9 @@ function revisionDiffFieldLabel(field: WikiRevisionDiffField): string {
   switch (field) {
     case 'title':
       return t('knowledgeEditor.wikiBrowser.revisionDiffTitle')
+    case 'aliases': return '别名'
+    case 'page_type': return '页面类型'
+    case 'status': return '页面状态'
     case 'summary':
       return t('knowledgeEditor.wikiBrowser.revisionDiffSummary')
     default:
@@ -560,6 +634,20 @@ function formatShortTime(iso?: string): string {
 </script>
 
 <style scoped>
+.wiki-review-panel {
+  padding: 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+  font-size: var(--app-text-sm);
+  line-height: 1.7;
+  max-height: 260px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.wiki-review-actions { display: flex; gap: 8px; margin-top: 10px; }
+
 .wiki-rev-layout {
   display: flex;
   flex: 1;

@@ -108,6 +108,9 @@ func TestReduceSlugUpdatesAppliesAMergeInsideTheLossLimit(t *testing.T) {
 	require.False(t, deferred)
 	after, err := pageSvc.GetPageBySlug(context.Background(), "kb-row-guard", "entity/pmp")
 	require.NoError(t, err)
+	require.Equal(t, stored, after.Content, "successful reduce is a proposal until reviewed")
+	require.Equal(t, page.Version, after.Version)
+	after = approveWikiTestProposal(t, context.Background(), pageSvc, after)
 	require.Equal(t, strings.TrimSpace(merged), after.Content)
 	require.Equal(t, page.Version+1, after.Version)
 }

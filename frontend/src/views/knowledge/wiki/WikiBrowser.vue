@@ -251,6 +251,10 @@
             </div>
 
             <div class="wiki-sidebar-divider" v-if="indexAvailable"></div>
+            <div v-if="canReview" class="wiki-nav-item" @click="showChangesDrawer = true">
+              <t-icon name="history" class="wiki-nav-icon" />
+              <span class="wiki-nav-text">知识修订</span>
+            </div>
 
             <!-- Tab bar + tree share one horizontal inset so the "new folder"
                  action lines up with the folder rows below. -->
@@ -753,7 +757,8 @@
     <!-- Revision history drawer -->
     <WikiRevisionDrawer v-model:visible="showRevisionDrawer" :kb-id="props.knowledgeBaseId"
       :slug="selectedPage?.slug || ''" :current-page="selectedPage" :can-edit="props.canEdit"
-      @reverted="onPageReverted" />
+      :can-review="canReview" @reverted="onPageReverted" @edit-proposal="editProposal" />
+    <WikiChangesDrawer v-model:visible="showChangesDrawer" :kb-id="props.knowledgeBaseId" @select="openChange" />
 
     <!-- Create page dialog -->
     <t-dialog v-model:visible="showCreatePageDialog" :header="$t('knowledgeEditor.wikiBrowser.newPageTitle')"
@@ -830,6 +835,8 @@ import type { ProtectedFileAccessContext } from '@/utils/protectedFileAccess'
 import picturePreview from '@/components/picture-preview.vue'
 import WikiFolderActions from './WikiFolderActions.vue'
 import WikiRevisionDrawer from './WikiRevisionDrawer.vue'
+import WikiChangesDrawer from './WikiChangesDrawer.vue'
+import { getWikiEditingPage } from '@/api/wiki'
 import {
   expandedWikiDirectoryPaths,
   expandWikiDirectoryPath,
@@ -884,6 +891,7 @@ const props = defineProps<{
   // 对应后端 g.OwnedWikiKBOrAdmin() 守卫（KB creator OR Admin+ OR
   // org-share editor）。父组件没传时按 false 兜底，避免漏 gate。
   canEdit?: boolean
+  canReview?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -3041,6 +3049,21 @@ const editBaseVersion = ref(0)
 const editConflictVersion = ref<number | null>(null)
 
 const showRevisionDrawer = ref(false)
+const showChangesDrawer = ref(false)
+const canReview = computed(() => props.canReview === true)
+const editReviewVersion = ref(0)
+async function openChange(item: WikiPage) {
+  try {
+    const res: any = await getWikiPage(props.knowledgeBaseId, item.slug)
+    selectedPage.value = res.data || res
+    showChangesDrawer.value = false
+    showRevisionDrawer.value = true
+  } catch (e: any) { MessagePlugin.error(e?.message || '修订加载失败') }
+}
+async function editProposal() {
+  showRevisionDrawer.value = false
+  await startEditPage()
+}
 
 const showCreatePageDialog = ref(false)
 const creatingPage = ref(false)
@@ -3054,16 +3077,19 @@ watch(() => selectedPage.value?.slug, () => {
   editConflictVersion.value = null
 })
 
-function startEditPage() {
+async function startEditPage() {
   if (!selectedPage.value) return
-  editForm.value = {
-    title: selectedPage.value.title,
-    summary: selectedPage.value.summary || '',
-    content: selectedPage.value.content || '',
-  }
-  editBaseVersion.value = selectedPage.value.version
-  editConflictVersion.value = null
-  editingPage.value = true
+  const slug = selectedPage.value.slug
+  try {
+    const res: any = await getWikiEditingPage(props.knowledgeBaseId, slug)
+    if (selectedPage.value?.slug !== slug) return
+    const draft: WikiPage = res.data || res
+    editForm.value = { title: draft.title, summary: draft.summary || '', content: draft.content || '' }
+    editBaseVersion.value = draft.version
+    editReviewVersion.value = draft.review_version || 0
+    editConflictVersion.value = null
+    editingPage.value = true
+  } catch (e: any) { MessagePlugin.error(e?.message || '修订加载失败') }
 }
 
 function cancelEditPage() {
@@ -3081,6 +3107,7 @@ async function savePageEdit(versionOverride?: number) {
       summary: editForm.value.summary,
       content: editForm.value.content,
       version: versionOverride ?? editBaseVersion.value,
+      review_version: editReviewVersion.value,
     })
     const updated = ((res as any).data || res) as WikiPage
     // Updates omit the display-only titles; retain the current detail map.
@@ -3088,7 +3115,7 @@ async function savePageEdit(versionOverride?: number) {
     editingPage.value = false
     editConflictVersion.value = null
     updateSidebarPageTitle(slug, updated.title)
-    MessagePlugin.success(t('knowledgeEditor.wikiBrowser.editSaveSuccess'))
+    MessagePlugin.success(updated.review_state === 'pending' ? '已提交审核，当前仍显示已发布内容' : t('knowledgeEditor.wikiBrowser.editSaveSuccess'))
   } catch (e: any) {
     // The request interceptor rejects with a flattened { status, message,
     // ...body } object, so the conflict payload sits on `e` directly.
@@ -3110,6 +3137,7 @@ async function overwriteSavePage() {
   try {
     const res = await getWikiPage(props.knowledgeBaseId, selectedPage.value.slug)
     const latest = ((res as any).data || res) as WikiPage
+    editReviewVersion.value = latest.review_version || 0
     await savePageEdit(latest.version)
   } catch (e) {
     console.error('Failed to fetch latest version for overwrite save:', e)
@@ -3121,7 +3149,7 @@ async function overwriteSavePage() {
 // draft and re-opening the editor on the server's current content.
 async function reloadLatestIntoEditor() {
   await refreshSelectedPage()
-  startEditPage()
+  await startEditPage()
 }
 
 async function confirmDeletePage() {
@@ -3144,9 +3172,15 @@ function openRevisionDrawer() {
 }
 
 function onPageReverted(page: WikiPage) {
-  selectedPage.value = page
+  const publishedChanged = selectedPage.value?.version !== page.version
+  selectedPage.value = selectedPage.value?.slug === page.slug ? { ...selectedPage.value, ...page } : page
   editingPage.value = false
   updateSidebarPageTitle(page.slug, page.title)
+  if (publishedChanged) {
+    void loadPages()
+    void loadStats()
+    if (props.view === 'graph') void loadGraph()
+  }
 }
 
 function openCreatePageDialog() {

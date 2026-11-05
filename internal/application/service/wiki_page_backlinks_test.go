@@ -193,6 +193,8 @@ func TestWikiBacklinksIncremental(t *testing.T) {
 					} else {
 						require.NoError(t, h.svc.UpdateAutoLinkedContent(context.Background(), source))
 					}
+					require.Zero(t, backlinkWriteCount(t, h, target.ID), "待审期间不发布反链")
+					require.NoError(t, publishBacklinkProposal(h, source.Slug))
 					current, err := h.repo.GetByID(context.Background(), target.ID)
 					require.NoError(t, err)
 					require.ElementsMatch(t, tc.wantIn, current.InLinks)
@@ -229,6 +231,7 @@ func TestWikiBacklinksBookkeepingAndReorderingAreNoOps(t *testing.T) {
 		require.NoError(t, err)
 		source.Content = backlinkBody([]string{"entity/b", "entity/a"})
 		require.NoError(t, h.svc.UpdateAutoLinkedContent(context.Background(), source))
+		require.NoError(t, publishBacklinkProposal(h, source.Slug))
 		require.Zero(t, backlinkWriteCount(t, h, a.ID))
 		require.Zero(t, backlinkWriteCount(t, h, b.ID))
 	})
@@ -244,6 +247,7 @@ func TestWikiBacklinksMixedDelta(t *testing.T) {
 		source.Content = backlinkBody([]string{"entity/b", "entity/c"})
 		_, err := h.svc.UpdatePage(context.Background(), source)
 		require.NoError(t, err)
+		require.NoError(t, publishBacklinkProposal(h, source.Slug))
 		for _, tc := range []struct {
 			page   *types.WikiPage
 			writes int64
@@ -375,7 +379,11 @@ func TestWikiBacklinksConcurrentSources(t *testing.T) {
 			go func(p *types.WikiPage) {
 				defer wg.Done()
 				<-start
-				errors <- h.svc.UpdateAutoLinkedContent(context.Background(), p)
+				err := h.svc.UpdateAutoLinkedContent(context.Background(), p)
+				if err == nil {
+					err = publishBacklinkProposal(h, p.Slug)
+				}
+				errors <- err
 			}(page)
 		}
 		close(start)
@@ -450,7 +458,11 @@ func TestWikiBacklinksSourceWriteFailureLeavesTargetsUntouched(t *testing.T) {
 					_, err = svc.UpdatePage(ctx, source)
 				}
 				require.ErrorIs(t, err, failure)
-				require.Equal(t, entry, wrapped.called, "确认命中了预期的源页写入分支")
+				wantEntry := entry
+				if entry == "autolink" {
+					wantEntry = "content"
+				} // 自动链接也走版本写入
+				require.Equal(t, wantEntry, wrapped.called, "确认命中了预期的源页写入分支")
 				for _, snapshot := range before {
 					actual, readErr := h.repo.GetByID(ctx, snapshot.ID)
 					require.NoError(t, readErr)
@@ -502,6 +514,7 @@ func TestWikiBacklinksUpdatesOnlyTargetKnowledgeBase(t *testing.T) {
 							err = h.svc.UpdateAutoLinkedContent(ctx, source)
 						}
 						require.NoError(t, err)
+						require.NoError(t, publishBacklinkProposal(h, source.Slug))
 						actual, err := h.repo.GetByID(ctx, target.ID)
 						require.NoError(t, err)
 						require.ElementsMatch(t, want, actual.InLinks)
@@ -517,4 +530,15 @@ func TestWikiBacklinksUpdatesOnlyTargetKnowledgeBase(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Publication, rather than submission, is the moment graph edges change.
+func publishBacklinkProposal(h backlinkHarness, slug string) error {
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: backlinkTestTenant, UserID: "reviewer"})
+	page, err := h.repo.GetBySlug(ctx, backlinkTestKB, slug)
+	if err != nil || page.ReviewState != "pending" {
+		return err
+	}
+	_, err = h.svc.(interfaces.WikiReviewService).ReviewWikiRevision(ctx, backlinkTestKB, types.WikiReviewRequest{Slug: slug, Version: page.ReviewVersion, PublishedVersion: page.Version, Action: "approve"})
+	return err
 }

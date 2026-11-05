@@ -91,6 +91,7 @@ func (s *wikiPageService) CreatePage(ctx context.Context, page *types.WikiPage) 
 	if page.Version == 0 {
 		page.Version = 1
 	}
+	page.ReviewVersion, page.ReviewState = 0, ""
 	page.LastEditSource = types.WikiEditSourceFromContext(ctx)
 	page.LastEditorID, _ = types.UserIDFromContext(ctx)
 	stripWikiPageInlineChunkCitations(page)
@@ -133,6 +134,13 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 	}
 	stripWikiPageInlineChunkCitations(page)
 
+	baseline := existing
+	if repo, ok := s.repo.(interfaces.WikiReviewRepository); ok && existing.ReviewVersion > existing.Version {
+		baseline, err = repo.GetWikiDraft(ctx, existing)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// ── Truncation choke point ────────────────
 	//
 	// Machine edits hand the *whole* page to a model and persist whatever comes
@@ -169,8 +177,8 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 	source := types.WikiEditSourceFromContext(ctx)
 	if source != types.WikiEditSourceUser && source != types.WikiEditSourceRevert &&
 		!types.WikiShrinkAllowedFromContext(ctx) {
-		if missing := wikiWriteMissingRowIdentities(existing.Content, page.Content); len(missing) > 0 {
-			storedIdentities := wikiWriteUniqueRowIdentityCount(existing.Content)
+		if missing := wikiWriteMissingRowIdentities(baseline.Content, page.Content); len(missing) > 0 {
+			storedIdentities := wikiWriteUniqueRowIdentityCount(baseline.Content)
 			lossRatio := wikiWriteRowIdentityLossRatio(len(missing), storedIdentities)
 			lossLimit := wikiWriteIngestRowIdentityLossLimit
 			if source == types.WikiEditSourceAgent {
@@ -223,16 +231,21 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 
 	// Snapshot user-visible fields BEFORE mutation so we can decide whether
 	// this is a real content change or just bookkeeping.
-	contentChanged := existing.Title != page.Title ||
-		existing.Content != page.Content ||
-		existing.Summary != page.Summary ||
-		existing.PageType != page.PageType ||
-		existing.Status != page.Status ||
-		!slices.Equal(existing.Aliases, page.Aliases)
+	contentChanged := baseline.Title != page.Title ||
+		baseline.Content != page.Content ||
+		baseline.Summary != page.Summary ||
+		baseline.PageType != page.PageType ||
+		baseline.Status != page.Status ||
+		!slices.Equal(baseline.Aliases, page.Aliases) ||
+		(existing.ReviewVersion > existing.Version &&
+			(!slices.Equal(baseline.SourceRefs, page.SourceRefs) || !slices.Equal(baseline.ChunkRefs, page.ChunkRefs)))
 
 	// Keep an unmutated copy of the version being replaced: it becomes the
 	// revision snapshot when this turns out to be a real content change.
 	prev := *existing
+	if !contentChanged && existing.ReviewVersion > existing.Version {
+		return existing, nil
+	}
 
 	existing.Title = page.Title
 	existing.Content = page.Content
@@ -264,6 +277,12 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 		// The new version is authored by whoever is driving this write.
 		existing.LastEditSource = types.WikiEditSourceFromContext(ctx)
 		existing.LastEditorID, _ = types.UserIDFromContext(ctx)
+		if reviewRepo, ok := s.repo.(interfaces.WikiReviewRepository); ok && (prev.PageType != types.WikiPageTypeIndex || prev.Slug != "index") {
+			if page.ReviewVersion != prev.ReviewVersion || (page.Version > 0 && page.Version != prev.Version) {
+				return nil, repository.ErrWikiPageConflict
+			}
+			return reviewRepo.SubmitWikiRevision(ctx, &prev, existing)
+		}
 
 		// Snapshot the superseded version and write the new one atomically,
 		// so the content of every past version is preserved and a failed
@@ -295,30 +314,19 @@ func (s *wikiPageService) UpdatePageMeta(ctx context.Context, page *types.WikiPa
 	return s.repo.UpdateMeta(ctx, page)
 }
 
-// UpdateAutoLinkedContent persists content produced by machine-only link
-// decorators (cross-link injection / dead-link cleanup) without bumping
-// `version`. Out-links are re-parsed from the new body and bidirectional
-// in-link references on target pages are refreshed so link navigation stays
-// consistent — only the user-facing revision counter is preserved.
+// UpdateAutoLinkedContent submits machine link decoration through the same
+// review gate. A decorator based on published text must not overwrite a
+// newer proposal; the next decoration pass can run after its approval.
 func (s *wikiPageService) UpdateAutoLinkedContent(ctx context.Context, page *types.WikiPage) error {
-	existing, err := s.repo.GetBySlug(ctx, page.KnowledgeBaseID, page.Slug)
+	current, err := s.repo.GetBySlug(ctx, page.KnowledgeBaseID, page.Slug)
 	if err != nil {
-		return fmt.Errorf("get existing page: %w", err)
+		return err
 	}
-
-	oldOutLinks := existing.OutLinks
-
-	existing.Content = stripWikiInlineChunkCitations(page.Content)
-	existing.OutLinks = s.parseOutLinks(existing.Content)
-	existing.UpdatedAt = time.Now()
-
-	if err := s.repo.UpdateAutoLinkedContent(ctx, existing); err != nil {
-		return fmt.Errorf("update auto-linked content: %w", err)
+	if current.ReviewVersion > current.Version {
+		return nil
 	}
-
-	s.syncInLinks(ctx, existing.TenantID, existing.KnowledgeBaseID, existing.Slug, oldOutLinks, existing.OutLinks)
-
-	return nil
+	_, err = s.UpdatePage(ctx, page)
+	return err
 }
 
 // revisionFromPage builds the immutable snapshot row for the given page
@@ -383,10 +391,22 @@ func (s *wikiPageService) ListRevisions(
 	if err != nil {
 		return nil, fmt.Errorf("list wiki page revisions: %w", err)
 	}
+	var currentRevision *types.WikiPageRevision
+	if page.ReviewVersion > 0 {
+		currentRevision, err = s.repo.GetRevision(ctx, kbID, page.ID, page.Version)
+		if err != nil && !errors.Is(err, repository.ErrWikiPageNotFound) {
+			return nil, err
+		}
+		if currentRevision != nil {
+			currentRevision.Content = ""
+			currentRevision.CandidateSnapshot = ""
+		}
+	}
 	return &types.WikiPageRevisionListResponse{
-		Revisions:      revs,
-		Total:          total,
-		CurrentVersion: page.Version,
+		CurrentRevision: currentRevision,
+		Revisions:       revs,
+		Total:           total,
+		CurrentVersion:  page.Version,
 	}, nil
 }
 

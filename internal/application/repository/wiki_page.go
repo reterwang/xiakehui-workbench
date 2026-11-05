@@ -186,7 +186,8 @@ func updateWikiPageRow(db *gorm.DB, page *types.WikiPage) error {
 // wikiRevisionListColumns is the projection for revision listings — every
 // column except the potentially multi-hundred-KB content body.
 const wikiRevisionListColumns = "id, tenant_id, knowledge_base_id, page_id, slug, version, " +
-	"title, page_type, status, summary, aliases, edit_source, editor_id, edited_at, created_at"
+	"title, page_type, status, summary, aliases, edit_source, editor_id, edited_at, created_at, " +
+	"review_state, reviewer_id, reviewed_at, review_reason"
 
 // ListRevisions returns snapshots for a page newest-first, content omitted.
 func (r *wikiPageRepository) ListRevisions(
@@ -194,6 +195,7 @@ func (r *wikiPageRepository) ListRevisions(
 ) ([]*types.WikiPageRevision, int64, error) {
 	base := r.db.WithContext(ctx).Model(&types.WikiPageRevision{}).
 		Where("knowledge_base_id = ? AND page_id = ?", kbID, pageID)
+	base = visibleWikiRevisions(base, ctx).Where("version <> (SELECT version FROM wiki_pages WHERE id = ?)", pageID)
 
 	var total int64
 	if err := base.Count(&total).Error; err != nil {
@@ -217,13 +219,20 @@ func (r *wikiPageRepository) GetRevision(
 	ctx context.Context, kbID string, pageID string, version int,
 ) (*types.WikiPageRevision, error) {
 	var rev types.WikiPageRevision
-	if err := r.db.WithContext(ctx).
+	if err := visibleWikiRevisions(r.db.WithContext(ctx), ctx).
 		Where("knowledge_base_id = ? AND page_id = ? AND version = ?", kbID, pageID, version).
 		First(&rev).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrWikiPageNotFound
 		}
 		return nil, err
+	}
+	if rev.CandidateSnapshot != "" {
+		var candidate types.WikiPage
+		if err := json.Unmarshal([]byte(rev.CandidateSnapshot), &candidate); err != nil {
+			return nil, err
+		}
+		rev.SourceRefs = candidate.SourceRefs
 	}
 	return &rev, nil
 }
@@ -237,7 +246,7 @@ func (r *wikiPageRepository) PruneRevisions(ctx context.Context, req types.WikiR
 	}
 	db := r.db.WithContext(ctx)
 	if req.KeepFromVersion > 0 && len(req.PrunableSources) > 0 {
-		if err := db.
+		if err := db.Where("review_state = ''").
 			Where("page_id = ? AND version < ? AND edit_source IN ?",
 				req.PageID, req.KeepFromVersion, req.PrunableSources).
 			Delete(&types.WikiPageRevision{}).Error; err != nil {
@@ -245,7 +254,7 @@ func (r *wikiPageRepository) PruneRevisions(ctx context.Context, req types.WikiR
 		}
 	}
 	if req.HardKeepFromVersion > 0 {
-		if err := db.
+		if err := db.Where("review_state = ''").
 			Where("page_id = ? AND version < ?", req.PageID, req.HardKeepFromVersion).
 			Delete(&types.WikiPageRevision{}).Error; err != nil {
 			return err

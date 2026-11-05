@@ -26,6 +26,7 @@ type WikiPageHandler struct {
 	lintService   *service.WikiLintService
 	auditService  interfaces.AuditLogService
 	memoryService interfaces.MemoryService
+	memberRepo    interfaces.TenantMemberRepository
 }
 
 // NewWikiPageHandler creates a new wiki page handler
@@ -35,6 +36,7 @@ func NewWikiPageHandler(
 	lintService *service.WikiLintService,
 	auditService interfaces.AuditLogService,
 	memoryService interfaces.MemoryService,
+	memberRepo interfaces.TenantMemberRepository,
 ) *WikiPageHandler {
 	return &WikiPageHandler{
 		wikiService:   wikiService,
@@ -42,6 +44,7 @@ func NewWikiPageHandler(
 		lintService:   lintService,
 		auditService:  auditService,
 		memoryService: memoryService,
+		memberRepo:    memberRepo,
 	}
 }
 
@@ -535,11 +538,27 @@ func (h *WikiPageHandler) UpdatePage(c *gin.Context) {
 		})
 		return
 	}
+	if req.ReviewVersion != nil && *req.ReviewVersion != existing.ReviewVersion {
+		c.JSON(http.StatusConflict, gin.H{"error": "待审核修订已变化，请重新加载", "current_version": existing.Version})
+		return
+	}
 
 	// Merge the provided fields onto the stored page so absent fields keep
 	// their value — the service's UpdatePage semantics are "full intended
 	// state", and sending it a half-empty struct would clear real data.
 	page := *existing
+	if editor, ok := h.wikiService.(interfaces.WikiEditingService); ok {
+		draft, loadErr := editor.GetWikiEditingPage(ctx, kbID, slug)
+		if loadErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": loadErr.Error()})
+			return
+		}
+		if draft.Version != existing.Version || draft.ReviewVersion != existing.ReviewVersion {
+			c.JSON(http.StatusConflict, gin.H{"error": "修订已变化，请重新加载", "current_version": draft.Version})
+			return
+		}
+		page = *draft
+	}
 	if req.Title != nil {
 		page.Title = strings.TrimSpace(*req.Title)
 	}
@@ -580,7 +599,7 @@ func (h *WikiPageHandler) UpdatePage(c *gin.Context) {
 		return
 	}
 
-	if updated.Version != existing.Version {
+	if updated.Version != existing.Version || updated.ReviewVersion != existing.ReviewVersion {
 		h.recordManualWikiActivity(ctx, updated, "manual_edit")
 	}
 	c.JSON(http.StatusOK, updated)
@@ -621,6 +640,9 @@ func (h *WikiPageHandler) ListRevisions(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	if kb, loadErr := h.kbService.GetKnowledgeBaseByID(ctx, kbID); loadErr == nil && h.canReviewWiki(ctx, kb) {
+		ctx = types.WithWikiReviewAccess(ctx)
+	}
 
 	// content_version keeps the list envelope so the assistant can read one
 	// revision without the bare-object response that `version` returns.

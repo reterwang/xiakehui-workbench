@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS wiki_pages (
     page_metadata     TEXT DEFAULT '{}',
     aliases           TEXT DEFAULT '[]',
     version           INTEGER NOT NULL DEFAULT 1,
+    review_version    INTEGER NOT NULL DEFAULT 0,
+    review_state      VARCHAR(16) NOT NULL DEFAULT '',
     last_edit_source  VARCHAR(16) NOT NULL DEFAULT '',
     last_editor_id    VARCHAR(64) NOT NULL DEFAULT '',
     created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -69,6 +71,11 @@ CREATE TABLE IF NOT EXISTS wiki_page_revisions (
     aliases           TEXT DEFAULT '[]',
     edit_source       VARCHAR(16) NOT NULL DEFAULT '',
     editor_id         VARCHAR(64) NOT NULL DEFAULT '',
+    review_state      VARCHAR(16) NOT NULL DEFAULT '',
+    reviewer_id       VARCHAR(64) NOT NULL DEFAULT '',
+    reviewed_at       DATETIME,
+    review_reason     TEXT NOT NULL DEFAULT '',
+    candidate_snapshot TEXT NOT NULL DEFAULT '',
     edited_at         DATETIME DEFAULT CURRENT_TIMESTAMP,
     created_at        DATETIME DEFAULT CURRENT_TIMESTAMP
 );

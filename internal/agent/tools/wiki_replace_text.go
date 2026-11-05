@@ -110,6 +110,12 @@ func (t *wikiReplaceTextTool) Execute(ctx context.Context, args json.RawMessage)
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("Failed to fetch page %s: %v", params.Slug, err)}, nil
 	}
 
+	if editor, ok := t.wikiPageService.(interfaces.WikiEditingService); ok {
+		existingPage, err = editor.GetWikiEditingPage(ctx, kbID, params.Slug)
+		if err != nil {
+			return &types.ToolResult{Success: false, Error: err.Error()}, nil
+		}
+	}
 	replacementCount := strings.Count(existingPage.Content, params.OldText)
 	if replacementCount == 0 {
 		return &types.ToolResult{Success: false, Error: "old_text not found in the current page content. Ensure you copy it exactly as it appears."}, nil
@@ -127,7 +133,7 @@ func (t *wikiReplaceTextTool) Execute(ctx context.Context, args json.RawMessage)
 		existingPage.SourceRefs = wikiSourceRefs(sourceDocs)
 	}
 
-	_, err = t.wikiPageService.UpdatePage(ctx, existingPage)
+	updated, err := t.wikiPageService.UpdatePage(ctx, existingPage)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: "Failed to update page: " + err.Error()}, nil
 	}
@@ -136,6 +142,9 @@ func (t *wikiReplaceTextTool) Execute(ctx context.Context, args json.RawMessage)
 	newPreview := truncateRunes(params.NewText, 80)
 
 	output := fmt.Sprintf("Successfully replaced %d occurrence(s) on page [[%s]].\n- Old: %s\n- New: %s", replacementCount, params.Slug, oldPreview, newPreview)
+	if updated != nil && updated.ReviewState == "pending" {
+		output += "\nChanges are pending member review. Published content is unchanged."
+	}
 
 	return &types.ToolResult{
 		Success: true,

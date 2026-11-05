@@ -54,3 +54,12 @@ test('first version diffs from empty baseline', () => {
   )
   assert.ok(sections.every((section) => section.lines.every((line) => line.type === 'add')))
 })
+
+
+test('review shows alias, type and status changes even when the body is unchanged', () => {
+  const sections = diffWikiRevision(
+    { title: 'A', summary: 'S', content: 'C', aliases: '["old"]', page_type: 'concept', status: 'published' },
+    { title: 'A', summary: 'S', content: 'C', aliases: '[]', page_type: 'entity', status: 'archived' },
+  )
+  assert.deepEqual(sections.map(section => section.field), ['aliases', 'page_type', 'status'])
+})

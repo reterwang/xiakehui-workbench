@@ -24,7 +24,8 @@ func newWikiRevisionTestService(t *testing.T) (context.Context, wikiRevisionTest
 	require.NoError(t, db.AutoMigrate(&types.WikiFolder{}, &types.WikiPage{}, &types.WikiPageRevision{}))
 	repo := repository.NewWikiPageRepository(db)
 	svc := NewWikiPageService(repo, nil, nil, nil, nil, nil)
-	return context.Background(), wikiRevisionTestHarness{svc: svc}, db
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "reviewer"})
+	return ctx, wikiRevisionTestHarness{svc: svc}, db
 }
 
 func TestUpdateWikiPageSnapshotsSupersededVersion(t *testing.T) {
@@ -42,7 +43,7 @@ func TestUpdateWikiPageSnapshotsSupersededVersion(t *testing.T) {
 	// First real edit: v1 must be snapshotted, v2 becomes current.
 	edit := *created
 	edit.Content = "v2 body"
-	updated, err := h.svc.UpdatePage(types.WithWikiEditSource(ctx, types.WikiEditSourceAgent), &edit)
+	updated, err := h.updateAndApprove(t, types.WithWikiEditSource(ctx, types.WikiEditSourceAgent), &edit)
 	require.NoError(t, err)
 	require.Equal(t, 2, updated.Version)
 	require.Equal(t, types.WikiEditSourceAgent, updated.LastEditSource)
@@ -65,7 +66,7 @@ func TestUpdateWikiPageSnapshotsSupersededVersion(t *testing.T) {
 
 	// Bookkeeping-only write (identical content) must not create a snapshot.
 	same := *updated
-	_, err = h.svc.UpdatePage(ctx, &same)
+	_, err = h.updateAndApprove(t, ctx, &same)
 	require.NoError(t, err)
 	resp, err = h.svc.ListRevisions(ctx, kb, "concept/rag", 50, 0)
 	require.NoError(t, err)
@@ -85,7 +86,7 @@ func TestUpdateWikiPagePersistsClearedFields(t *testing.T) {
 
 	edit := *created
 	edit.Summary = ""
-	updated, err := h.svc.UpdatePage(ctx, &edit)
+	updated, err := h.updateAndApprove(t, ctx, &edit)
 	require.NoError(t, err)
 	require.Equal(t, 2, updated.Version)
 	require.Empty(t, updated.Summary)
@@ -94,7 +95,7 @@ func TestUpdateWikiPagePersistsClearedFields(t *testing.T) {
 	// aware write path: a fresh update with identical fields must be treated
 	// as a no-op (no version bump).
 	again := *updated
-	roundTripped, err := h.svc.UpdatePage(ctx, &again)
+	roundTripped, err := h.updateAndApprove(t, ctx, &again)
 	require.NoError(t, err)
 	require.Equal(t, 2, roundTripped.Version)
 	require.Empty(t, roundTripped.Summary)
@@ -113,7 +114,7 @@ func TestRevertWikiPageToVersion(t *testing.T) {
 	edit := *created
 	edit.Content = "rewritten body"
 	edit.Title = "Acme Corp"
-	_, err = h.svc.UpdatePage(ctx, &edit)
+	_, err = h.updateAndApprove(t, ctx, &edit)
 	require.NoError(t, err)
 
 	// Reverting to the current version is a client mistake, and must be
@@ -123,7 +124,9 @@ func TestRevertWikiPageToVersion(t *testing.T) {
 
 	reverted, err := h.svc.RevertPageToVersion(ctx, kb, "entity/acme", 1)
 	require.NoError(t, err)
-	require.Equal(t, 3, reverted.Version, "revert applies as a fresh edit")
+	require.Equal(t, 2, reverted.Version, "revert waits for review")
+	reverted = approveWikiTestProposal(t, ctx, h.svc, reverted)
+	require.Equal(t, 3, reverted.Version)
 	require.Equal(t, "original body", reverted.Content)
 	require.Equal(t, "Acme", reverted.Title)
 	require.Equal(t, types.WikiEditSourceRevert, reverted.LastEditSource)
@@ -139,7 +142,7 @@ func TestRevertWikiPageToVersion(t *testing.T) {
 	require.Equal(t, "rewritten body", rev2.Content)
 }
 
-func TestWikiPageRevisionsArePruned(t *testing.T) {
+func TestWikiReviewDecisionsAreRetained(t *testing.T) {
 	ctx, h, db := newWikiRevisionTestService(t)
 	const kb = "kb-prune-rev"
 
@@ -153,20 +156,20 @@ func TestWikiPageRevisionsArePruned(t *testing.T) {
 	for i := 2; i <= total+1; i++ {
 		edit := *page
 		edit.Content = fmt.Sprintf("v%d", i)
-		page, err = h.svc.UpdatePage(ctx, &edit)
+		page, err = h.updateAndApprove(t, ctx, &edit)
 		require.NoError(t, err)
 	}
 	require.Equal(t, total+1, page.Version)
 
 	var count int64
 	require.NoError(t, db.Model(&types.WikiPageRevision{}).Where("page_id = ?", page.ID).Count(&count).Error)
-	require.LessOrEqual(t, count, int64(types.WikiMaxRevisionsPerPage))
+	require.Equal(t, int64(total+1), count, "review decisions and baselines are retained")
 
-	// The newest snapshot survives, the oldest is gone.
+	// Review history retains both the newest snapshot and the baseline.
 	_, err = h.svc.GetRevision(ctx, kb, "concept/hot", page.Version-1)
 	require.NoError(t, err)
 	_, err = h.svc.GetRevision(ctx, kb, "concept/hot", 1)
-	require.Error(t, err)
+	require.NoError(t, err)
 }
 
 // A page the pipeline rewrites constantly must not lose the handful of human
@@ -184,13 +187,13 @@ func TestPipelineChurnDoesNotEvictHumanRevisions(t *testing.T) {
 	// One more human edit, then a long tail of pipeline rewrites.
 	edit := *page
 	edit.Content = "handwritten v2"
-	page, err = h.svc.UpdatePage(types.WithWikiEditSource(ctx, types.WikiEditSourceUser), &edit)
+	page, err = h.updateAndApprove(t, types.WithWikiEditSource(ctx, types.WikiEditSourceUser), &edit)
 	require.NoError(t, err)
 
 	for i := 0; i < types.WikiMaxRevisionsPerPage+10; i++ {
 		next := *page
 		next.Content = fmt.Sprintf("pipeline rewrite %d", i)
-		page, err = h.svc.UpdatePage(ctx, &next)
+		page, err = h.updateAndApprove(t, ctx, &next)
 		require.NoError(t, err)
 	}
 
@@ -201,9 +204,9 @@ func TestPipelineChurnDoesNotEvictHumanRevisions(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "handwritten v2", v2.Content)
 
-	// Old pipeline snapshots are still pruned.
+	// Approved pipeline snapshots are retained as review evidence.
 	_, err = h.svc.GetRevision(ctx, kb, "concept/hub", 3)
-	require.Error(t, err)
+	require.NoError(t, err)
 }
 
 func TestDeletePageDropsRevisionHistory(t *testing.T) {
@@ -217,16 +220,36 @@ func TestDeletePageDropsRevisionHistory(t *testing.T) {
 	require.NoError(t, err)
 	edit := *page
 	edit.Content = "v2"
-	page, err = h.svc.UpdatePage(ctx, &edit)
+	page, err = h.updateAndApprove(t, ctx, &edit)
 	require.NoError(t, err)
 
 	var before int64
 	require.NoError(t, db.Model(&types.WikiPageRevision{}).Where("page_id = ?", page.ID).Count(&before).Error)
-	require.Equal(t, int64(1), before)
+	require.Equal(t, int64(2), before)
 
 	require.NoError(t, h.svc.DeletePage(ctx, kb, "concept/doomed"))
 
 	var after int64
 	require.NoError(t, db.Model(&types.WikiPageRevision{}).Where("page_id = ?", page.ID).Count(&after).Error)
 	require.Zero(t, after, "a deleted page must not leave unreachable content snapshots behind")
+}
+
+// Existing revision tests now explicitly review proposals before testing the
+// resulting published history. Submission/isolation is covered separately.
+func approveWikiTestProposal(t *testing.T, ctx context.Context, svc ifaces.WikiPageService, page *types.WikiPage) *types.WikiPage {
+	t.Helper()
+	if page.ReviewState != "pending" {
+		return page
+	}
+	ctx = types.WithCaller(ctx, types.Caller{TenantID: page.TenantID, UserID: "reviewer"})
+	approved, err := svc.(ifaces.WikiReviewService).ReviewWikiRevision(ctx, page.KnowledgeBaseID, types.WikiReviewRequest{Slug: page.Slug, Version: page.ReviewVersion, PublishedVersion: page.Version, Action: "approve"})
+	require.NoError(t, err)
+	return approved
+}
+func (h wikiRevisionTestHarness) updateAndApprove(t *testing.T, ctx context.Context, page *types.WikiPage) (*types.WikiPage, error) {
+	updated, err := h.svc.UpdatePage(ctx, page)
+	if err != nil {
+		return nil, err
+	}
+	return approveWikiTestProposal(t, ctx, h.svc, updated), nil
 }

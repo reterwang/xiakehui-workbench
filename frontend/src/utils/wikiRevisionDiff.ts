@@ -1,6 +1,6 @@
 import { diffWikiLines, type WikiDiffLine } from './wikiLineDiff'
 
-export type WikiRevisionDiffField = 'title' | 'summary' | 'content'
+export type WikiRevisionDiffField = 'title' | 'summary' | 'content' | 'aliases' | 'page_type' | 'status'
 
 export interface WikiRevisionDiffSection {
   field: WikiRevisionDiffField
@@ -11,6 +11,9 @@ export interface WikiRevisionSnapshot {
   title: string
   summary: string
   content: string
+  aliases?: string
+  page_type?: string
+  status?: string
 }
 
 function hasChanges(lines: WikiDiffLine[]): boolean {
@@ -39,5 +42,9 @@ export function diffWikiRevision(
     sections.push({ field: 'content', lines: contentLines })
   }
 
+  for (const field of ['aliases', 'page_type', 'status'] as const) {
+    const lines = diffWikiLines(oldSnap[field] || '', newSnap[field] || '')
+    if (hasChanges(lines)) sections.push({ field, lines })
+  }
   return sections
 }

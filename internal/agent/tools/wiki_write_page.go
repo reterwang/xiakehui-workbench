@@ -179,6 +179,12 @@ func (t *wikiWritePageTool) Execute(ctx context.Context, args json.RawMessage) (
 	var action string
 	if existingPage != nil {
 		// Update
+		if editor, ok := t.wikiPageService.(interfaces.WikiEditingService); ok {
+			existingPage, err = editor.GetWikiEditingPage(ctx, kbID, params.Slug)
+			if err != nil {
+				return &types.ToolResult{Success: false, Error: err.Error()}, nil
+			}
+		}
 		existingPage.Title = params.Title
 		existingPage.Summary = params.Summary
 		existingPage.Content = params.Content
@@ -191,11 +197,15 @@ func (t *wikiWritePageTool) Execute(ctx context.Context, args json.RawMessage) (
 			existingPage.SourceRefs = resolvedRefs
 		}
 
-		_, err = t.wikiPageService.UpdatePage(ctx, existingPage)
+		var updated *types.WikiPage
+		updated, err = t.wikiPageService.UpdatePage(ctx, existingPage)
 		if err != nil {
 			return &types.ToolResult{Success: false, Error: "Failed to update page: " + err.Error()}, nil
 		}
 		action = "updated"
+		if updated != nil && updated.ReviewState == "pending" {
+			action = "submitted a revision for review on"
+		}
 	} else {
 		// Create
 		newPage := &types.WikiPage{

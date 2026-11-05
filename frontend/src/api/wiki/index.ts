@@ -32,6 +32,8 @@ export interface WikiPage {
   out_links: string[];
   page_metadata: Record<string, any>;
   version: number;
+  review_version?: number;
+  review_state?: string;
   // Author kind of the current version: 'pipeline' | 'agent' | 'user' |
   // 'revert'. Empty/missing on legacy rows (treat as 'pipeline').
   last_edit_source?: string;
@@ -189,6 +191,7 @@ export function getWikiPage(kbId: string, slug: string) {
 // had when the user started editing; the backend answers 409 (with
 // `current_version` in the body) when someone else edited in between.
 export interface WikiPageUpdatePayload {
+  review_version?: number;
   title?: string;
   content?: string;
   summary?: string;
@@ -209,6 +212,11 @@ export function deleteWikiPage(kbId: string, slug: string) {
 // WikiPageRevision is one immutable snapshot of a superseded page version.
 // `content` is only populated when fetching a single revision.
 export interface WikiPageRevision {
+  review_state?: string;
+  reviewer_id?: string;
+  reviewed_at?: string;
+  review_reason?: string;
+  source_refs?: string[];
   id: string;
   tenant_id: number;
   knowledge_base_id: string;
@@ -227,15 +235,30 @@ export interface WikiPageRevision {
   created_at: string;
 }
 
+export function listWikiChanges(kbId: string, state = 'pending', limit = 30, offset = 0) {
+  const query = new URLSearchParams({ state, limit: String(limit), offset: String(offset) });
+  return get(`/api/v1/knowledgebase/${kbId}/wiki/changes?${query}`);
+}
+
+export function reviewWikiRevision(kbId: string, data: {
+  slug: string; version: number; published_version: number; action: 'approve' | 'reject'; reason?: string;
+}) {
+  return post(`/api/v1/knowledgebase/${kbId}/wiki/review`, data);
+}
+
+export function getWikiEditingPage(kbId: string, slug: string) {
+  return get(`/api/v1/knowledgebase/${kbId}/wiki/editing/${encodeSlugPath(slug)}`);
+}
+
 export interface WikiRevisionListResponse {
+  current_revision?: WikiPageRevision;
   revisions: WikiPageRevision[];
   total: number;
   current_version: number;
 }
 
 // listWikiRevisions returns the page's historical snapshots newest-first
-// (content omitted) plus the current version number. The current version has
-// no revision row — it is the page itself.
+// (content omitted) plus the published version number and its review record.
 export function listWikiRevisions(kbId: string, slug: string, params?: { limit?: number; offset?: number }) {
   const query = new URLSearchParams();
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
@@ -250,7 +273,7 @@ export function getWikiRevision(kbId: string, slug: string, version: number) {
 }
 
 // revertWikiPage rolls the page back to a stored revision. Applied as a
-// regular edit: the pre-revert state is snapshotted and version advances,
+// proposed edit: it waits for review before the published version advances,
 // so a revert is itself revertable.
 export function revertWikiPage(kbId: string, slug: string, version: number) {
   return post(`/api/v1/knowledgebase/${kbId}/wiki/revert`, { slug, version });
