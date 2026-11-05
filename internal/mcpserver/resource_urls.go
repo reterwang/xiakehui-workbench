@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 
@@ -237,4 +238,9 @@ type resourceURLFileService struct {
 
 func (s *resourceURLFileService) GetFileURL(_ context.Context, reference string) (string, error) {
 	return s.FileService.GetFileURL(s.ctx, strings.TrimSpace(reference))
+}
+
+// Image reads must use the authorized owner context just like URL signing.
+func (s *resourceURLFileService) GetFile(_ context.Context, reference string) (io.ReadCloser, error) {
+	return s.FileService.GetFile(s.ctx, strings.TrimSpace(reference))
 }

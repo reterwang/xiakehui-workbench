@@ -507,3 +507,20 @@ curl -X DELETE $BASE/api/v1/user/favorites/kb/kb-1 -H "Authorization: Bearer $TO
 ## 实现参考
 
 路由注册：由 `internal/router/router.go` 调用，`RegisterCustomAgentRoutes`、`RegisterSkillRoutes`、`RegisterUserFavoriteRoutes` 定义在 `routes_agent.go`，`RegisterMCPServiceRoutes`（含 MCP OAuth 与 `/agent` 运行时交互）在 `routes_infra.go`，`RegisterMCPEndpointRoutes` 与公开的 `/mcp/:endpoint_id` 在 `routes_mcp_endpoint.go`。Handler：`internal/handler/custom_agent.go`、`internal/handler/mcp_service.go`、`internal/handler/mcp_credentials.go`、`internal/handler/mcp_oauth.go`、`internal/handler/mcp_endpoint.go`、`internal/handler/skill_handler.go`、`internal/handler/user_resource_favorite.go`。
+
+
+## MCP 图片读取与图文回答
+
+原生 MCP 的 `read_document` 增加可选参数 `include_images`（默认 false）和 `image_page`（默认 1）。例如：
+
+```json
+{"knowledge_id":"已授权来源文档ID","include_images":true,"image_page":1}
+```
+
+正文返回保持原样，同时附加 MCP 标准 `image` 内容块（Base64 图片及 MIME 类型），每张图片前有来源和说明文字。`structuredContent.image_assets` 与末尾文字清单提供图片 ID、来源文档/分片、描述、资源地址、是否已包含、总数和 `next_image_page`；图片分页独立于正文 offset/query，每页最多 3 张，每张最多 4 MiB，支持 PNG/JPEG/GIF/WebP。超限或无法读取时该图片标记 unavailable，正文仍可读取。
+
+Agent 可先通过 Wiki 的来源 knowledge_id 定位原文，再读取图片。若原文只有相对附件路径，而图片作为独立文档导入，则使用 `list_documents` 查找对应图片文档，再读取其图片；不根据文件名猜测或创建原文与图片的绑定关系。仅保存相对路径而没有导入实际图片时，MCP 无法生成原图。
+
+图片读取复用端点范围、知识库访问授权与资源绑定校验，在资源所属租户上下文读取已有文件，不抓取正文中的任意 HTTP 地址，不公开凭证。既有图片链接重写机制继续生效；标准图片块无需外部 Agent 再携带浏览器登录态下载原图。
+
+支持 MCP 图片内容块的客户端可将图像交给模型或展示为附件，Agent 可据此组织“文字说明＋对应原型图”。具体最终排版由客户端决定，服务端不保证所有客户端自动采用相同布局。只处理文本或以脚本输出 JSON 的客户端需要自行转交 image 内容块，不能把 Base64 JSON 当作已显示图片。未指定 include_images 的调用保持原有行为，工具数量及权限配置不变。

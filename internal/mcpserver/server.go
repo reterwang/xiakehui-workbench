@@ -132,7 +132,11 @@ const serverInstructions = "WeKnora knowledge workspace. Start with list_knowled
 	"then use search_knowledge for semantic questions, grep_chunks for exact keywords, read_document to read " +
 	"a whole document, and ask to get a synthesized answer with citations. Wiki tools browse the generated " +
 	"wiki when a knowledge base has one. Write tools (add/update/delete_document) exist only on endpoints " +
-	"that enabled them."
+	"that enabled them. For prototypes or illustrations, follow wiki source knowledge_id with read_document " +
+	"include_images=true. It returns standard image content blocks and source metadata; image_page fetches more. " +
+	"If a source has only relative image paths, use list_documents to find separately imported image documents " +
+	"and read_document include_images=true for those exact documents; do not guess associations. " +
+	"Present relevant images beside your explanation when the client supports images; never invent image URLs."
 
 // endpointFromContext returns the endpoint authenticated for this call.
 func endpointFromContext(ctx context.Context) (*types.MCPEndpoint, error) {

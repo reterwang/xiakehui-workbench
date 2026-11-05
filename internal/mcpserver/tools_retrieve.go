@@ -96,6 +96,8 @@ func readDocumentTool() mcp.Tool {
 			"case-insensitively and in any order. Query mode returns at most 20 matches plus one chunk of "+
 			"context on each side, subject to the output size budget; limit does not apply. If truncated, "+
 			"continue with offset=next_offset from the response."),
+		mcp.WithBoolean("include_images", mcp.Description("Return document image assets and standard MCP image content blocks; default false. Use when asked for prototypes or illustrations. Images are paged separately.")),
+		mcp.WithNumber("image_page", mcp.Description("Image page, default 1; up to 3 images per page, independent of text offset.")),
 		mcp.WithString("knowledge_id", mcp.Required(),
 			mcp.Description("Document id from search results or list_documents")),
 		mcp.WithNumber("offset", mcp.Description("0-based position in document reading order, default 0; "+
@@ -406,7 +408,11 @@ func (s *Server) handleReadDocument(ctx context.Context, req mcp.CallToolRequest
 	}
 	res.Data["document"] = summarizeKnowledge(k)
 	res.Data["knowledge_base"] = map[string]any{"id": kb.ID, "name": kb.Name}
-	return toolResultFromAgentTool(res, nil), nil
+	result := toolResultFromAgentTool(res, nil)
+	if req.GetBool("include_images", false) {
+		s.appendDocumentImages(ctx, ep, k, req.GetInt("image_page", 1), result)
+	}
+	return result, nil
 }
 
 // jsonResult renders structured data both as text (for clients that only
