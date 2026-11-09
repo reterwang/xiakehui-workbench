@@ -257,10 +257,6 @@ type WikiPage struct {
 	// sync from background jobs) leave it untouched so it can be used as a
 	// real "the page was edited" signal.
 	Version int `json:"version" gorm:"default:1" extensions:"x-agent"`
-	// ReviewVersion advances for each proposed edit; Version remains the
-	// published version until that exact proposal is approved.
-	ReviewVersion int    `json:"review_version" gorm:"not null;default:0"`
-	ReviewState   string `json:"review_state" gorm:"type:varchar(16);not null;default:''"`
 	// LastEditSource records who authored the CURRENT version: pipeline |
 	// agent | user | revert. Empty for legacy rows (treated as pipeline).
 	// When the version is superseded this value travels into the revision
@@ -319,9 +315,12 @@ func NormalizeWikiEditSource(source string) string {
 	}
 }
 
-// WikiPageRevision preserves published snapshots and proposed revisions.
-// Snapshot content is immutable; review fields record the decision for that
-// exact proposal. Review records are retained independently of legacy pruning.
+// WikiPageRevision is one immutable snapshot of a superseded page version.
+// The current version lives only in wiki_pages; when an edit replaces
+// version V the pre-edit state is inserted here as (page_id, V) inside the
+// same transaction, so every historical version stays diffable and
+// revertable. Rows are pruned per WikiRevisionPruneRequest to bound storage
+// on hot pipeline pages.
 type WikiPageRevision struct {
 	ID              string      `json:"id" gorm:"type:varchar(36);primaryKey"`
 	TenantID        uint64      `json:"tenant_id" gorm:"index"`
@@ -336,15 +335,8 @@ type WikiPageRevision struct {
 	Summary         string      `json:"summary" gorm:"type:text" extensions:"x-agent"`
 	Aliases         StringArray `json:"aliases" gorm:"type:json"`
 	// Author of THIS version (same semantics as WikiPage.LastEditSource).
-	EditSource   string     `json:"edit_source" gorm:"type:varchar(16);default:''" extensions:"x-agent"`
-	EditorID     string     `json:"editor_id" gorm:"type:varchar(64);default:''"`
-	ReviewState  string     `json:"review_state" gorm:"type:varchar(16);not null;default:''"`
-	ReviewerID   string     `json:"reviewer_id,omitempty" gorm:"type:varchar(64);not null;default:''"`
-	ReviewedAt   *time.Time `json:"reviewed_at,omitempty"`
-	ReviewReason string     `json:"review_reason,omitempty" gorm:"type:text;not null;default:''"`
-	// Full candidate metadata is internal. Public reads keep using wiki_pages.
-	CandidateSnapshot string      `json:"-" gorm:"type:text;not null;default:''"`
-	SourceRefs        StringArray `json:"source_refs,omitempty" gorm:"-"`
+	EditSource string `json:"edit_source" gorm:"type:varchar(16);default:''" extensions:"x-agent"`
+	EditorID   string `json:"editor_id" gorm:"type:varchar(64);default:''"`
 	// When this version was authored (the page's updated_at while current).
 	EditedAt  time.Time `json:"edited_at" extensions:"x-agent"`
 	CreatedAt time.Time `json:"created_at"`
@@ -401,21 +393,7 @@ type WikiPageUpdateRequest struct {
 	// Version is the optimistic-lock guard: when > 0 the update is rejected
 	// with a conflict if the stored version differs (someone else edited the
 	// page since the client loaded it). 0 skips the check (legacy clients).
-	Version       int  `json:"version,omitempty"`
-	ReviewVersion *int `json:"review_version,omitempty"`
-}
-
-type WikiReviewRequest struct {
-	Slug             string `json:"slug" binding:"required"`
-	Version          int    `json:"version" binding:"required,min=1"`
-	PublishedVersion int    `json:"published_version" binding:"required,min=1"`
-	Action           string `json:"action" binding:"required,oneof=approve reject"`
-	Reason           string `json:"reason"`
-}
-
-type WikiChangeList struct {
-	Pages []*WikiPage `json:"pages"`
-	Total int64       `json:"total"`
+	Version int `json:"version,omitempty"`
 }
 
 // WikiPageRevisionListResponse is the payload for GET /wiki/revisions/*slug.
@@ -423,10 +401,9 @@ type WikiChangeList struct {
 // the current version is described by CurrentVersion + the page row itself,
 // which the frontend already has.
 type WikiPageRevisionListResponse struct {
-	Revisions       []*WikiPageRevision `json:"revisions"`
-	CurrentRevision *WikiPageRevision   `json:"current_revision,omitempty"`
-	Total           int64               `json:"total" extensions:"x-agent"`
-	CurrentVersion  int                 `json:"current_version" extensions:"x-agent"`
+	Revisions      []*WikiPageRevision `json:"revisions"`
+	Total          int64               `json:"total" extensions:"x-agent"`
+	CurrentVersion int                 `json:"current_version" extensions:"x-agent"`
 }
 
 // WikiPageRevertRequest rolls a page back to one of its stored revisions.

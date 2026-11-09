@@ -90,15 +90,12 @@ func TestUpdateWikiPagePersistsAndClearsAliases(t *testing.T) {
 	page.Aliases = types.StringArray{"new", "alternate"}
 	updated, err := svc.UpdatePage(ctx, page)
 	require.NoError(t, err)
-	require.Equal(t, types.StringArray{"old"}, updated.Aliases)
-	updated = approveWikiTestProposal(t, ctx, svc, updated)
 	require.Equal(t, types.StringArray{"new", "alternate"}, updated.Aliases)
 	require.Equal(t, 2, updated.Version)
 
 	updated.Aliases = types.StringArray{}
 	cleared, err := svc.UpdatePage(ctx, updated)
 	require.NoError(t, err)
-	cleared = approveWikiTestProposal(t, ctx, svc, cleared)
 	require.Empty(t, cleared.Aliases)
 	require.Equal(t, 3, cleared.Version)
 

@@ -191,8 +191,6 @@ func TestUpdatePageWritesAnIngestRewriteAtTheLossLimit(t *testing.T) {
 
 	updated, err := svc.UpdatePage(context.Background(), &rewritten)
 	require.NoError(t, err)
-	require.Equal(t, "pending", updated.ReviewState)
-	updated = approveWikiTestProposal(t, context.Background(), svc, updated)
 	require.Equal(t, rewritten.Content, updated.Content)
 	require.Equal(t, page.Version+1, updated.Version)
 }
@@ -205,8 +203,6 @@ func TestUpdatePageWritesAnIngestRewriteBelowTheLossLimit(t *testing.T) {
 
 	updated, err := svc.UpdatePage(context.Background(), &rewritten)
 	require.NoError(t, err)
-	require.Equal(t, "pending", updated.ReviewState)
-	updated = approveWikiTestProposal(t, context.Background(), svc, updated)
 	require.Equal(t, rewritten.Content, updated.Content)
 	require.Equal(t, page.Version+1, updated.Version)
 }
@@ -222,8 +218,6 @@ func TestUpdatePageWritesAnIngestRewriteThatMergesDuplicateRows(t *testing.T) {
 
 	updated, err := svc.UpdatePage(context.Background(), &rewritten)
 	require.NoError(t, err)
-	require.Equal(t, "pending", updated.ReviewState)
-	updated = approveWikiTestProposal(t, context.Background(), svc, updated)
 	require.Equal(t, rewritten.Content, updated.Content)
 	require.Equal(t, page.Version+1, updated.Version)
 }
@@ -277,7 +271,6 @@ func TestUpdatePageRefusesForTheAgentAtTheIngestLossLimit(t *testing.T) {
 	// The same body is accepted when the ingest pipeline writes it.
 	updated, err := svc.UpdatePage(context.Background(), &truncated)
 	require.NoError(t, err)
-	updated = approveWikiTestProposal(t, context.Background(), svc, updated)
 	require.Equal(t, truncated.Content, updated.Content)
 	require.Equal(t, page.Version+1, updated.Version)
 }
@@ -302,7 +295,6 @@ func TestUpdatePageAllowsDeliberateShrinkage(t *testing.T) {
 			truncated.Content = ledger("PMP", "张三")
 			updated, err := svc.UpdatePage(testCase.ctx, &truncated)
 			require.NoError(t, err)
-			updated = approveWikiTestProposal(t, testCase.ctx, svc, updated)
 			require.Equal(t, truncated.Content, updated.Content)
 			require.Equal(t, page.Version+1, updated.Version)
 		})
@@ -317,8 +309,6 @@ func TestUpdatePageWritesARewriteThatKeepsEveryRow(t *testing.T) {
 
 	updated, err := svc.UpdatePage(context.Background(), &rewritten)
 	require.NoError(t, err)
-	require.Equal(t, "pending", updated.ReviewState)
-	updated = approveWikiTestProposal(t, context.Background(), svc, updated)
 	require.Equal(t, rewritten.Content, updated.Content)
 	require.Equal(t, page.Version+1, updated.Version)
 }
@@ -348,9 +338,6 @@ func TestUpdatePageGuardsTablesWithOptionalOuterPipes(t *testing.T) {
 			rewritten := *page
 			rewritten.Content = tc.rewritten
 			updated, err := svc.UpdatePage(ctx, &rewritten)
-			if err == nil {
-				updated = approveWikiTestProposal(t, ctx, svc, updated)
-			}
 			stored, readErr := svc.GetPageBySlug(ctx, page.KnowledgeBaseID, page.Slug)
 			require.NoError(t, readErr)
 			if tc.refused {

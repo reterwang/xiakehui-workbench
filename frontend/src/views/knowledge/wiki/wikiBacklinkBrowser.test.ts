@@ -33,7 +33,6 @@ async function fixture() {
       if (failure) throw failure
       return { data: response }
     },
-    getWikiEditingPage: async () => ({ data: response }),
     updateWikiPage: async (...args: any[]) => {
       calls.push({ name: 'updateWikiPage', args })
       const { in_link_titles, ...updated } = response
@@ -147,7 +146,7 @@ test('saving page edits retains titles omitted from the mutation response', asyn
     f.respond(page('current', { 'concept/unloaded': 'Unloaded title' }))
     await f.vm.navigateToSlug('current')
     await nextTick()
-    await f.vm.startEditPage()
+    f.vm.startEditPage()
     f.vm.editForm.title = 'Edited title'
     await f.vm.savePageEdit()
     assert.equal(f.vm.selectedPage.title, 'Edited title')

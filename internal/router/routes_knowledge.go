@@ -365,9 +365,6 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		// Revision history (slug is a catch-all like /pages; revert carries
 		// the slug in the body for the same reason move-page does)
 		wikiRead.GET("/revisions/*slug", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListRevisions)
-		wikiRead.GET("/changes", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListWikiChanges)
-		wiki.POST("/review", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ReviewWikiRevision)
-		wiki.GET("/editing/*slug", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.GetWikiEditingPage)
 		wiki.POST("/revert", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.RevertPage)
 
 		// Folder tree (directory nodes)

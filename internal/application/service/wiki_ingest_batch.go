@@ -2001,9 +2001,6 @@ func (s *wikiIngestService) reduceSlugUpdates(
 	}()
 
 	page, err = s.wikiService.GetPageBySlug(ctx, kbID, slug)
-	if editor, ok := s.wikiService.(interfaces.WikiEditingService); ok && err == nil {
-		page, err = editor.GetWikiEditingPage(ctx, kbID, slug)
-	}
 	exists := (err == nil && page != nil)
 
 	if !exists {

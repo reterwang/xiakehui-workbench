@@ -2,6 +2,32 @@
 
 本文件保存中文批次记录，最新记录置顶，当前规则见根目录 AGENTS.md。历史记录反映当时的决策与执行，不作为当前指令；0001 中的旧审批、索引及回滚说明已由当前规范替代，其历史校验结论不代表本轮重新验证。
 
+## 0035 第35批－移除资料库与 Wiki 审核并保留 MCP（功能，2026-11-09）
+
+### Plan（计划）
+
+用户明确取消 A1～A9 资料库／知识生产模块及 B1～B3 Wiki 审核，保留 MCP 图片和配套连接、Skill；完整部署，不丢失或重新生成已有知识。官方 main 获取超时，本次只恢复本地导入的官方 v0.9.0 基线行为，不宣称完成最新 main 升级。
+
+### Do（执行）
+
+- 移除资料库前后端入口、导入打标、字典、导出和生产队列注册；恢复官方 Wiki 编辑、生成、历史和回滚行为，移除审核入口及服务。MCP 图片代码、连接脚本和仓库外 Skill 均保留。
+- 保留旧迁移、production_* 数据表及审核字段。PostgreSQL 139／SQLite 56 归档自定义审核历史，并从活动版本历史移出未批准候选，避免误读为正式版本或与后续版本号冲突；不发布候选、不改已发布 Wiki。新增移除说明，明确后续上游迁移编号核对要求。
+- 本地切换至 official-core-mcp 后端及 official-core 前端，保留 anydoc、PostgreSQL、Redis、docreader 完整模式。暂停后端后备份数据库及文件卷，验证备份目录可读，原镜像和配置保留。本地备份位于被忽略的 .standard-runtime/remove-custom-20261109，不提交。
+
+### Check（验证）
+
+- 前端类型检查、Vite 构建及 10 项 Wiki 前端测试通过；构建保留既有大包提示。完整 anydoc 后端构建成功。
+- 首轮 MCP、service、repository、router 全包通过；扩大验证中 handler 缺少被 Docker 忽略的前端契约文件、SQLite 测试旧版本断言及无关 Excel 测试超时。补齐测试镜像文件并更新 SQLite 最新版本断言后，七个相关包的 Wiki／MCP／迁移／前端契约针对性测试全部通过；不宣称七包全量通过。
+- PostgreSQL 事务预演归档 6202 条（pending 4322、superseded 1880），已发布 5772 页逐行哈希不变，预演回滚；SQLite 归档行为验证通过。实际迁移 139、dirty=false。
+- 切换前后 wiki_pages、knowledges、chunks、chunk_images、production_documents、production_runs 数量及全行聚合哈希完全一致。数据库和文件备份可列目录；未执行重建索引或重新导入。
+- 后端 healthy、健康接口 ok、前端 HTTP 200。真实 MCP 工具发现成功；初次读取参数误用 id，按工具 schema 改为 knowledge_id 后返回 image/png 标准内容块，Base64 118668 字符。未修改业务原文或 Skill。
+
+### Act（总结）
+
+两套定制已在本地实例移除，MCP 图片实测保留。资料库旧数据仍在表内但不再有应用入口；未发布候选保存在 wiki_review_retired_archive，不自动生效。最新官方 main 同步仍受网络阻碍；同步前必须核对本地 PostgreSQL 135～139、SQLite 52～56 迁移编号。只提交本任务文件，保留用户既有方案、演示稿及日志差异，不推送。
+
+---
+
 ## 0034 第34批－线上后端加载模型域名白名单（运维，2026-11-05）
 
 ### Plan（计划）

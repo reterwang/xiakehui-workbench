@@ -496,25 +496,6 @@ curl -X PUT $BASE/api/v1/knowledgebase/kb-1/wiki/issues/i-1/status -H "Authoriza
   -H 'Content-Type: application/json' -d '{"status":"resolved"}'
 ```
 
-## 已有 Wiki 修订审核
-
-已有页面的内容修改返回已发布 `WikiPage`，其中 `review_state=pending`、`review_version` 表示最新候选；`version` 仍为正式发布版本。新页面直接生效。编辑请求可同时提供 `version` 和 `review_version`，检测发布或候选被其他人修改的冲突。
-
-| 接口（前缀 `/api/v1/knowledgebase/:kb_id/wiki`） | 用途 |
-| --- | --- |
-| `GET /changes?state=pending&limit=30&offset=0` | 分页列出发生修订的页面，返回 `{pages,total}`；state 支持 pending、rejected、approved 或空值（全部）。仅所属空间有效成员的网页登录可用。 |
-| `GET /editing/*slug` | 有编辑权限者取得最新候选；无候选时返回已发布页面。正式阅读仍使用 `/pages/*slug`。 |
-| `POST /review` | 所属空间有效成员审核最新候选，Viewer 可用，允许自审；API Key、组织共享与智能体代操作不可用。 |
-| `GET /revisions/*slug` | 沿用历史列表，增加审核状态、人、时间、原因；所属空间网页登录可查看候选，正式检索只提供发布历史。`current_revision` 可携带当前发布版本的审核记录。 |
-
-审核请求示例：
-
-```json
-{"slug":"concept/rule","version":4,"published_version":1,"action":"approve"}
-```
-
-`action` 为 `approve` 或 `reject`。退回必须提供非空 `reason`，最多 4000 字节；通过时立即发布该确定修订。成功返回正式发布 `WikiPage`；过期、重复审核或候选已变更返回 409，需要重新查看。审核决定与发布内容在同一事务提交，失败不切换发布内容。修订号包含中间候选，发布版本可从 v1 跳到 v4。
-
 ## 实现参考
 
 路由注册：`internal/router/routes_knowledge.go` 的 `RegisterFAQRoutes` 与 `RegisterWikiPageRoutes`。Handler：`internal/handler/faq.go`、`internal/handler/wiki_page.go`。
