@@ -52,6 +52,15 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 test "$(docker inspect weknora-images-postgres --format '{{.State.Health.Status}}')" = healthy
+# 镜像的 template1 已预装 paradedb 等扩展；快照包含其结构，须从 template0 恢复。
+# 此处只允许处理本脚本新建的独立数据库，存在业务表时立即停止。
+test "$(docker inspect weknora-images-postgres --format '{{index .Config.Labels "com.docker.compose.project"}}')" = weknora-mcp-images
+docker exec weknora-images-postgres sh -ec '
+ count=$(psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT count(*) FROM pg_tables WHERE tablename IN (\$q\$knowledges\$q\$,\$q\$wiki_pages\$q\$)")
+ test "$count" = 0
+ dropdb -U "$POSTGRES_USER" "$POSTGRES_DB"
+ createdb -U "$POSTGRES_USER" -T template0 "$POSTGRES_DB"
+'
 docker exec -i weknora-images-postgres sh -c 'exec pg_restore --exit-on-error --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database.dump > restore.log 2>&1
 "${compose[@]}" create --no-build app frontend
 app_image=$(python3 -c 'import json; print(json.load(open("compose.json"))["services"]["app"]["image"])')
@@ -64,6 +73,10 @@ for attempt in $(seq 1 90); do
   sleep 2
 done
 curl -fsS http://127.0.0.1:18081/health
+for attempt in $(seq 1 30); do
+  if curl -fsS -o /dev/null http://192.168.24.143:8081/; then break; fi
+  sleep 2
+done
 curl -fsS -o /dev/null http://192.168.24.143:8081/
 while read -r container_id name started; do
   test "$(docker inspect "$container_id" --format '{{.State.StartedAt}}')" = "$started"
