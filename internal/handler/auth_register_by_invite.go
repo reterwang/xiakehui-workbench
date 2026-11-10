@@ -123,6 +123,10 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 //
 // RegisterByInvite requires both an enabled registration mode and a valid token.
 func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
+	if h.configInfo.FeishuEnabled() {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请先使用飞书扫码登录，再使用邀请加入"})
+		return
+	}
 	ctx := c.Request.Context()
 
 	mode := h.resolveRegistrationMode(ctx)

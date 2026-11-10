@@ -6660,6 +6660,13 @@ export default {
     }
   },
   auth: {
+    feishu: {
+      title: 'Feishu QR 로그인', hint: '회사 Feishu로 QR 코드를 스캔하고 로그인을 확인하세요',
+      loading: '로그인 방식 로딩 중…', expired: 'QR 코드가 만료되었습니다. 새로고침 후 다시 스캔하세요.',
+      refresh: 'QR 코드 새로고침', loadError: 'QR 코드를 불러올 수 없습니다. 다시 시도하거나 관리자에게 문의하세요.',
+      adminLogin: '관리자 로그인', companyLogin: '회사 계정 로그인', backToScan: 'Feishu 로그인으로 돌아가기',
+      configError: '로그인 설정을 불러올 수 없습니다. 새로고침하거나 관리자에게 문의하세요.',
+    },
     login: '로그인',
     logout: '로그아웃',
     oidcLogin: 'OIDC로 로그인',

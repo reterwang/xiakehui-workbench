@@ -266,6 +266,10 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 		}, nil
 	}
 	logger.Info(ctx, "Password verification successful")
+	if s.config.FeishuEnabled() && !user.IsSystemAdmin {
+		return &types.LoginResponse{Success: false, Message: "普通用户请使用公司飞书扫码登录"}, nil
+	}
+	user = user.ForLoginSession(types.LoginMethodPassword)
 
 	// Generate tokens. Resolve the target tenant once so the JWT claim
 	// and the tenant we return below agree — otherwise an honoured
@@ -392,7 +396,7 @@ func (s *userService) buildMembershipsForUser(
 		out = append(out, types.Membership{
 			TenantID:   m.TenantID,
 			TenantName: name,
-			Role:       m.Role,
+			Role:       user.LoginRole(m.TenantID, m.Role),
 		})
 	}
 	return out
@@ -504,6 +508,9 @@ func (s *userService) LoginWithOIDC(
 	provisioning types.TenantProvisioningMode,
 	codeVerifier string,
 ) (*types.OIDCCallbackResponse, error) {
+	if s.config.FeishuEnabled() {
+		return nil, errors.New("请使用公司飞书扫码登录")
+	}
 	if strings.TrimSpace(code) == "" {
 		return nil, errors.New("code is required")
 	}
@@ -1013,7 +1020,7 @@ func (s *userService) resolveLoginTenantID(ctx context.Context, user *types.User
 
 	// Membership (or cross-tenant superuser) must still be valid. Mirrors
 	// the gate in SwitchTenant so the two entry points stay consistent.
-	if !user.CanAccessAllTenants {
+	if !user.CanAccessAllTenants || user.LoginMethod == types.LoginMethodFeishu {
 		if s.memberService == nil {
 			logger.Warnf(ctx,
 				"resolveLoginTenantID: member service unavailable; falling back to home for user %s",
@@ -1161,12 +1168,14 @@ func (s *userService) generateTokensForTenant(
 ) (accessToken, refreshToken string, err error) {
 	// Generate access token (expires in 24 hours)
 	accessClaims := jwt.MapClaims{
-		"user_id":   user.ID,
-		"email":     user.Email,
-		"tenant_id": activeTenantID,
-		"exp":       time.Now().Add(24 * time.Hour).Unix(),
-		"iat":       time.Now().Unix(),
-		"type":      "access",
+		"jti":          uuid.NewString(),
+		"login_method": user.LoginMethod,
+		"user_id":      user.ID,
+		"email":        user.Email,
+		"tenant_id":    activeTenantID,
+		"exp":          time.Now().Add(24 * time.Hour).Unix(),
+		"iat":          time.Now().Unix(),
+		"type":         "access",
 	}
 
 	accessTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims)
@@ -1177,10 +1186,12 @@ func (s *userService) generateTokensForTenant(
 
 	// Generate refresh token (expires in 7 days)
 	refreshClaims := jwt.MapClaims{
-		"user_id": user.ID,
-		"exp":     time.Now().Add(7 * 24 * time.Hour).Unix(),
-		"iat":     time.Now().Unix(),
-		"type":    "refresh",
+		"jti":          uuid.NewString(),
+		"login_method": user.LoginMethod,
+		"user_id":      user.ID,
+		"exp":          time.Now().Add(7 * 24 * time.Hour).Unix(),
+		"iat":          time.Now().Unix(),
+		"type":         "refresh",
 	}
 
 	refreshTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims)
@@ -1393,6 +1404,11 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	// falls back to the user's home tenant so old tokens (and tokens issued
 	// by code paths that don't yet set the claim) keep working.
 	activeTenantID := tenantIDFromClaims(claims, user.TenantID)
+	method, _ := claims["login_method"].(string)
+	if s.config.FeishuEnabled() && method != types.LoginMethodFeishu && (method != types.LoginMethodPassword || !user.IsSystemAdmin) {
+		return nil, 0, errors.New("请通过新的登录入口重新登录")
+	}
+	user = user.ForLoginSession(method)
 
 	return user, activeTenantID, nil
 }
@@ -1545,6 +1561,17 @@ func (s *userService) RefreshToken(
 	if err != nil {
 		return "", "", err
 	}
+	if !user.IsActive {
+		return "", "", errors.New("account is disabled")
+	}
+	method, _ := claims["login_method"].(string)
+	if s.config.FeishuEnabled() && method != types.LoginMethodFeishu && (method != types.LoginMethodPassword || !user.IsSystemAdmin) {
+		return "", "", errors.New("请通过新的登录入口重新登录")
+	}
+	// Keep the durable account unmasked until tenant preference updates finish.
+	cp := *user
+	user = &cp
+	user.LoginMethod = method
 
 	// Revoke old refresh token
 	tokenRecord.IsRevoked = true

@@ -107,6 +107,8 @@ func (p *UserPreferences) Scan(value interface{}) error {
 
 // User represents a user in the system
 type User struct {
+	// LoginMethod is server-issued session metadata, never a persisted role.
+	LoginMethod string `json:"login_method,omitempty" gorm:"-"`
 	// Unique identifier of the user
 	ID string `json:"id"         gorm:"type:varchar(36);primaryKey"`
 	// Username of the user
@@ -284,6 +286,7 @@ type RegisterResponse struct {
 
 // UserInfo represents user information for API responses
 type UserInfo struct {
+	LoginMethod         string          `json:"login_method,omitempty"`
 	ID                  string          `json:"id" extensions:"x-agent"`
 	Username            string          `json:"username" extensions:"x-agent"`
 	Email               string          `json:"email" extensions:"x-agent"`
@@ -300,6 +303,7 @@ type UserInfo struct {
 // ToUserInfo converts User to UserInfo (without sensitive data)
 func (u *User) ToUserInfo() *UserInfo {
 	return &UserInfo{
+		LoginMethod:         u.LoginMethod,
 		ID:                  u.ID,
 		Username:            u.Username,
 		Email:               u.Email,

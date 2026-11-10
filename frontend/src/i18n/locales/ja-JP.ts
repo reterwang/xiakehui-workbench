@@ -3010,6 +3010,13 @@ export default {
     passwordMismatch: 'パスワードが一致しません'
   },
   auth: {
+    feishu: {
+      title: 'Feishuでログイン', hint: '会社のFeishuでQRコードを読み取り、ログインを確認してください',
+      loading: 'ログイン方法を読み込み中…', expired: 'QRコードの期限が切れました。更新して再度読み取ってください。',
+      refresh: 'QRコードを更新', loadError: 'QRコードを読み込めません。再試行するか管理者に連絡してください。',
+      adminLogin: '管理者ログイン', companyLogin: '会社アカウントでログイン', backToScan: 'Feishuログインに戻る',
+      configError: 'ログイン設定を読み込めません。更新するか管理者に連絡してください。',
+    },
     login: 'ログイン',
     logout: 'ログアウト',
     oidcLogin: 'OIDCでログイン',

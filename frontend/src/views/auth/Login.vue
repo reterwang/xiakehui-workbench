@@ -193,13 +193,15 @@
             {{ inviteLookupError }}
           </div>
           <div class="form-header">
-            <h2 class="form-title">{{ $t('auth.login') }}</h2>
+            <h2 class="form-title">{{ feishuEnabled ? (adminLogin ? $t('auth.feishu.adminLogin') : $t('auth.feishu.companyLogin')) : $t('auth.login') }}</h2>
             <p class="form-welcome">{{ $t('auth.subtitle') }}</p>
             <p v-if="registrationEnabled" class="form-hint">{{ $t('auth.loginHint') }}</p>
           </div>
 
           <div class="form-content">
-            <t-form ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
+            <FeishuLogin v-if="feishuConfigLoaded && feishuEnabled && !adminLogin" />
+            <p v-if="!feishuConfigLoaded" role="status">{{ $t('auth.feishu.loading') }}</p>
+            <t-form v-if="feishuConfigLoaded && (!feishuEnabled || adminLogin)" ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
               label-align="top">
               <t-form-item :label="$t('auth.email')" name="email">
                 <t-input v-model="formData.email" :placeholder="$t('auth.emailPlaceholder')" type="text"
@@ -234,6 +236,9 @@
                 {{ oidcLoading ? $t('auth.redirectingToOIDC') : oidcLoginText }}
               </t-button>
             </t-form>
+            <t-button v-if="feishuEnabled" variant="text" block @click="adminLogin = !adminLogin">
+              {{ adminLogin ? $t('auth.feishu.backToScan') : $t('auth.feishu.adminLogin') }}
+            </t-button>
 
             <!-- Features list -->
             <div class="login-features">
@@ -337,6 +342,8 @@
 </template>
 
 <script setup lang="ts">
+import FeishuLogin from './FeishuLogin.vue'
+import { get } from '@/utils/request'
 import { ref, reactive, nextTick, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -413,10 +420,13 @@ const oidcLoading = ref(false)
 const isRegisterMode = ref(false)
 const showLanguageMenu = ref(false)
 const oidcEnabled = ref(false)
+const feishuEnabled = ref(false)
+const feishuConfigLoaded = ref(false)
+const adminLogin = ref(false)
 const oidcProviderName = ref('')
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
-const registrationEnabled = computed(() => canRegister(registrationMode.value, !!inviteLookup.value))
+const registrationEnabled = computed(() => feishuConfigLoaded.value && !feishuEnabled.value && canRegister(registrationMode.value, !!inviteLookup.value))
 const complexPasswordEnabled = ref(false)
 
 // invite-link state. When the URL carries ?token=xxx we resolve it to
@@ -758,6 +768,17 @@ const handleRegister = async () => {
 
 // Check if already logged in; for lite edition, attempt transparent auto-setup
 onMounted(async () => {
+  try {
+    const response = await get('/api/v1/auth/feishu/config') as any
+    if (typeof response.enabled !== 'boolean') throw new Error('Invalid sign-in configuration')
+    feishuEnabled.value = response.enabled
+  } catch {
+    // Fail closed for registration while still offering the admin entry.
+    feishuEnabled.value = true
+    MessagePlugin.error(t('auth.feishu.configError'))
+  } finally {
+    feishuConfigLoaded.value = true
+  }
   // Share-link landing: ?token=xxx switches the form into invite-
   // register mode before any other auto-flow (logged-in redirect /
   // auto-setup / OIDC) gets a chance to redirect. Resolution failure
@@ -805,6 +826,11 @@ onMounted(async () => {
 
   if (authStore.isLoggedIn) {
     router.replace('/platform/knowledge-bases')
+    return
+  }
+
+  if (feishuEnabled.value) {
+    loadAuthConfig()
     return
   }
 

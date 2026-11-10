@@ -6661,6 +6661,13 @@ export default {
     }
   },
   auth: {
+    feishu: {
+      title: '飛書掃碼登入', hint: '請使用公司飛書掃描二維碼並確認登入',
+      loading: '正在載入登入方式…', expired: '二維碼已過期，請重新整理後再次掃描',
+      refresh: '重新整理二維碼', loadError: '二維碼載入失敗，請重試或聯絡管理員',
+      adminLogin: '管理員登入', companyLogin: '公司帳號登入', backToScan: '返回飛書掃碼登入',
+      configError: '登入設定載入失敗，請重新整理或聯絡管理員',
+    },
     login: '登入',
     logout: '退出',
     oidcLogin: '使用 OIDC 登入',

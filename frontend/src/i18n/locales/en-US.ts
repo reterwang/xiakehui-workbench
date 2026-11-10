@@ -3010,6 +3010,13 @@ export default {
     passwordMismatch: 'Passwords do not match'
   },
   auth: {
+    feishu: {
+      title: 'Sign in with Feishu', hint: 'Scan with your company Feishu account and confirm sign-in',
+      loading: 'Loading sign-in…', expired: 'QR code expired. Refresh to scan again.',
+      refresh: 'Refresh QR code', loadError: 'Could not load the QR code. Retry or contact your administrator.',
+      adminLogin: 'Administrator sign-in', companyLogin: 'Company sign-in', backToScan: 'Back to Feishu sign-in',
+      configError: 'Could not load sign-in settings. Refresh or contact your administrator.',
+    },
     login: 'Login',
     logout: 'Logout',
     oidcLogin: 'Sign in with OIDC',

@@ -6661,6 +6661,13 @@ export default {
     }
   },
   auth: {
+    feishu: {
+      title: '飞书扫码登录', hint: '请使用公司飞书扫描二维码并确认登录',
+      loading: '正在加载登录方式…', expired: '二维码已过期，请刷新后重新扫码',
+      refresh: '刷新二维码', loadError: '二维码加载失败，请刷新重试或联系管理员',
+      adminLogin: '管理员登录', companyLogin: '公司账号登录', backToScan: '返回飞书扫码登录',
+      configError: '登录配置加载失败，请刷新页面或联系管理员',
+    },
     login: '登录',
     logout: '退出',
     oidcLogin: '使用 OIDC 登录',

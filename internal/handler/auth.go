@@ -178,6 +178,10 @@ func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 // @Failure      403      {object}  errors.AppError  "注册功能已禁用"
 // @Router       /auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
+	if h.configInfo.FeishuEnabled() {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请使用公司飞书扫码自动开户"})
+		return
+	}
 	ctx := c.Request.Context()
 
 	logger.Info(ctx, "Start user registration")
@@ -313,6 +317,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // @Failure      403           {object}  errors.AppError  "OIDC未启用"
 // @Router       /auth/oidc/url [get]
 func (h *AuthHandler) GetOIDCAuthorizationURL(c *gin.Context) {
+	if h.configInfo.FeishuEnabled() {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
 	ctx := c.Request.Context()
 	redirectURI := strings.TrimSpace(c.Query("redirect_uri"))
 	if redirectURI == "" {
@@ -378,6 +386,10 @@ func oidcCallbackURL(c *gin.Context) string {
 // @Success      302
 // @Router       /auth/oidc/start [get]
 func (h *AuthHandler) OIDCStart(c *gin.Context) {
+	if h.configInfo.FeishuEnabled() {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
 	ctx := c.Request.Context()
 	resp, err := h.userService.GetOIDCAuthorizationURL(ctx, oidcCallbackURL(c))
 	if err != nil {
@@ -680,6 +692,9 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	memberships := h.userService.BuildLoginMemberships(ctx, user, tenant)
 	canCreateTenant := user.CanAccessAllTenants ||
 		resolveTenantSelfServiceCreationEnabled(ctx, h.configInfo, h.systemSettingSvc)
+	if user.LoginMethod == types.LoginMethodFeishu {
+		canCreateTenant = false
+	}
 	autoAcceptInvitation := h.systemSettingSvc != nil &&
 		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false)
 	c.JSON(http.StatusOK, gin.H{
@@ -923,6 +938,10 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 // @Failure      403  {object}  errors.AppError  "非 Lite 版本"
 // @Router       /auth/auto-setup [post]
 func (h *AuthHandler) AutoSetup(c *gin.Context) {
+	if h.configInfo.FeishuEnabled() {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请使用公司飞书扫码或管理员账号密码登录"})
+		return
+	}
 	ctx := c.Request.Context()
 
 	if Edition != "lite" {

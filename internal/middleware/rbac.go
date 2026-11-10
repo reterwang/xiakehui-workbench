@@ -69,6 +69,10 @@ func RequireRole(min types.TenantRole, cfg *config.Config) gin.HandlerFunc {
 	warnOnNilConfig(cfg)
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
+		if user, ok := ctx.Value(types.UserContextKey).(*types.User); ok && user.LoginMethod == types.LoginMethodFeishu && min.HasPermission(types.TenantRoleAdmin) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "管理配置需要管理员账号密码登录"})
+			return
+		}
 		// API-key principals are authorized solely by the APIKeyGate
 		// (role + KB scope + default-deny). The JWT role ladder does not
 		// apply to a machine principal, so short-circuit here.

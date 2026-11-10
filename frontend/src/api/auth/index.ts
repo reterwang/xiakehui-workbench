@@ -112,6 +112,7 @@ export interface UserPreferences {
 
 // 用户信息接口
 export interface UserInfo {
+  login_method?: string
   id: string
   username: string
   email: string
@@ -152,6 +153,7 @@ export function userInfoFromApi(
       : fallbackTenantId ?? ''
   const tid = Number(rawTenantId) > 0 ? rawTenantId : ''
   return {
+    login_method: u?.login_method,
     id: u?.id || '',
     username: u?.username || '',
     email: u?.email || '',
