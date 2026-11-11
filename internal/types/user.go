@@ -112,7 +112,9 @@ type User struct {
 	// Unique identifier of the user
 	ID string `json:"id"         gorm:"type:varchar(36);primaryKey"`
 	// Username of the user
-	Username string `json:"username"   gorm:"type:varchar(100);uniqueIndex;not null"`
+	Username       string `json:"username"   gorm:"type:varchar(100);uniqueIndex;not null"`
+	DisplayName    string `json:"display_name" gorm:"type:varchar(100);not null;default:''"`
+	DepartmentName string `json:"department_name" gorm:"type:varchar(255);not null;default:''"`
 	// Email address of the user
 	Email string `json:"email"      gorm:"type:varchar(255);uniqueIndex;not null"`
 	// Hashed password of the user
@@ -286,6 +288,8 @@ type RegisterResponse struct {
 
 // UserInfo represents user information for API responses
 type UserInfo struct {
+	DisplayName         string          `json:"display_name"`
+	DepartmentName      string          `json:"department_name"`
 	LoginMethod         string          `json:"login_method,omitempty"`
 	ID                  string          `json:"id" extensions:"x-agent"`
 	Username            string          `json:"username" extensions:"x-agent"`
@@ -303,6 +307,8 @@ type UserInfo struct {
 // ToUserInfo converts User to UserInfo (without sensitive data)
 func (u *User) ToUserInfo() *UserInfo {
 	return &UserInfo{
+		DisplayName:         u.DisplayName,
+		DepartmentName:      u.DepartmentName,
 		LoginMethod:         u.LoginMethod,
 		ID:                  u.ID,
 		Username:            u.Username,

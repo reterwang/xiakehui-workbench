@@ -266,7 +266,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 		}, nil
 	}
 	logger.Info(ctx, "Password verification successful")
-	if s.config.FeishuEnabled() && !user.IsSystemAdmin {
+	if s.config.CorporateLoginEnabled() && !user.IsSystemAdmin {
 		return &types.LoginResponse{Success: false, Message: "普通用户请使用公司飞书扫码登录"}, nil
 	}
 	user = user.ForLoginSession(types.LoginMethodPassword)
@@ -508,7 +508,7 @@ func (s *userService) LoginWithOIDC(
 	provisioning types.TenantProvisioningMode,
 	codeVerifier string,
 ) (*types.OIDCCallbackResponse, error) {
-	if s.config.FeishuEnabled() {
+	if s.config.CorporateLoginEnabled() {
 		return nil, errors.New("请使用公司飞书扫码登录")
 	}
 	if strings.TrimSpace(code) == "" {
@@ -1020,7 +1020,7 @@ func (s *userService) resolveLoginTenantID(ctx context.Context, user *types.User
 
 	// Membership (or cross-tenant superuser) must still be valid. Mirrors
 	// the gate in SwitchTenant so the two entry points stay consistent.
-	if !user.CanAccessAllTenants || user.LoginMethod == types.LoginMethodFeishu {
+	if !user.CanAccessAllTenants || types.IsCorporateLogin(user.LoginMethod) {
 		if s.memberService == nil {
 			logger.Warnf(ctx,
 				"resolveLoginTenantID: member service unavailable; falling back to home for user %s",
@@ -1405,7 +1405,7 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	// by code paths that don't yet set the claim) keep working.
 	activeTenantID := tenantIDFromClaims(claims, user.TenantID)
 	method, _ := claims["login_method"].(string)
-	if s.config.FeishuEnabled() && method != types.LoginMethodFeishu && (method != types.LoginMethodPassword || !user.IsSystemAdmin) {
+	if s.config.CorporateLoginEnabled() && !types.IsCorporateLogin(method) && (method != types.LoginMethodPassword || !user.IsSystemAdmin) {
 		return nil, 0, errors.New("请通过新的登录入口重新登录")
 	}
 	user = user.ForLoginSession(method)
@@ -1565,7 +1565,7 @@ func (s *userService) RefreshToken(
 		return "", "", errors.New("account is disabled")
 	}
 	method, _ := claims["login_method"].(string)
-	if s.config.FeishuEnabled() && method != types.LoginMethodFeishu && (method != types.LoginMethodPassword || !user.IsSystemAdmin) {
+	if s.config.CorporateLoginEnabled() && !types.IsCorporateLogin(method) && (method != types.LoginMethodPassword || !user.IsSystemAdmin) {
 		return "", "", errors.New("请通过新的登录入口重新登录")
 	}
 	// Keep the durable account unmasked until tenant preference updates finish.

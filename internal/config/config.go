@@ -25,6 +25,7 @@ type Config struct {
 	Auth            *AuthConfig            `yaml:"auth"             json:"auth"`
 	Audit           *AuditConfig           `yaml:"audit"            json:"audit"`
 	OIDCAuth        *OIDCAuthConfig        `yaml:"oidc_auth"        json:"oidc_auth"`
+	CompanySSO      *CompanySSOConfig      `yaml:"company_sso" json:"-"`
 	FeishuAuth      *FeishuAuthConfig      `yaml:"feishu_auth"      json:"feishu_auth"`
 	Models          []ModelConfig          `yaml:"models"           json:"models"`
 	VectorDatabase  *VectorDatabaseConfig  `yaml:"vector_database"  json:"vector_database"`
@@ -670,6 +671,9 @@ func LoadConfig() (*Config, error) {
 // ValidateConfig performs basic validation of the loaded configuration.
 // It checks for obviously invalid or missing values that would cause runtime failures.
 func ValidateConfig(cfg *Config) error {
+	if err := applyCompanySSO(cfg); err != nil {
+		return err
+	}
 	if err := validateFeishuAuth(cfg); err != nil {
 		return err
 	}

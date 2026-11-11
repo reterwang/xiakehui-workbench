@@ -716,6 +716,8 @@ export default {
     }
   },
   userProfile: {
+    companyName: '姓名',
+    companyDepartment: '部门',
     title: '用户信息',
     description: '查看您的账户基础信息（用户 ID、用户名、邮箱、注册时间），并可修改登录密码',
     changePassword: {

@@ -716,6 +716,8 @@ export default {
     }
   },
   userProfile: {
+    companyName: 'Имя',
+    companyDepartment: 'Отдел',
     title: 'Информация о пользователе',
     description: 'Просмотр базовых данных аккаунта (ID пользователя, имя, email, дата регистрации) и смена пароля.',
     changePassword: {

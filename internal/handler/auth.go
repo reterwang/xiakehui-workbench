@@ -178,7 +178,7 @@ func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 // @Failure      403      {object}  errors.AppError  "注册功能已禁用"
 // @Router       /auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
-	if h.configInfo.FeishuEnabled() {
+	if h.configInfo.CorporateLoginEnabled() {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请使用公司飞书扫码自动开户"})
 		return
 	}
@@ -317,7 +317,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // @Failure      403           {object}  errors.AppError  "OIDC未启用"
 // @Router       /auth/oidc/url [get]
 func (h *AuthHandler) GetOIDCAuthorizationURL(c *gin.Context) {
-	if h.configInfo.FeishuEnabled() {
+	if h.configInfo.CorporateLoginEnabled() {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
 	}
@@ -386,7 +386,7 @@ func oidcCallbackURL(c *gin.Context) string {
 // @Success      302
 // @Router       /auth/oidc/start [get]
 func (h *AuthHandler) OIDCStart(c *gin.Context) {
-	if h.configInfo.FeishuEnabled() {
+	if h.configInfo.CorporateLoginEnabled() {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
 	}
@@ -692,7 +692,7 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	memberships := h.userService.BuildLoginMemberships(ctx, user, tenant)
 	canCreateTenant := user.CanAccessAllTenants ||
 		resolveTenantSelfServiceCreationEnabled(ctx, h.configInfo, h.systemSettingSvc)
-	if user.LoginMethod == types.LoginMethodFeishu {
+	if types.IsCorporateLogin(user.LoginMethod) {
 		canCreateTenant = false
 	}
 	autoAcceptInvitation := h.systemSettingSvc != nil &&
@@ -938,7 +938,7 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 // @Failure      403  {object}  errors.AppError  "非 Lite 版本"
 // @Router       /auth/auto-setup [post]
 func (h *AuthHandler) AutoSetup(c *gin.Context) {
-	if h.configInfo.FeishuEnabled() {
+	if h.configInfo.CorporateLoginEnabled() {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请使用公司飞书扫码或管理员账号密码登录"})
 		return
 	}

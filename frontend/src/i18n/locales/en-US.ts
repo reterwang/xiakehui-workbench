@@ -9003,6 +9003,8 @@ export default {
     confirmRemove: 'Confirm remove'
   },
   userProfile: {
+    companyName: 'Name',
+    companyDepartment: 'Department',
     title: 'User Profile',
     description: 'View your account info (user ID, username, email, registration time) and change your password.',
     changePassword: {

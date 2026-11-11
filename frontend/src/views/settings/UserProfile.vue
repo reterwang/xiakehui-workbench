@@ -44,6 +44,8 @@
         </div>
       </div>
 
+      <div class="setting-row"><div class="setting-info"><label>{{ $t('userProfile.companyName') }}</label></div><div class="setting-control"><span class="info-value">{{ userInfo?.display_name || '-' }}</span></div></div>
+      <div class="setting-row"><div class="setting-info"><label>{{ $t('userProfile.companyDepartment') }}</label></div><div class="setting-control"><span class="info-value">{{ userInfo?.department_name || '-' }}</span></div></div>
       <!-- 邮箱 -->
       <div class="setting-row">
         <div class="setting-info">

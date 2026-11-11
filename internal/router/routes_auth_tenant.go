@@ -223,6 +223,8 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	r.POST("/auth/login", handler.Login)
 	r.POST("/auth/auto-setup", handler.AutoSetup)
 	r.GET("/auth/config", handler.GetAuthConfig)
+	r.GET("/auth/company-sso/config", handler.GetCompanySSOConfig)
+	r.POST("/auth/company-sso/exchange", publicAuthRL, handler.CompanySSOExchange)
 	r.GET("/auth/feishu/config", handler.GetFeishuConfig)
 	r.GET("/auth/feishu/url", publicAuthRL, handler.GetFeishuURL)
 	r.GET("/auth/feishu/callback", publicAuthRL, handler.FeishuCallback)

@@ -9003,6 +9003,8 @@ export default {
     confirmRemove: '削除'
   },
   userProfile: {
+    companyName: '氏名',
+    companyDepartment: '部署',
     title: 'ユーザ情報',
     description: 'アカウント情報（ユーザID、ユーザ名、メールアドレス、登録日時）を確認し、パスワードを変更できます。',
     changePassword: {

@@ -199,7 +199,8 @@
           </div>
 
           <div class="form-content">
-            <FeishuLogin v-if="feishuConfigLoaded && feishuEnabled && !adminLogin" />
+            <div v-if="companySSOEnabled && !adminLogin"><p role="status">{{ companySSOError || $t('auth.feishu.loading') }}</p><t-button theme="primary" @click="startCompanySSO">{{ $t('auth.feishu.backToScan') }}</t-button></div>
+            <FeishuLogin v-else-if="feishuConfigLoaded && feishuEnabled && !adminLogin" />
             <p v-if="!feishuConfigLoaded" role="status">{{ $t('auth.feishu.loading') }}</p>
             <t-form v-if="feishuConfigLoaded && (!feishuEnabled || adminLogin)" ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
               label-align="top">
@@ -420,6 +421,10 @@ const oidcLoading = ref(false)
 const isRegisterMode = ref(false)
 const showLanguageMenu = ref(false)
 const oidcEnabled = ref(false)
+const companySSOEnabled = ref(false)
+const companySSOURL = ref('')
+const companySSOError = ref('')
+const startCompanySSO = () => { if (companySSOURL.value) window.location.assign(companySSOURL.value) }
 const feishuEnabled = ref(false)
 const feishuConfigLoaded = ref(false)
 const adminLogin = ref(false)
@@ -769,7 +774,10 @@ const handleRegister = async () => {
 // Check if already logged in; for lite edition, attempt transparent auto-setup
 onMounted(async () => {
   try {
-    const response = await get('/api/v1/auth/feishu/config') as any
+    const company = await get('/api/v1/auth/company-sso/config') as any
+    companySSOEnabled.value = company.enabled === true
+    companySSOURL.value = company.login_url || ''
+    const response = companySSOEnabled.value ? { enabled: true } : await get('/api/v1/auth/feishu/config') as any
     if (typeof response.enabled !== 'boolean') throw new Error('Invalid sign-in configuration')
     feishuEnabled.value = response.enabled
   } catch {
@@ -829,6 +837,16 @@ onMounted(async () => {
     return
   }
 
+  if (companySSOEnabled.value && route.query.admin !== '1') {
+    try {
+      const result = await fetch('/api/v1/auth/company-sso/exchange', { method: 'POST', credentials: 'same-origin', headers: { 'X-WeKnora-SSO': '1' } })
+      const response = await result.json()
+      if (!result.ok || !response.success) throw new Error(response.message || 'SSO login failed')
+      await persistLoginResponse(response)
+    } catch (error: any) { companySSOError.value = error.message || 'SSO login failed' }
+    return
+  }
+  if (route.query.admin === '1') adminLogin.value = true
   if (feishuEnabled.value) {
     loadAuthConfig()
     return

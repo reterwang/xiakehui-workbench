@@ -716,6 +716,8 @@ export default {
     }
   },
   userProfile: {
+    companyName: '이름',
+    companyDepartment: '부서',
     title: '사용자 정보',
     description: '계정 기본 정보(사용자 ID, 사용자 이름, 이메일, 가입 시각)를 확인하고 비밀번호를 변경할 수 있습니다.',
     changePassword: {

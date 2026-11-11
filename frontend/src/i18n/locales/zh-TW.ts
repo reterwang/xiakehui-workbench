@@ -716,6 +716,8 @@ export default {
     }
   },
   userProfile: {
+    companyName: '姓名',
+    companyDepartment: '部門',
     title: '使用者資訊',
     description: '查看您的帳戶基礎資訊（使用者 ID、使用者名、電子信箱、註冊時間），並可修改登入密碼',
     changePassword: {

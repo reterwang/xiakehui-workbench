@@ -11,7 +11,7 @@ func (u *User) ForLoginSession(method string) *User {
 	}
 	cp := *u
 	cp.LoginMethod = method
-	if method == LoginMethodFeishu {
+	if IsCorporateLogin(method) {
 		cp.IsSystemAdmin = false
 		cp.CanAccessAllTenants = false
 	}
@@ -19,7 +19,7 @@ func (u *User) ForLoginSession(method string) *User {
 }
 
 func (u *User) LoginRole(tenantID uint64, role TenantRole) TenantRole {
-	if u == nil || u.LoginMethod != LoginMethodFeishu {
+	if u == nil || !IsCorporateLogin(u.LoginMethod) {
 		return role
 	}
 	if tenantID != u.TenantID {
