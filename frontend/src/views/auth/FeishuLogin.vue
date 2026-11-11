@@ -15,7 +15,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { get } from '@/utils/request'
-import { feishuScanTarget } from './feishuLoginPolicy'
+import { feishuQRCodeURLs, feishuScanTarget } from './feishuLoginPolicy'
 const { t } = useI18n()
 
 const qrFrame = ref<HTMLIFrameElement>()
@@ -38,11 +38,10 @@ async function loadQRCode() {
   try {
     const response = await get('/api/v1/auth/feishu/url') as any
     if (disposed) return
-    const auth = new URL(response.authorization_url)
-    const qr = new URL(response.qr_url)
-    if (auth.origin !== 'https://passport.feishu.cn' || qr.origin !== auth.origin) throw new Error('登录服务返回了无效地址')
-    authorizationURL.value = auth.href
-    qrURL.value = qr.href
+    const urls = feishuQRCodeURLs(response.authorization_url, response.qr_url)
+    if (!urls) throw new Error('登录服务返回了无效地址')
+    authorizationURL.value = urls.authorizationURL
+    qrURL.value = urls.qrURL
     expiryTimer = setTimeout(() => { expired.value = true; authorizationURL.value = '' }, 9 * 60 * 1000)
   } catch {
     if (!disposed) error.value = t('auth.feishu.loadError')

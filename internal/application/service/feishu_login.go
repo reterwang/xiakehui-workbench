@@ -22,17 +22,16 @@ type feishuIdentityRepository interface {
 
 type feishuProfile struct {
 	OpenID    string `json:"open_id"`
-	Subject   string `json:"sub"`
 	TenantKey string `json:"tenant_key"`
 	Name      string `json:"name"`
 	Email     string `json:"email"`
-	Avatar    string `json:"picture"`
+	Avatar    string `json:"avatar_url"`
 }
 
 // Fixed HTTPS endpoints prevent operator/user-controlled callback URLs from
 // becoming credential-bearing HTTP requests to arbitrary services.
-const feishuTokenEndpoint = "https://passport.feishu.cn/suite/passport/oauth/token"
-const feishuProfileEndpoint = "https://passport.feishu.cn/suite/passport/oauth/userinfo"
+const feishuTokenEndpoint = "https://accounts.feishu.cn/oauth/v3/token"
+const feishuProfileEndpoint = "https://open.feishu.cn/open-apis/authen/v1/user_info"
 
 func (s *userService) LoginWithFeishu(ctx context.Context, code string) (*types.OIDCCallbackResponse, error) {
 	if !s.config.FeishuEnabled() || code == "" {
@@ -46,10 +45,11 @@ func (s *userService) LoginWithFeishu(ctx context.Context, code string) (*types.
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var token struct {
+		Code        *int   `json:"code"`
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
 	}
-	if err := feishuJSON(req, &token); err != nil || token.AccessToken == "" || token.Error != "" {
+	if err := feishuJSON(req, &token); err != nil || token.Code == nil || *token.Code != 0 || token.AccessToken == "" || token.Error != "" {
 		return nil, errors.New("飞书授权失败，请刷新二维码重试；仍失败请联系管理员检查应用可用范围")
 	}
 	req, err = http.NewRequestWithContext(ctx, http.MethodGet, feishuProfileEndpoint, nil)
@@ -57,11 +57,14 @@ func (s *userService) LoginWithFeishu(ctx context.Context, code string) (*types.
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
-	var profile feishuProfile
-	if err := feishuJSON(req, &profile); err != nil {
+	var profile struct {
+		Code *int           `json:"code"`
+		Data *feishuProfile `json:"data"`
+	}
+	if err := feishuJSON(req, &profile); err != nil || profile.Code == nil || *profile.Code != 0 || profile.Data == nil {
 		return nil, errors.New("无法获取飞书账号信息，请重试")
 	}
-	return s.loginFeishuProfile(ctx, &profile)
+	return s.loginFeishuProfile(ctx, profile.Data)
 }
 
 func feishuJSON(req *http.Request, dst interface{}) error {
@@ -79,11 +82,11 @@ func feishuJSON(req *http.Request, dst interface{}) error {
 
 func (s *userService) loginFeishuProfile(ctx context.Context, p *feishuProfile) (*types.OIDCCallbackResponse, error) {
 	f := s.config.FeishuAuth
-	if p.OpenID == "" {
-		p.OpenID = p.Subject
-	}
-	if p.OpenID == "" || p.TenantKey == "" || p.TenantKey != f.TenantKey {
+	if p == nil || p.OpenID == "" || p.TenantKey == "" || p.TenantKey != f.TenantKey {
 		return nil, errors.New("该飞书账号不属于允许登录的公司组织")
+	}
+	if strings.TrimSpace(p.Name) == "" {
+		return nil, errors.New("飞书未返回用户姓名，请联系管理员检查应用的身份信息获取配置")
 	}
 	repo, ok := s.userRepo.(feishuIdentityRepository)
 	if !ok {

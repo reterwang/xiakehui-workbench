@@ -40,11 +40,15 @@ func (h *AuthHandler) GetFeishuURL(c *gin.Context) {
 	}
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(feishuNonceCookie, encoded, 600, "/api/v1/auth/feishu", "", true, true)
-	query := url.Values{"client_id": {f.ClientID}, "response_type": {"code"}, "redirect_uri": {f.RedirectURI}, "scope": {"openid profile email"}, "state": {state}}
-	gateway := "https://passport.feishu.cn/suite/passport/oauth/authorize?" + query.Encode()
+	query := url.Values{"client_id": {f.ClientID}, "response_type": {"code"}, "redirect_uri": {f.RedirectURI}, "state": {state}}
+	if scopes := strings.Join(strings.Fields(f.Scopes), " "); scopes != "" {
+		query.Set("scope", scopes)
+	}
+	authorizationURL := "https://accounts.feishu.cn/open-apis/authen/v1/authorize?" + query.Encode()
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"authorization_url": gateway,
-		"qr_url": "https://passport.feishu.cn/suite/passport/sso/qr?goto=" + url.QueryEscape(gateway) + "&sdk_version=1.0.3"})
+	// Match the non-legacy URL produced by Feishu's QRLogin 1.0.3 SDK.
+	c.JSON(http.StatusOK, gin.H{"authorization_url": authorizationURL,
+		"qr_url": "https://accounts.feishu.cn/accounts/auth_login/qr?goto=" + url.QueryEscape(authorizationURL) + "&sdk_version=1.0.3"})
 }
 
 func (h *AuthHandler) FeishuCallback(c *gin.Context) {

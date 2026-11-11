@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -39,15 +40,15 @@ func TestFeishuProviderExchangeUsesServerCredentialsAndCompanyProfile(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			if req.Method != http.MethodPost || form.Get("code") != "one-time-code" || form.Get("client_secret") != "test-only-secret" || form.Get("redirect_uri") != s.config.FeishuAuth.RedirectURI {
+			if req.Method != http.MethodPost || req.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || form.Get("grant_type") != "authorization_code" || form.Get("client_id") != "app" || form.Get("code") != "one-time-code" || form.Get("client_secret") != "test-only-secret" || form.Get("redirect_uri") != s.config.FeishuAuth.RedirectURI {
 				t.Fatal("incorrect server-side token exchange")
 			}
-			body = `{"access_token":"provider-only-token"}`
+			body = `{"code":0,"access_token":"provider-only-token"}`
 		case feishuProfileEndpoint:
 			if req.Header.Get("Authorization") != "Bearer provider-only-token" {
 				t.Fatal("missing provider credential")
 			}
-			body = `{"sub":"open-1","tenant_key":"company","name":"同事","picture":"https://example.com/avatar.png"}`
+			body = `{"code":0,"msg":"success","data":{"open_id":"open-1","tenant_key":"company","name":"同事","avatar_url":"https://example.com/avatar.png"}}`
 		default:
 			t.Fatalf("unexpected destination %s", req.URL)
 		}
@@ -59,6 +60,50 @@ func TestFeishuProviderExchangeUsesServerCredentialsAndCompanyProfile(t *testing
 	}
 	if response.Token == "provider-only-token" {
 		t.Fatal("provider token exposed as platform token")
+	}
+	if response.User.Username != "同事" || response.User.Avatar != "https://example.com/avatar.png" || !response.IsNewUser || response.User.TenantID != 7 {
+		t.Fatalf("official user_info fields were not used for registration: %+v", response.User)
+	}
+	raw, err := json.Marshal(response)
+	if err != nil || strings.Contains(string(raw), "provider-only-token") || strings.Contains(string(raw), "test-only-secret") {
+		t.Fatal("provider credentials exposed in login response")
+	}
+}
+
+func TestFeishuProviderErrorsAndIncompleteIdentityDoNotRegister(t *testing.T) {
+	for _, tc := range []struct {
+		name, token, profile string
+		wantCalls            int
+	}{
+		{"token rejected", `{"code":20010,"error":"access_denied","access_token":"must-not-use"}`, "", 1},
+		{"token missing status", `{"access_token":"must-not-use"}`, "", 1},
+		{"userinfo rejected", `{"code":0,"access_token":"test-token"}`, `{"code":20021,"msg":"User resigned","data":{"open_id":"x","tenant_key":"company","name":"离职用户"}}`, 2},
+		{"userinfo missing status", `{"code":0,"access_token":"test-token"}`, `{"data":{"open_id":"x","tenant_key":"company","name":"未验证用户"}}`, 2},
+		{"userinfo missing data", `{"code":0,"access_token":"test-token"}`, `{"code":0}`, 2},
+		{"userinfo missing name", `{"code":0,"access_token":"test-token"}`, `{"code":0,"data":{"open_id":"x","tenant_key":"company","name":"  "}}`, 2},
+		{"userinfo missing identity", `{"code":0,"access_token":"test-token"}`, `{"code":0,"data":{"tenant_key":"company","name":"同事"}}`, 2},
+		{"other enterprise", `{"code":0,"access_token":"test-token"}`, `{"code":0,"data":{"open_id":"x","tenant_key":"other","name":"同事"}}`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, r := feishuTestService()
+			previous := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = previous })
+			calls := 0
+			http.DefaultTransport = feishuRoundTripper(func(req *http.Request) (*http.Response, error) {
+				calls++
+				body := tc.token
+				if req.URL.String() == feishuProfileEndpoint {
+					body = tc.profile
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})
+			if _, err := s.LoginWithFeishu(context.Background(), "code"); err == nil {
+				t.Fatal("unverified/incomplete identity accepted")
+			}
+			if calls != tc.wantCalls || r.created != 0 || len(r.identities) != 0 {
+				t.Fatalf("rejected identity was used: calls=%d created=%d bindings=%d", calls, r.created, len(r.identities))
+			}
+		})
 	}
 }
 
@@ -83,6 +128,14 @@ func (r *feishuTestRepo) CreateUser(_ context.Context, u *types.User) error {
 	r.users[u.ID] = u
 	r.created++
 	return nil
+}
+func (r *feishuTestRepo) GetUserByUsername(_ context.Context, name string) (*types.User, error) {
+	for _, user := range r.users {
+		if user.Username == name {
+			return user, nil
+		}
+	}
+	return nil, nil
 }
 func (r *feishuTestRepo) UpdateUser(_ context.Context, u *types.User) error {
 	cp := *u
@@ -132,12 +185,32 @@ func TestFeishuNewUserHasPersonalSpaceAndStableIdentity(t *testing.T) {
 		t.Fatalf("unexpected user: %+v", first.User)
 	}
 	p.Email = "changed@example.com"
+	p.Name = "更新姓名"
+	p.Avatar = "https://example.com/new-avatar.png"
 	second, err := s.loginFeishuProfile(context.Background(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.IsNewUser || second.User.ID != first.User.ID || r.created != 1 {
 		t.Fatal("stable identity must reuse account despite changed email")
+	}
+	if second.User.Username != p.Name || second.User.Avatar != p.Avatar || r.users[second.User.ID].Username != p.Name {
+		t.Fatal("returning login did not persist updated Feishu profile")
+	}
+}
+
+func TestFeishuSameNameDoesNotMergeAccounts(t *testing.T) {
+	s, r := feishuTestService()
+	first, err := s.loginFeishuProfile(context.Background(), &feishuProfile{OpenID: "open-1", TenantKey: "company", Name: "同名同事"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.loginFeishuProfile(context.Background(), &feishuProfile{OpenID: "open-2", TenantKey: "company", Name: "同名同事"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.User.ID == second.User.ID || first.User.Username == second.User.Username || !strings.HasPrefix(second.User.Username, "同名同事-") || r.created != 2 {
+		t.Fatal("same-name users must register as separate stable identities")
 	}
 }
 

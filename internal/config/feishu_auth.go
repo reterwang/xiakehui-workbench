@@ -7,13 +7,15 @@ import (
 	"strings"
 )
 
-// FeishuAuthConfig keeps company SSO separate from generic OIDC email matching.
+// FeishuAuthConfig connects directly to Feishu OAuth, independently of a company SSO gateway.
 type FeishuAuthConfig struct {
 	Enable       bool   `yaml:"enable" json:"enable"`
 	ClientID     string `yaml:"client_id" json:"client_id"`
 	ClientSecret string `yaml:"client_secret" json:"-"`
 	TenantKey    string `yaml:"tenant_key" json:"-"`
 	RedirectURI  string `yaml:"redirect_uri" json:"redirect_uri"`
+	// Scopes is optional: basic identity and name need no additional scope.
+	Scopes string `yaml:"scopes" json:"-"`
 	// Bindings is an operator-verified open_id -> existing user ID mapping.
 	// The repository persists each binding and refuses conflicting identities.
 	Bindings map[string]string `yaml:"bindings" json:"-"`
@@ -34,6 +36,7 @@ func applyFeishuEnvOverrides(c *Config) {
 	for key, dst := range map[string]*string{
 		"FEISHU_AUTH_CLIENT_ID": &f.ClientID, "FEISHU_AUTH_CLIENT_SECRET": &f.ClientSecret,
 		"FEISHU_AUTH_TENANT_KEY": &f.TenantKey, "FEISHU_AUTH_REDIRECT_URI": &f.RedirectURI,
+		"FEISHU_AUTH_SCOPES": &f.Scopes,
 	} {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 			*dst = v

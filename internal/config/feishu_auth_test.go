@@ -24,13 +24,14 @@ func TestFeishuEnvOverridesAreExplicitAndSecretsAreNotPublic(t *testing.T) {
 	t.Setenv("FEISHU_AUTH_CLIENT_ID", "app-test")
 	t.Setenv("FEISHU_AUTH_CLIENT_SECRET", "dummy-secret")
 	t.Setenv("FEISHU_AUTH_TENANT_KEY", "company-test")
+	t.Setenv("FEISHU_AUTH_SCOPES", "contact:user.email:readonly")
 	t.Setenv("FEISHU_AUTH_REDIRECT_URI", "https://xkhub.zhuanspirit.com/api/v1/auth/feishu/callback")
 	c := &Config{}
 	applyFeishuEnvOverrides(c)
 	if err := validateFeishuAuth(c); err != nil {
 		t.Fatal(err)
 	}
-	if c.FeishuAuth.ClientID != "app-test" || c.FeishuAuth.TenantKey != "company-test" {
+	if c.FeishuAuth.ClientID != "app-test" || c.FeishuAuth.TenantKey != "company-test" || c.FeishuAuth.Scopes != "contact:user.email:readonly" {
 		t.Fatal("environment not applied")
 	}
 	c.FeishuAuth.Bindings = map[string]string{"private-open-id": "private-user-id"}
