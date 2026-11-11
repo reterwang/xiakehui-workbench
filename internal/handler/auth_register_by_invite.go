@@ -123,7 +123,7 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 //
 // RegisterByInvite requires both an enabled registration mode and a valid token.
 func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
-	if h.configInfo.CorporateLoginEnabled() {
+	if h.configInfo.FeishuEnabled() {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请先使用飞书扫码登录，再使用邀请加入"})
 		return
 	}
@@ -227,6 +227,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
+	user = user.ForLoginSession(types.LoginMethodPassword)
 	accessToken, refreshToken, err := h.userService.GenerateTokens(ctx, user)
 	if err != nil {
 		logger.Errorf(ctx, "register-by-invite: token generation failed for user %s: %v", user.ID, err)

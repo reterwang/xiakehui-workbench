@@ -38,7 +38,7 @@ func TestCompanySSOBrowserEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(body.LoginURL)
-	if err != nil || u.Host != "zzsso.zhuanspirit.com" || u.Path != "/login" || u.Query().Get("targetHost") != "kb.example.com" || u.Query().Get("urlParam") != "/redirect?redirect=https://kb.example.com%2Flogin" {
+	if err != nil || u.Host != "zzsso.zhuanspirit.com" || u.Path != "/login" || u.Query().Get("targetHost") != "kb.example.com" || u.Query().Get("urlParam") != "/redirect?redirect=https://kb.example.com%2Fsso" {
 		t.Fatalf("unexpected browser entry: %s", body.LoginURL)
 	}
 	w = httptest.NewRecorder()

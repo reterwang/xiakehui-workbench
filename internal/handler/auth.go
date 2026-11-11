@@ -178,7 +178,7 @@ func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 // @Failure      403      {object}  errors.AppError  "注册功能已禁用"
 // @Router       /auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
-	if h.configInfo.CorporateLoginEnabled() {
+	if h.configInfo.FeishuEnabled() {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请使用公司飞书扫码自动开户"})
 		return
 	}

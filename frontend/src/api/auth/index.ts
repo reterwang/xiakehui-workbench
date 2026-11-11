@@ -437,6 +437,8 @@ export async function refreshToken(refreshToken: string): Promise<{ success: boo
  * 用户登出
  */
 export async function logout(): Promise<{ success: boolean; message?: string }> {
+  // Explicit logout must not silently reuse the company cookie on the next entry.
+  localStorage.setItem('weknora_require_scan', 'true')
   try {
     await post('/api/v1/auth/logout', {})
     return {

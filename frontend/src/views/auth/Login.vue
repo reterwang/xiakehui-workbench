@@ -193,16 +193,13 @@
             {{ inviteLookupError }}
           </div>
           <div class="form-header">
-            <h2 class="form-title">{{ feishuEnabled ? (adminLogin ? $t('auth.feishu.adminLogin') : $t('auth.feishu.companyLogin')) : $t('auth.login') }}</h2>
+            <h2 class="form-title">{{ $t('auth.login') }}</h2>
             <p class="form-welcome">{{ $t('auth.subtitle') }}</p>
             <p v-if="registrationEnabled" class="form-hint">{{ $t('auth.loginHint') }}</p>
           </div>
 
           <div class="form-content">
-            <div v-if="companySSOEnabled && !adminLogin"><p role="status">{{ companySSOError || $t('auth.feishu.hint') }}</p><t-button theme="primary" :loading="loading" :disabled="loading" @click="startCompanySSO">{{ $t('auth.login') }}</t-button></div>
-            <FeishuLogin v-else-if="feishuConfigLoaded && feishuEnabled && !adminLogin" />
-            <p v-if="!feishuConfigLoaded" role="status">{{ $t('auth.feishu.loading') }}</p>
-            <t-form v-if="feishuConfigLoaded && (!feishuEnabled || adminLogin)" ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
+            <t-form ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
               label-align="top">
               <t-form-item :label="$t('auth.email')" name="email">
                 <t-input v-model="formData.email" :placeholder="$t('auth.emailPlaceholder')" type="text"
@@ -237,9 +234,6 @@
                 {{ oidcLoading ? $t('auth.redirectingToOIDC') : oidcLoginText }}
               </t-button>
             </t-form>
-            <t-button v-if="feishuEnabled" variant="text" block @click="adminLogin = !adminLogin">
-              {{ adminLogin ? $t('auth.feishu.backToScan') : $t('auth.feishu.adminLogin') }}
-            </t-button>
 
             <!-- Features list -->
             <div class="login-features">
@@ -343,8 +337,6 @@
 </template>
 
 <script setup lang="ts">
-import FeishuLogin from './FeishuLogin.vue'
-import { get } from '@/utils/request'
 import { ref, reactive, nextTick, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -421,32 +413,8 @@ const oidcLoading = ref(false)
 const isRegisterMode = ref(false)
 const showLanguageMenu = ref(false)
 const oidcEnabled = ref(false)
-const companySSOEnabled = ref(false)
-const companySSOURL = ref('')
-const companySSOError = ref('')
-// 公司会话可继续用于其他系统；只有主动登录才交换平台令牌。
-const startCompanySSO = async () => {
-  if (loading.value) return
-  loading.value = true
-  companySSOError.value = ''
-  try {
-    const result = await fetch('/api/v1/auth/company-sso/exchange', { method: 'POST', credentials: 'same-origin', headers: { 'X-WeKnora-SSO': '1' } })
-    if (result.status === 401 && companySSOURL.value) {
-      window.location.assign(companySSOURL.value)
-      return
-    }
-    const response = await result.json()
-    if (!result.ok || !response.success) throw new Error(response.message || 'SSO login failed')
-    await persistLoginResponse(response)
-  } catch (error: any) {
-    companySSOError.value = error.message || 'SSO login failed'
-  } finally {
-    loading.value = false
-  }
-}
 const feishuEnabled = ref(false)
-const feishuConfigLoaded = ref(false)
-const adminLogin = ref(false)
+const feishuConfigLoaded = ref(true)
 const oidcProviderName = ref('')
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
@@ -792,20 +760,6 @@ const handleRegister = async () => {
 
 // Check if already logged in; for lite edition, attempt transparent auto-setup
 onMounted(async () => {
-  try {
-    const company = await get('/api/v1/auth/company-sso/config') as any
-    companySSOEnabled.value = company.enabled === true
-    companySSOURL.value = company.login_url || ''
-    const response = companySSOEnabled.value ? { enabled: true } : await get('/api/v1/auth/feishu/config') as any
-    if (typeof response.enabled !== 'boolean') throw new Error('Invalid sign-in configuration')
-    feishuEnabled.value = response.enabled
-  } catch {
-    // Fail closed for registration while still offering the admin entry.
-    feishuEnabled.value = true
-    MessagePlugin.error(t('auth.feishu.configError'))
-  } finally {
-    feishuConfigLoaded.value = true
-  }
   // Share-link landing: ?token=xxx switches the form into invite-
   // register mode before any other auto-flow (logged-in redirect /
   // auto-setup / OIDC) gets a chance to redirect. Resolution failure
@@ -853,12 +807,6 @@ onMounted(async () => {
 
   if (authStore.isLoggedIn) {
     router.replace('/platform/knowledge-bases')
-    return
-  }
-
-  if (route.query.admin === '1') adminLogin.value = true
-  if (feishuEnabled.value) {
-    loadAuthConfig()
     return
   }
 

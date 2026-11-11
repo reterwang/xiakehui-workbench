@@ -45,8 +45,14 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/sso',
+      name: 'companySignIn',
+      component: () => import('../views/auth/CompanySignIn.vue'),
+      meta: { requiresAuth: false, requiresInit: false }
+    },
+    {
       path: "/",
-      redirect: "/platform/knowledge-bases",
+      redirect: "/sso",
     },
     {
       path: "/login",

@@ -16,7 +16,7 @@ func (h *AuthHandler) GetCompanySSOConfig(c *gin.Context) {
 		origin, _ := url.Parse(f.PublicOrigin)
 		// Reuse the gateway's browser entry. common/login returns profile JSON,
 		// so it is only suitable for the server-side identity exchange.
-		q := url.Values{"scheme": {"https"}, "host": {"zzsso.zhuanspirit.com"}, "targetHost": {origin.Host}, "urlParam": {"/redirect?redirect=" + f.PublicOrigin + "%2Flogin"}}
+		q := url.Values{"scheme": {"https"}, "host": {"zzsso.zhuanspirit.com"}, "targetHost": {origin.Host}, "urlParam": {"/redirect?redirect=" + f.PublicOrigin + "%2Fsso"}}
 		loginURL = "https://zzsso.zhuanspirit.com/login?" + q.Encode()
 	}
 	c.JSON(http.StatusOK, gin.H{"enabled": h.configInfo.CompanySSOEnabled(), "login_url": loginURL})

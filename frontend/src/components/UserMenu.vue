@@ -541,7 +541,7 @@ const handleLogout = async () => {
   MessagePlugin.success(t('auth.logout'))
 
   // 跳转到登录页
-  router.push('/login')
+  router.push('/sso')
 }
 
 // 校准用户信息：本次会话已经用 /auth/me 校准过（main.ts 启动、登录流程）
