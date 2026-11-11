@@ -3,31 +3,18 @@ package types
 const LoginMethodFeishu = "feishu"
 const LoginMethodPassword = "password"
 
-// ForLoginSession returns a projection. Never persist session permission flags
-// back into the account's durable administrator role.
+// ForLoginSession records the login method without changing account permissions.
 func (u *User) ForLoginSession(method string) *User {
 	if u == nil {
 		return nil
 	}
 	cp := *u
 	cp.LoginMethod = method
-	if IsCorporateLogin(method) {
-		cp.IsSystemAdmin = false
-		cp.CanAccessAllTenants = false
-	}
 	return &cp
 }
 
-func (u *User) LoginRole(tenantID uint64, role TenantRole) TenantRole {
-	if u == nil || !IsCorporateLogin(u.LoginMethod) {
-		return role
-	}
-	if tenantID != u.TenantID {
-		return TenantRoleViewer
-	}
-	if role.HasPermission(TenantRoleAdmin) {
-		return TenantRoleContributor
-	}
+// LoginRole preserves the resolved membership role for every login method.
+func (u *User) LoginRole(_ uint64, role TenantRole) TenantRole {
 	return role
 }
 

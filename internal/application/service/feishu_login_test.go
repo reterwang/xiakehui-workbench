@@ -214,7 +214,7 @@ func TestFeishuSameNameDoesNotMergeAccounts(t *testing.T) {
 	}
 }
 
-func TestFeishuAdminBindingRefreshAndSwitchDoNotEscalate(t *testing.T) {
+func TestFeishuAdminBindingRefreshAndSwitchPreserveBaseline(t *testing.T) {
 	s, r := feishuTestService()
 	r.users["admin"] = &types.User{ID: "admin", TenantID: 7, IsActive: true, IsSystemAdmin: true, CanAccessAllTenants: true}
 	s.config.FeishuAuth.Bindings = map[string]string{"open-admin": "admin"}
@@ -222,25 +222,25 @@ func TestFeishuAdminBindingRefreshAndSwitchDoNotEscalate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertRestricted := func(token string) {
+	assertBaseline := func(token string) {
 		t.Helper()
 		u, _, err := s.ValidateToken(context.Background(), token)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if u.LoginMethod != types.LoginMethodFeishu || u.IsSystemAdmin || u.CanAccessAllTenants {
-			t.Fatal("Feishu session gained administrator permissions")
+		if u.LoginMethod != types.LoginMethodFeishu || !u.IsSystemAdmin || !u.CanAccessAllTenants {
+			t.Fatal("Feishu session lost existing administrator permissions")
 		}
 		if !r.users["admin"].IsSystemAdmin || !r.users["admin"].CanAccessAllTenants {
 			t.Fatal("session projection changed stored administrator")
 		}
 	}
-	assertRestricted(response.Token)
+	assertBaseline(response.Token)
 	access, refresh, err := s.RefreshToken(context.Background(), response.RefreshToken)
 	if err != nil || refresh == "" {
 		t.Fatal(err)
 	}
-	assertRestricted(access)
+	assertBaseline(access)
 	s.memberService = &membershipLookupService{members: []*types.TenantMember{
 		{TenantID: 7, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive},
 	}}
@@ -248,12 +248,11 @@ func TestFeishuAdminBindingRefreshAndSwitchDoNotEscalate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertRestricted(switched.Token)
-	if len(switched.Memberships) != 1 || switched.Memberships[0].Role != types.TenantRoleContributor {
-		t.Fatal("tenant switch lost session role cap")
+	assertBaseline(switched.Token)
+	if len(switched.Memberships) != 1 || switched.Memberships[0].Role != types.TenantRoleOwner {
+		t.Fatal("tenant switch changed existing membership role")
 	}
-	// A stored admin preference for a workspace without membership cannot
-	// become the landing workspace when logging in as an ordinary user.
+	// Existing cross-tenant administrator access remains valid on refresh.
 	otherTenant := uint64(8)
 	r.users["admin"].Preferences.LastActiveTenantID = &otherTenant
 	access, _, err = s.RefreshToken(context.Background(), switched.RefreshToken)
@@ -261,10 +260,10 @@ func TestFeishuAdminBindingRefreshAndSwitchDoNotEscalate(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, activeTenant, err := s.ValidateToken(context.Background(), access)
-	if err != nil || activeTenant != 7 {
-		t.Fatal("scan refresh used persisted cross-tenant administrator privilege")
+	if err != nil || activeTenant != 8 {
+		t.Fatal("scan refresh lost existing cross-tenant administrator access")
 	}
-	assertRestricted(access)
+	assertBaseline(access)
 	s.config.FeishuAuth.Bindings["open-admin"] = "different"
 	if _, err = s.loginFeishuProfile(context.Background(), &feishuProfile{OpenID: "open-admin", TenantKey: "company"}); err == nil {
 		t.Fatal("conflicting binding accepted")

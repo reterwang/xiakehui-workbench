@@ -51,7 +51,7 @@ func TestCompanySSOProfileLifecycle(t *testing.T) {
 		t.Fatal("identity mismatch accepted")
 	}
 }
-func TestCompanySSOConflictsAndAdminProjection(t *testing.T) {
+func TestCompanySSOConflictsAndBaselinePermissions(t *testing.T) {
 	s, r := companyTestService()
 	r.users["old"] = &types.User{ID: "old", Username: "old", Email: "old@example.com", IsActive: true, IsSystemAdmin: true, CanAccessAllTenants: true, TenantID: 7}
 	p := &companyProfile{ID: "record", LoginName: "colleague", Email: "old@example.com"}
@@ -63,16 +63,16 @@ func TestCompanySSOConflictsAndAdminProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.User.ID != "old" || result.User.IsSystemAdmin || result.User.CanAccessAllTenants || !r.users["old"].IsSystemAdmin {
-		t.Fatal("admin projection corrupted")
+	if result.User.ID != "old" || !result.User.IsSystemAdmin || !result.User.CanAccessAllTenants || !r.users["old"].IsSystemAdmin {
+		t.Fatal("existing administrator permissions changed")
 	}
 	access, refresh, err := s.RefreshToken(context.Background(), result.RefreshToken)
 	if err != nil {
 		t.Fatal(err)
 	}
 	u, _, err := s.ValidateToken(context.Background(), access)
-	if err != nil || u.IsSystemAdmin || u.CanAccessAllTenants || u.LoginMethod != types.LoginMethodCompanySSO {
-		t.Fatalf("refresh elevated session: %v", err)
+	if err != nil || !u.IsSystemAdmin || !u.CanAccessAllTenants || u.LoginMethod != types.LoginMethodCompanySSO {
+		t.Fatalf("refresh changed baseline permissions: %v", err)
 	}
 	s.memberService = &membershipLookupService{members: []*types.TenantMember{{TenantID: 7, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive}}}
 	switched, err := s.SwitchTenant(context.Background(), u, 7, refresh)
@@ -80,8 +80,8 @@ func TestCompanySSOConflictsAndAdminProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _, err = s.ValidateToken(context.Background(), switched.Token)
-	if err != nil || u.IsSystemAdmin || u.CanAccessAllTenants || len(switched.Memberships) != 1 || switched.Memberships[0].Role != types.TenantRoleContributor {
-		t.Fatalf("switch elevated session: %v", err)
+	if err != nil || !u.IsSystemAdmin || !u.CanAccessAllTenants || len(switched.Memberships) != 1 || switched.Memberships[0].Role != types.TenantRoleOwner {
+		t.Fatalf("switch changed baseline permissions: %v", err)
 	}
 }
 func TestCompanySSOProviderValidation(t *testing.T) {

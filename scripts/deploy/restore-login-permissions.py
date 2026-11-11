@@ -1,0 +1,131 @@
+"""第0057批：校验增量二进制后，仅更新既有8081后端，不修改数据或认证配置。"""
+import ctypes
+import ctypes.util
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+root = Path(sys.argv[1]).resolve()
+assert root.parent == Path('/home/work/apps') and root.name.startswith('weknora-permission-0057')
+assert not (root / 'verified.json').exists()
+os.umask(0o077)
+base = Path('/home/work/apps/weknora-mcp-images-20261109')
+
+
+def run(*args, **kwargs):
+    return subprocess.check_output(args, **kwargs)
+
+
+def inspect(name):
+    return json.loads(run('docker', 'inspect', name))[0]
+
+
+def sql(query):
+    return run('docker', 'exec', '-i', 'weknora-images-postgres', 'sh', '-c',
+               'exec psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"', input=query.encode())
+
+
+tables = ['users', 'tenant_members', 'organizations', 'organization_tenant_members',
+          'kb_shares', 'agent_shares', 'company_identities', 'feishu_identities',
+          'wiki_pages', 'knowledges', 'chunks', 'chunk_images', 'production_documents', 'production_runs']
+
+
+def fingerprints():
+    return sql('\n'.join("SELECT '%s',count(*),md5(string_agg(h,'' ORDER BY h)) FROM "
+                         "(SELECT md5(row_to_json(t)::text) h FROM %s t) q;" % (t, t) for t in tables))
+
+
+before = {n: inspect(n) for n in run('docker', 'ps', '--format', '{{.Names}}').decode().split()}
+app = before['weknora-images-app']
+assert app['Config']['Labels']['com.docker.compose.project'] == 'weknora-mcp-images'
+original = (base / 'compose.json').read_bytes()
+compose = json.loads(original)
+assert compose['services']['app']['image'] == app['Config']['Image']
+config_hash = hashlib.sha256((base / 'config.yaml').read_bytes()).hexdigest()
+(root / 'compose.before.json').write_bytes(original)
+(root / 'containers.before.json').write_text(json.dumps({n: {'id': v['Id'], 'start': v['State']['StartedAt']} for n, v in before.items()}))
+manifest = json.loads((root / 'manifest.json').read_text())
+patch = (root / 'binary.patch.zst').read_bytes()
+assert hashlib.sha256(patch).hexdigest() == manifest['patch_sha256']
+subprocess.run(['docker', 'cp', 'weknora-images-app:/app/WeKnora', str(root / 'WeKnora.before')], check=True)
+old = (root / 'WeKnora.before').read_bytes()
+assert hashlib.sha256(old).hexdigest() == manifest['base_sha256']
+z = ctypes.CDLL(ctypes.util.find_library('zstd'))
+z.ZSTD_createDCtx.restype = ctypes.c_void_p
+z.ZSTD_decompress_usingDict.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+z.ZSTD_decompress_usingDict.restype = ctypes.c_size_t
+z.ZSTD_freeDCtx.argtypes = [ctypes.c_void_p]
+out = ctypes.create_string_buffer(manifest['target_size'])
+ctx = z.ZSTD_createDCtx()
+size = z.ZSTD_decompress_usingDict(ctx, out, len(out), patch, len(patch), old, len(old))
+z.ZSTD_freeDCtx(ctx)
+assert size == len(out) and hashlib.sha256(out.raw).hexdigest() == manifest['target_sha256']
+(root / 'WeKnora').write_bytes(out.raw)
+os.chmod(root / 'WeKnora', 0o755)
+del old, out, patch
+with (root / 'database.before.dump').open('wb') as backup:
+    subprocess.run(['docker', 'exec', 'weknora-images-postgres', 'sh', '-c',
+                    'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc'], stdout=backup, check=True)
+assert (root / 'database.before.dump').stat().st_size > 0
+run('docker', 'exec', '-i', 'weknora-images-postgres', 'pg_restore', '--list', input=(root / 'database.before.dump').read_bytes())
+data = fingerprints()
+(root / 'data.before.txt').write_bytes(data)
+migration = sql('SELECT version,dirty FROM schema_migrations;')
+assert migration.strip() == b'141|f'
+(root / 'Dockerfile').write_text('FROM ' + app['Config']['Image'] + '\nCOPY WeKnora /app/WeKnora\n')
+(root / '.dockerignore').write_text('*\n!Dockerfile\n!WeKnora\n')
+image = 'weknora-mcp-images/app:baseline-permissions-0057'
+subprocess.run(['docker', 'build', '--progress=plain', '--network', 'none', '-t', image, str(root)], check=True)
+compose['services']['app']['image'] = image
+cmd = ['docker', 'compose', '-p', 'weknora-mcp-images', '-f', str(base / 'compose.json')]
+
+
+def status(path, headers=None):
+    args = ['curl', '--noproxy', '*', '-sS', '--max-time', '15', '-o', '/dev/null', '-w', '%{http_code}']
+    if headers is not None:
+        args += ['-X', 'POST']
+        for h in headers:
+            args += ['-H', h]
+    return run(*args, 'http://127.0.0.1:18081' + path).decode()
+
+
+try:
+    (base / 'compose.json').write_text(json.dumps(compose, indent=2))
+    subprocess.run(cmd + ['config', '--quiet'], check=True)
+    subprocess.run(cmd + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never', 'app'], check=True)
+    for attempt in range(45):
+        try:
+            if status('/health') == '200':
+                break
+        except subprocess.CalledProcessError:
+            pass
+        time.sleep(1)
+    else:
+        raise RuntimeError('后端健康检查未通过')
+    assert status('/api/v1/auth/company-sso/config') == '200'
+    assert status('/api/v1/auth/company-sso/exchange', []) == '403'
+    assert status('/api/v1/auth/company-sso/exchange', ['Origin: https://xkhub.zhuanspirit.com', 'X-WeKnora-SSO: 1']) == '401'
+    assert status('/api/v1/auth/register', []) == '403'
+    assert run('docker', 'exec', 'weknora-images-app', 'sha256sum', '/app/WeKnora').decode().split()[0] == manifest['target_sha256']
+    assert fingerprints() == data
+    assert sql('SELECT version,dirty FROM schema_migrations;') == migration
+    assert hashlib.sha256((base / 'config.yaml').read_bytes()).hexdigest() == config_hash
+    for n, v in before.items():
+        if n == 'weknora-images-app':
+            continue
+        now = inspect(n)
+        assert (now['Id'], now['State']['StartedAt']) == (v['Id'], v['State']['StartedAt']), n
+    assert inspect('weknora-images-app')['RestartCount'] == 0
+    result = {'backend_image': image, 'binary_sha256': manifest['target_sha256'], 'health': 200,
+              'business_and_identity_fingerprints_equal': True, 'other_containers_unchanged': True,
+              'auth_config_unchanged': True, 'schema_version': 141}
+    (root / 'verified.json').write_text(json.dumps(result))
+    print(json.dumps(result))
+except Exception:
+    (base / 'compose.json').write_bytes(original)
+    subprocess.run(cmd + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never', 'app'], check=True)
+    raise
