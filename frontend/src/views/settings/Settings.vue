@@ -76,6 +76,7 @@
         <div class="role-denied-desc">{{ $t('settings.roleDenied.desc') }}</div>
       </div>
       <template v-else>
+        <div v-if="currentSection === 'admin-invitation'" class="section"><AdminInvitation /></div>
         <!-- 常规设置 -->
         <div v-if="currentSection === 'general'" class="section">
           <GeneralSettings />
@@ -219,6 +220,7 @@ import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import SystemInfo from './SystemInfo.vue'
 import TenantInfo from './TenantInfo.vue'
 import UserProfile from './UserProfile.vue'
+import AdminInvitation from './AdminInvitation.vue'
 import GeneralSettings from './GeneralSettings.vue'
 import ModelSettings from './ModelSettings.vue'
 import ModelCatalog from '../system/ModelCatalog.vue'
@@ -367,6 +369,7 @@ const navItems = computed(() => {
     label: t(`integrations.tabs.${item.key}`),
   }))
   const all: NavItem[] = [
+    { key: 'admin-invitation', icon: 'user-add', label: '管理员邀请' },
     { key: 'general', icon: 'setting', label: t('general.title') },
     { key: 'ollama', icon: 'server', label: 'Ollama' },
     { key: 'weknoracloud', icon: '', label: 'WeKnora Cloud' },
@@ -413,7 +416,7 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'account',
       label: t('settings.navGroups.account'),
-      items: pickItems(['general', 'userprofile', 'assistant', 'mymemory', 'envvars']),
+      items: pickItems(['general', 'userprofile', 'admin-invitation', 'assistant', 'mymemory', 'envvars']),
     },
     {
       key: 'workspace',

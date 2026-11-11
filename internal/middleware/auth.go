@@ -94,6 +94,8 @@ func isTenantOptionalAPI(path, method string) bool {
 		return true
 	case path == "/api/v1/auth/logout" && method == http.MethodPost:
 		return true
+	case strings.HasPrefix(path, "/api/v1/auth/admin-invitation"):
+		return true
 	case path == "/api/v1/auth/change-password" && method == http.MethodPost:
 		return true
 	case path == "/api/v1/auth/validate" && method == http.MethodGet:

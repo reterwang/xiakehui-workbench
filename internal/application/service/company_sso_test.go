@@ -26,6 +26,12 @@ func TestCompanySSOPasswordLoginRefreshAndRevocation(t *testing.T) {
 			t.Fatal("wrong password accepted")
 		}
 		result, err := s.Login(ctx, &types.LoginRequest{Email: "existing@example.com", Password: "Password123"})
+		if !admin {
+			if err != nil || result.Success || result.Token != "" {
+				t.Fatal("ordinary password login allowed")
+			}
+			continue
+		}
 		if err != nil || !result.Success {
 			t.Fatalf("password login failed: %v", err)
 		}

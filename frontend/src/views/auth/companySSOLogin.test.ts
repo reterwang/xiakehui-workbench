@@ -66,7 +66,7 @@ test('failed platform persistence keeps scan requirement', async () => {
 test('password entry renders baseline form and registration without starting company login', () => {
   const login = readFileSync(new URL('./Login.vue', import.meta.url), 'utf8')
   assert.ok(!login.includes('/api/v1/auth/company-sso'))
-  assert.ok(login.includes(`<h2 class="form-title">{{ $t('auth.login') }}</h2>`))
+  assert.ok(login.includes(`<h2 class="form-title">系统管理员登录</h2>`))
   assert.ok(login.includes('class="register-cta" v-if="registrationEnabled"'))
   const logout = readFileSync(new URL('../../api/auth/index.ts', import.meta.url), 'utf8')
   assert.ok(logout.includes("localStorage.setItem('weknora_require_scan', 'true')"))

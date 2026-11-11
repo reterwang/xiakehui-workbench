@@ -697,7 +697,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewMeEnvVarHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
-	must(container.Provide(handler.NewAuthHandler))
+	must(container.Provide(service.NewAdminAccessService))
+	must(container.Provide(func(cfg *config.Config, users interfaces.UserService, tenants interfaces.TenantService, settings interfaces.SystemSettingService, invites interfaces.TenantInvitationService, access *service.AdminAccessService) *handler.AuthHandler {
+		h := handler.NewAuthHandler(cfg, users, tenants, settings, invites)
+		h.SetAdminAccess(access)
+		return h
+	}))
 	must(container.Provide(handler.NewSystemHandler))
 	// Dig resolves exact types; adapt the registered service to the handler's
 	// narrower SharedAgentLookup interface at the composition boundary.

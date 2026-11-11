@@ -63,9 +63,9 @@ export function isEmbedPage(): boolean {
 
 export function redirectToLogin() {
   if (typeof window === 'undefined') return
-  if (window.location.pathname === '/login') return
+  if (window.location.pathname === '/adminlogin') return
   if (isEmbedPage()) return
-  window.location.href = '/login'
+  window.location.href = '/adminlogin'
 }
 
 export function clearAuthStorage() {

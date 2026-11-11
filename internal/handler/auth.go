@@ -48,6 +48,7 @@ type AuthHandler struct {
 	// fixtures — the share-link endpoints respond 503 rather than
 	// blocking the rest of the auth surface.
 	invitationSvc interfaces.TenantInvitationService
+	adminAccess   *service.AdminAccessService
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services

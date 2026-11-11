@@ -139,16 +139,16 @@ const handleGlobalOIDCCallback = async () => {
   if (!oidcError && !oidcResult) return
 
   if (oidcError) {
-    clearOIDCCallbackState('/login')
-    await router.replace('/login')
+    clearOIDCCallbackState('/adminlogin')
+    await router.replace('/adminlogin')
     MessagePlugin.error(oidcErrorDescription || 'OIDC login failed')
     return
   }
 
   try {
     if (!oidcResult) {
-      clearOIDCCallbackState('/login')
-      await router.replace('/login')
+      clearOIDCCallbackState('/adminlogin')
+      await router.replace('/adminlogin')
       MessagePlugin.error('OIDC login failed')
       return
     }
@@ -161,14 +161,14 @@ const handleGlobalOIDCCallback = async () => {
       return
     }
 
-    clearOIDCCallbackState('/login')
-    await router.replace('/login')
+    clearOIDCCallbackState('/adminlogin')
+    await router.replace('/adminlogin')
     MessagePlugin.error(response.message || 'OIDC login failed')
   } catch (error: any) {
     console.error('Global OIDC callback handling failed:', error)
     authStore.logout()
-    clearOIDCCallbackState('/login')
-    await router.replace('/login')
+    clearOIDCCallbackState('/adminlogin')
+    await router.replace('/adminlogin')
     MessagePlugin.error(error.message || 'OIDC login failed')
   }
 }

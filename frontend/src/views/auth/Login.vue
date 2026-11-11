@@ -193,7 +193,7 @@
             {{ inviteLookupError }}
           </div>
           <div class="form-header">
-            <h2 class="form-title">{{ $t('auth.login') }}</h2>
+            <h2 class="form-title">系统管理员登录</h2>
             <p class="form-welcome">{{ $t('auth.subtitle') }}</p>
             <p v-if="registrationEnabled" class="form-hint">{{ $t('auth.loginHint') }}</p>
           </div>
@@ -201,8 +201,8 @@
           <div class="form-content">
             <t-form ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
               label-align="top">
-              <t-form-item :label="$t('auth.email')" name="email">
-                <t-input v-model="formData.email" :placeholder="$t('auth.emailPlaceholder')" type="text"
+              <t-form-item :label="'用户名或邮箱'" name="email">
+                <t-input v-model="formData.email" :placeholder="'输入用户名或邮箱'" type="text"
                   autocomplete="email" size="large" :disabled="loading" />
               </t-form-item>
 
@@ -302,6 +302,9 @@
                   @enter="handleRegister" />
               </t-form-item>
 
+              <t-form-item v-if="!inviteToken" label="管理员邀请码" name="invitation_code">
+                <t-input v-model="registerData.invitation_code" placeholder="输入管理员邀请码" autocomplete="off" />
+              </t-form-item>
               <t-button type="submit" theme="primary" size="large" block :loading="loading" class="submit-button">
                 {{ loading ? $t('auth.registering') : $t('auth.register') }}
               </t-button>
@@ -418,7 +421,7 @@ const feishuConfigLoaded = ref(true)
 const oidcProviderName = ref('')
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
-const registrationEnabled = computed(() => feishuConfigLoaded.value && !feishuEnabled.value && canRegister(registrationMode.value, !!inviteLookup.value))
+const registrationEnabled = computed(() => route.path === '/adminlogin' || canRegister(registrationMode.value, !!inviteLookup.value))
 const complexPasswordEnabled = ref(false)
 
 // invite-link state. When the URL carries ?token=xxx we resolve it to
@@ -461,6 +464,7 @@ const registerData = reactive<{ [key: string]: any }>({
   username: '',
   email: '',
   password: '',
+  invitation_code: '',
   confirmPassword: ''
 })
 
@@ -468,17 +472,17 @@ const registerData = reactive<{ [key: string]: any }>({
 const formRules = computed(() => ({
   email: [
     { required: true, message: t('auth.emailRequired'), type: 'error' },
-    { email: true, message: t('auth.emailInvalid'), type: 'error' }
   ],
   password: [
     { required: true, message: t('auth.passwordRequired'), type: 'error' },
-    { min: 8, message: t('auth.passwordMinLength'), type: 'error' },
+    { min: 6, message: '密码至少6位', type: 'error' },
     { max: 32, message: t('auth.passwordMaxLength'), type: 'error' }
   ],
 }))
 
 // Register form validation rules
 const registerRules = computed(() => ({
+  invitation_code: inviteToken.value ? [] : [{ required: true, message: '请输入管理员邀请码', type: 'error' }],
   username: [
     { required: true, message: t('auth.usernameRequired'), type: 'error' },
     { min: 2, message: t('auth.usernameMinLength'), type: 'error' },
@@ -733,7 +737,8 @@ const handleRegister = async () => {
     const response = await register({
       username: registerData.username,
       email: registerData.email,
-      password: registerData.password
+      password: registerData.password,
+      invitation_code: registerData.invitation_code
     })
 
     if (response.success) {
@@ -760,15 +765,7 @@ const handleRegister = async () => {
 
 // Check if already logged in; for lite edition, attempt transparent auto-setup
 onMounted(async () => {
-  // Share-link landing: ?token=xxx switches the form into invite-
-  // register mode before any other auto-flow (logged-in redirect /
-  // auto-setup / OIDC) gets a chance to redirect. Resolution failure
-  // surfaces inline; the user can still log in normally if they
-  // already have an account. We check this BEFORE the isLoggedIn
-  // redirect so an existing session doesn't bounce the user to
-  // /platform (and possibly back to /login if the session is stale),
-  // dropping the invite token along the way.
-  const tokenFromQuery = String(route.query.token || '').trim()
+  const tokenFromQuery = route.path === '/register' ? String(route.query.token || '').trim() : ''
   if (tokenFromQuery) {
     inviteToken.value = tokenFromQuery
     inviteLookupLoading.value = true
@@ -805,25 +802,10 @@ onMounted(async () => {
     return
   }
 
-  if (authStore.isLoggedIn) {
+  await loadAuthConfig()
+  if (authStore.isLoggedIn && authStore.isSystemAdmin && await authStore.refreshFromAuthMe()) {
     router.replace('/platform/knowledge-bases')
-    return
   }
-
-  localStorage.removeItem('weknora_auto_setup_failed')
-  try {
-    const response = await autoSetup()
-    if (response.success) {
-      authStore.setLiteMode(true)
-      await persistLoginResponse(response)
-      return
-    }
-  } catch {
-    // Auto-setup may be unavailable outside the native Lite shell.
-  }
-
-  loadOIDCConfig()
-  loadAuthConfig()
 })
 </script>
 

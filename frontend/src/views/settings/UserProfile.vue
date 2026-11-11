@@ -57,6 +57,11 @@
         </div>
       </div>
 
+      <div class="setting-row">
+        <div class="setting-info"><label>用户角色</label></div>
+        <div class="setting-control"><span class="info-value">{{ userInfo?.is_system_admin ? '系统管理员' : '普通用户' }}</span></div>
+      </div>
+
       <!-- 注册时间 -->
       <div class="setting-row">
         <div class="setting-info">
@@ -324,7 +329,7 @@ const submitPasswordChange = async () => {
       /* ignore — local cleanup still proceeds */
     }
     authStore.logout()
-    router.push('/login')
+    router.push('/adminlogin')
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('userProfile.changePassword.failed'))
   } finally {

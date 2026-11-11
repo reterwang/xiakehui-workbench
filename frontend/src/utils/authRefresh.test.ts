@@ -92,7 +92,7 @@ test('missing refresh token clears credentials, redirects, and throws an Error',
   )
   assert.equal(store.weknora_token, undefined)
   assert.equal(store.weknora_selected_tenant_id, undefined)
-  assert.equal(location.href, '/login')
+  assert.equal(location.href, '/adminlogin')
 })
 
 test('a failed refresh clears the newly irrelevant session and redirects', async () => {
@@ -109,7 +109,7 @@ test('a failed refresh clears the newly irrelevant session and redirects', async
   )
   assert.equal(store.weknora_refresh_token, undefined)
   assert.equal(store.weknora_selected_tenant_id, undefined)
-  assert.equal(location.href, '/login')
+  assert.equal(location.href, '/adminlogin')
 })
 
 async function settleRefreshes(promises: Promise<string>[]) {
@@ -140,7 +140,7 @@ test('a storage read failure releases the refresh lock for a later call', async 
 
   await assert.rejects(refreshAccessTokenShared({ refresh }), error => error === storageError)
   assert.equal(calls, 0)
-  assert.equal(location.href, '/login')
+  assert.equal(location.href, '/adminlogin')
 
   localStorage.getItem = getItem
   store.weknora_refresh_token = 'rt-retry'
@@ -171,7 +171,7 @@ test('cleanup failure still rejects every queued caller and attempts the other k
     assert.deepEqual(result, { status: 'rejected', reason: refreshError })
   }
   assert.equal(store.weknora_selected_tenant_id, undefined)
-  assert.equal(location.href, '/login')
+  assert.equal(location.href, '/adminlogin')
 
   localStorage.removeItem = removeItem
   store.weknora_refresh_token = 'rt-retry'
@@ -199,7 +199,7 @@ test('blocked token writes and cleanup reject queued callers instead of returnin
   for (const result of await settled) {
     assert.deepEqual(result, { status: 'rejected', reason: storageError })
   }
-  assert.equal(location.href, '/login')
+  assert.equal(location.href, '/adminlogin')
   assert.equal(store.weknora_token, undefined)
 })
 

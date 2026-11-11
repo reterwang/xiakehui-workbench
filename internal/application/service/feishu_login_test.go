@@ -270,7 +270,7 @@ func TestFeishuAdminBindingRefreshAndSwitchPreserveBaseline(t *testing.T) {
 	}
 }
 
-func TestFeishuModePasswordAdmitsExistingAccounts(t *testing.T) {
+func TestFeishuModePasswordRequiresSystemAdmin(t *testing.T) {
 	s, r := feishuTestService()
 	hash, err := bcrypt.GenerateFromPassword([]byte("Password123"), bcrypt.MinCost)
 	if err != nil {
@@ -279,8 +279,8 @@ func TestFeishuModePasswordAdmitsExistingAccounts(t *testing.T) {
 	r.users["ordinary"] = &types.User{ID: "ordinary", Email: "ordinary@example.com", IsActive: true, PasswordHash: string(hash)}
 	r.users["admin"] = &types.User{ID: "admin", Email: "admin@example.com", IsActive: true, PasswordHash: string(hash), IsSystemAdmin: true}
 	ordinary, err := s.Login(context.Background(), &types.LoginRequest{Email: "ordinary@example.com", Password: "Password123"})
-	if err != nil || !ordinary.Success || ordinary.User.IsSystemAdmin {
-		t.Fatalf("ordinary password login changed baseline permissions: %v", err)
+	if err != nil || ordinary.Success || ordinary.Token != "" {
+		t.Fatalf("ordinary password login accepted: %v", err)
 	}
 	accepted, err := s.Login(context.Background(), &types.LoginRequest{Email: "admin@example.com", Password: "Password123"})
 	if err != nil || !accepted.Success || accepted.User.LoginMethod != types.LoginMethodPassword {

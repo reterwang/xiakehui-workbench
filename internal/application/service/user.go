@@ -185,14 +185,15 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 
 	// Create user
 	user := &types.User{
-		ID:           uuid.New().String(),
-		Username:     req.Username,
-		Email:        req.Email,
-		PasswordHash: string(hashedPassword),
-		TenantID:     0,
-		IsActive:     true,
-		CreatedAt:    time.Now(),
-		UpdatedAt:    time.Now(),
+		ID:            uuid.New().String(),
+		Username:      req.Username,
+		Email:         req.Email,
+		PasswordHash:  string(hashedPassword),
+		TenantID:      0,
+		IsActive:      true,
+		IsSystemAdmin: req.SystemAdmin,
+		CreatedAt:     time.Now(),
+		UpdatedAt:     time.Now(),
 	}
 	if createdTenant != nil {
 		user.TenantID = createdTenant.ID
@@ -232,6 +233,9 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	logger.Info(ctx, "Start user login")
 	// Get user by email
 	user, err := s.userRepo.GetUserByEmail(ctx, req.Email)
+	if !strings.Contains(req.Email, "@") {
+		user, err = s.userRepo.GetUserByUsername(ctx, req.Email)
+	}
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get user by email: %v", err)
 		return &types.LoginResponse{
@@ -264,6 +268,9 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 			Success: false,
 			Message: "Invalid email or password",
 		}, nil
+	}
+	if !user.IsSystemAdmin {
+		return &types.LoginResponse{Success: false, Message: "仅系统管理员可使用密码登录"}, nil
 	}
 	logger.Info(ctx, "Password verification successful")
 	user = user.ForLoginSession(types.LoginMethodPassword)

@@ -70,6 +70,7 @@ export interface OIDCConfigResponse {
 
 // 用户注册接口
 export interface RegisterRequest {
+  invitation_code?: string
   username: string
   email: string
   password: string

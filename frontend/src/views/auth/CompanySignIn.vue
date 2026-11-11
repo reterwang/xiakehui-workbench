@@ -5,7 +5,7 @@
       <p v-if="error" role="alert">{{ error }}</p>
       <t-button @click="start(true)">{{ t('auth.feishu.refresh') }}</t-button>
     </template>
-    <router-link to="/login">{{ t('auth.feishu.adminLogin') }}</router-link>
+    <router-link to="/adminlogin">{{ t('auth.feishu.adminLogin') }}</router-link>
   </main>
 </template>
 
@@ -57,7 +57,7 @@ async function start(scanAgain = false) {
       }),
       accept,
       enter: () => { void router.replace(auth.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace') },
-      password: () => { void router.replace('/login') },
+      password: () => { void router.replace('/adminlogin') },
       redirect: url => window.location.assign(url),
       local: localStorage, session: sessionStorage, origin: window.location.origin,
       state: typeof route.query.state === 'string' ? route.query.state : null,

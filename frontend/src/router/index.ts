@@ -55,9 +55,14 @@ const router = createRouter({
       redirect: "/sso",
     },
     {
-      path: "/login",
+      path: "/adminlogin",
       name: "login",
       component: () => import("../views/auth/Login.vue"),
+      meta: { requiresAuth: false, requiresInit: false }
+    },
+    {
+      path: '/login',
+      component: () => import('../views/auth/RetiredLogin.vue'),
       meta: { requiresAuth: false, requiresInit: false }
     },
     // Embed chat is a separate entry (embed.html + embed-main.ts), not this SPA.
@@ -327,7 +332,7 @@ router.beforeEach(async (to, from, next) => {
     if (!authStore.isLoggedIn) {
       const restored = await hydrateSessionFromToken(authStore)
       if (!restored) {
-        next('/login')
+        next('/adminlogin')
         return
       }
     }
@@ -342,7 +347,7 @@ router.beforeEach(async (to, from, next) => {
   // 如果访问的是登录页面或初始化页面，直接放行
   if (to.meta.requiresAuth === false || to.meta.requiresInit === false) {
     // 如果已登录用户访问登录页面，重定向到知识库列表页面
-    if (to.path === '/login' && authStore.isLoggedIn) {
+    if (to.path === '/adminlogin' && authStore.isLoggedIn && authStore.isSystemAdmin) {
       next(authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace')
       return
     }
@@ -378,7 +383,7 @@ router.beforeEach(async (to, from, next) => {
           // Auto-setup may be unavailable outside the native Lite shell.
         }
       }
-      next('/login')
+      next('/adminlogin')
       return
     }
   }
@@ -415,7 +420,7 @@ router.beforeEach(async (to, from, next) => {
 
 router.afterEach((to) => {
   if (!isLiteEdition(useAuthStore())) return
-  if (to.path === '/login') return
+  if (to.path === '/adminlogin') return
   if (!to.path.startsWith('/platform')) return
   sessionStorage.setItem(LITE_LAST_PATH_KEY, to.fullPath)
 })
