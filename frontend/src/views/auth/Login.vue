@@ -199,7 +199,7 @@
           </div>
 
           <div class="form-content">
-            <div v-if="companySSOEnabled && !adminLogin"><p role="status">{{ companySSOError || $t('auth.feishu.loading') }}</p><t-button theme="primary" @click="startCompanySSO">{{ $t('auth.feishu.backToScan') }}</t-button></div>
+            <div v-if="companySSOEnabled && !adminLogin"><p role="status">{{ companySSOError || $t('auth.feishu.hint') }}</p><t-button theme="primary" :loading="loading" :disabled="loading" @click="startCompanySSO">{{ $t('auth.login') }}</t-button></div>
             <FeishuLogin v-else-if="feishuConfigLoaded && feishuEnabled && !adminLogin" />
             <p v-if="!feishuConfigLoaded" role="status">{{ $t('auth.feishu.loading') }}</p>
             <t-form v-if="feishuConfigLoaded && (!feishuEnabled || adminLogin)" ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
@@ -424,7 +424,26 @@ const oidcEnabled = ref(false)
 const companySSOEnabled = ref(false)
 const companySSOURL = ref('')
 const companySSOError = ref('')
-const startCompanySSO = () => { if (companySSOURL.value) window.location.assign(companySSOURL.value) }
+// 公司会话可继续用于其他系统；只有主动登录才交换平台令牌。
+const startCompanySSO = async () => {
+  if (loading.value) return
+  loading.value = true
+  companySSOError.value = ''
+  try {
+    const result = await fetch('/api/v1/auth/company-sso/exchange', { method: 'POST', credentials: 'same-origin', headers: { 'X-WeKnora-SSO': '1' } })
+    if (result.status === 401 && companySSOURL.value) {
+      window.location.assign(companySSOURL.value)
+      return
+    }
+    const response = await result.json()
+    if (!result.ok || !response.success) throw new Error(response.message || 'SSO login failed')
+    await persistLoginResponse(response)
+  } catch (error: any) {
+    companySSOError.value = error.message || 'SSO login failed'
+  } finally {
+    loading.value = false
+  }
+}
 const feishuEnabled = ref(false)
 const feishuConfigLoaded = ref(false)
 const adminLogin = ref(false)
@@ -837,15 +856,6 @@ onMounted(async () => {
     return
   }
 
-  if (companySSOEnabled.value && route.query.admin !== '1') {
-    try {
-      const result = await fetch('/api/v1/auth/company-sso/exchange', { method: 'POST', credentials: 'same-origin', headers: { 'X-WeKnora-SSO': '1' } })
-      const response = await result.json()
-      if (!result.ok || !response.success) throw new Error(response.message || 'SSO login failed')
-      await persistLoginResponse(response)
-    } catch (error: any) { companySSOError.value = error.message || 'SSO login failed' }
-    return
-  }
   if (route.query.admin === '1') adminLogin.value = true
   if (feishuEnabled.value) {
     loadAuthConfig()
