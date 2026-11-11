@@ -8,7 +8,53 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
+
+func TestCompanySSOPasswordLoginRefreshAndRevocation(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		s, r := companyTestService()
+		hash, err := bcrypt.GenerateFromPassword([]byte("Password123"), bcrypt.MinCost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.users["existing"] = &types.User{ID: "existing", Email: "existing@example.com", IsActive: true, IsSystemAdmin: admin, TenantID: 7, PasswordHash: string(hash)}
+		ctx := context.Background()
+		bad, err := s.Login(ctx, &types.LoginRequest{Email: "existing@example.com", Password: "wrong"})
+		if err != nil || bad.Success {
+			t.Fatal("wrong password accepted")
+		}
+		result, err := s.Login(ctx, &types.LoginRequest{Email: "existing@example.com", Password: "Password123"})
+		if err != nil || !result.Success {
+			t.Fatalf("password login failed: %v", err)
+		}
+		check := func(token string) {
+			t.Helper()
+			u, tenantID, err := s.ValidateToken(ctx, token)
+			if err != nil || u.IsSystemAdmin != admin || u.LoginMethod != types.LoginMethodPassword || tenantID != 7 {
+				t.Fatalf("password session changed permissions: %v", err)
+			}
+		}
+		check(result.Token)
+		access, refresh, err := s.RefreshToken(ctx, result.RefreshToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(access)
+		if err := s.Logout(ctx, access); err != nil {
+			t.Fatal(err)
+		}
+		revoked := s.tokenRepo.(*stubAuthTokenRepo).revokedUserIDs
+		if len(revoked) != 1 || revoked[0] != "existing" {
+			t.Fatal("logout did not request revocation for the current user")
+		}
+		r.users["existing"].IsActive = false
+		if _, _, err := s.RefreshToken(ctx, refresh); err == nil {
+			t.Fatal("disabled account refreshed")
+		}
+	}
+}
 
 type companyTestRepo struct {
 	*feishuTestRepo

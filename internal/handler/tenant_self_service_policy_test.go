@@ -148,3 +148,29 @@ func TestAuthMeProjectsTenantCreationCapability(t *testing.T) {
 		t.Fatalf("response missing capability: %s", w.Body.String())
 	}
 }
+
+func TestAuthMeCorporateTenantCreationUsesBaselinePolicy(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, method := range []string{types.LoginMethodCompanySSO, types.LoginMethodFeishu, types.LoginMethodPassword} {
+		for _, enabled := range []bool{false, true} {
+			for _, crossTenant := range []bool{false, true} {
+				h := &AuthHandler{
+					userService:      &tenantPolicyUserService{user: &types.User{ID: "existing", LoginMethod: method, CanAccessAllTenants: crossTenant}},
+					configInfo:       &config.Config{Tenant: &config.TenantConfig{}},
+					systemSettingSvc: &tenantPolicySettingService{enabled: enabled},
+				}
+				r := gin.New()
+				r.GET("/auth/me", h.GetCurrentUser)
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/me", nil))
+				want := `"can_create_tenant":false`
+				if enabled || crossTenant {
+					want = `"can_create_tenant":true`
+				}
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+					t.Fatalf("method=%s enabled=%v crossTenant=%v: %s", method, enabled, crossTenant, w.Body.String())
+				}
+			}
+		}
+	}
+}
