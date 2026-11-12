@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	filesvc "github.com/Tencent/WeKnora/internal/application/service/file"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -90,19 +91,18 @@ func (s *StorageBackendService) Update(ctx context.Context, incoming *types.Stor
 	}
 	if incoming.Status == types.StorageBackendStatusDisabled && existing.Status != types.StorageBackendStatusDisabled {
 		var references int64
-		if err := s.db.WithContext(ctx).Model(&types.Tenant{}).Where("id = ? AND default_storage_backend_id = ?", incoming.TenantID, incoming.ID).Count(&references).Error; err != nil {
+		if err := s.db.WithContext(ctx).Model(&types.Tenant{}).Where("default_storage_backend_id = ?", incoming.ID).Count(&references).Error; err != nil {
 			return err
 		}
 		if references == 0 {
-			if err := s.db.WithContext(ctx).Model(&types.KnowledgeBase{}).Where("tenant_id = ? AND storage_backend_id = ?", incoming.TenantID, incoming.ID).Count(&references).Error; err != nil {
+			if err := s.db.WithContext(ctx).Model(&types.KnowledgeBase{}).Where("storage_backend_id = ?", incoming.ID).Count(&references).Error; err != nil {
 				return err
 			}
 		}
 		if references == 0 {
 			if err := s.db.WithContext(ctx).Model(&types.StoredResource{}).
 				Where(
-					"tenant_id = ? AND storage_backend_id = ? AND state = ?",
-					incoming.TenantID,
+					"storage_backend_id = ? AND state = ?",
 					incoming.ID,
 					types.ResourceStateActive,
 				).
@@ -144,14 +144,14 @@ func (s *StorageBackendService) Delete(ctx context.Context, tenantID uint64, id 
 			return apperrors.NewBadRequestError("environment storage backend is read-only")
 		}
 		var defaultCount int64
-		if err := tx.Model(&types.Tenant{}).Where("id = ? AND default_storage_backend_id = ?", tenantID, id).Count(&defaultCount).Error; err != nil {
+		if err := tx.Model(&types.Tenant{}).Where("default_storage_backend_id = ?", id).Count(&defaultCount).Error; err != nil {
 			return err
 		}
 		if defaultCount > 0 {
 			return apperrors.NewBadRequestError("default storage backend cannot be deleted")
 		}
 		var kbCount int64
-		if err := tx.Model(&types.KnowledgeBase{}).Where("tenant_id = ? AND storage_backend_id = ?", tenantID, id).Count(&kbCount).Error; err != nil {
+		if err := tx.Model(&types.KnowledgeBase{}).Where("storage_backend_id = ?", id).Count(&kbCount).Error; err != nil {
 			return err
 		}
 		if kbCount > 0 {
@@ -159,7 +159,7 @@ func (s *StorageBackendService) Delete(ctx context.Context, tenantID uint64, id 
 		}
 		var resourceCount int64
 		if err := tx.Model(&types.StoredResource{}).
-			Where("tenant_id = ? AND storage_backend_id = ? AND state = ?", tenantID, id, types.ResourceStateActive).
+			Where("storage_backend_id = ? AND state = ?", id, types.ResourceStateActive).
 			Count(&resourceCount).Error; err != nil {
 			return err
 		}
@@ -273,11 +273,8 @@ func (s *StorageBackendService) hydrateTenantStorage(ctx context.Context, tenant
 	if storageBackendID(tenant.DefaultStorageBackendID) != "" {
 		return tenant
 	}
-	var stored types.Tenant
-	if err := s.db.WithContext(ctx).
-		Select("id", "default_storage_backend_id", "storage_engine_config").
-		Where("id = ?", tenant.ID).
-		Take(&stored).Error; err != nil {
+	stored, err := repository.NewTenantRepository(s.db).GetTenantByID(ctx, tenant.ID)
+	if err != nil {
 		return tenant
 	}
 	out := *tenant

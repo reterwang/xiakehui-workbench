@@ -270,7 +270,11 @@ func (h *SandboxConfigHandler) List(c *gin.Context) {
 	}
 	data := make([]sandboxConfigResponse, 0, len(configs))
 	for _, cfg := range configs {
-		data = append(data, toSandboxConfigResponse(cfg))
+		item := toSandboxConfigResponse(cfg)
+		if !types.IsSystemAdminFromContext(ctx) {
+			item.Config = nil
+		}
+		data = append(data, item)
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success":                    true,

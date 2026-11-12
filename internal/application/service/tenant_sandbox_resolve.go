@@ -49,9 +49,10 @@ func (l *tenantSandboxConfigLoader) Load(
 		return sandbox.ResolvedTenantSandboxConfig{Found: false}, nil
 	}
 	return sandbox.ResolvedTenantSandboxConfig{
-		Config:   entity.Config,
-		Found:    true,
-		Cordoned: entity.IsCordoned(l.now(), types.SandboxCordonLease),
+		Config:         entity.Config,
+		ConfigTenantID: entity.TenantID,
+		Found:          true,
+		Cordoned:       entity.IsCordoned(l.now(), types.SandboxCordonLease),
 	}, nil
 }
 

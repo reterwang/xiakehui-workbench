@@ -203,7 +203,8 @@ func (s *vectorStoreService) DeleteStore(ctx context.Context, tenantID uint64, i
 		}
 
 		// 2. Binding count under the same write-lock boundary.
-		count, err := s.kbRepo.CountByVectorStoreID(ctx, tx, tenantID, id)
+		var count int64
+		err := tx.Model(&types.KnowledgeBase{}).Where("vector_store_id = ?", id).Count(&count).Error
 		if err != nil {
 			return err
 		}

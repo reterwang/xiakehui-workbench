@@ -1141,6 +1141,10 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		return nil, fmt.Errorf("prepare platform model bindings: %w", err)
 	}
 
+	if err := repository.PreparePlatformInfrastructure(db); err != nil {
+		return nil, fmt.Errorf("prepare platform infrastructure: %w", err)
+	}
+
 	// Get underlying SQL DB object
 	sqlDB, err := db.DB()
 	if err != nil {

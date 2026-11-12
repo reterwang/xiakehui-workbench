@@ -27,9 +27,13 @@ func (r *vectorStoreRepository) Create(ctx context.Context, store *types.VectorS
 // GetByID retrieves a vector store by ID within a tenant scope.
 // Returns (nil, nil) when the record is not found (not an error).
 func (r *vectorStoreRepository) GetByID(ctx context.Context, tenantID uint64, id string) (*types.VectorStore, error) {
+	sharedID, scopeErr := platformInfrastructureScope(ctx, r.db, tenantID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	var store types.VectorStore
 	if err := r.db.WithContext(ctx).Where(
-		"id = ? AND tenant_id = ?", id, tenantID,
+		"id = ? AND tenant_id IN ?", id, []uint64{tenantID, sharedID},
 	).First(&store).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -41,6 +45,11 @@ func (r *vectorStoreRepository) GetByID(ctx context.Context, tenantID uint64, id
 
 // List lists all vector stores for a tenant (newest first)
 func (r *vectorStoreRepository) List(ctx context.Context, tenantID uint64) ([]*types.VectorStore, error) {
+	sharedID, scopeErr := platformInfrastructureScope(ctx, r.db, tenantID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	tenantID = sharedID
 	var stores []*types.VectorStore
 	if err := r.db.WithContext(ctx).Where(
 		"tenant_id = ?", tenantID,

@@ -59,31 +59,31 @@ func RegisterSandboxConfigRoutes(
 	configs := g.apiKeyGroup(r.Group("/sandbox-configs"), apiKeyFullAccess())
 	{
 		configs.GET("", g.Viewer(), h.List)
-		configs.PUT("/workspace-policy", g.Admin(), h.SetWorkspacePolicy)
-		configs.POST("/templates/query", g.Admin(), h.QueryTemplates)
-		configs.POST("", g.Admin(), h.Create)
-		configs.GET("/:id", g.Viewer(), h.Get)
-		configs.PUT("/:id", g.Admin(), h.Update)
-		configs.DELETE("/:id", g.Admin(), h.Delete)
-		configs.GET("/:id/sandboxes", g.Admin(), h.Inventory)
-		configs.GET("/:id/user-sandboxes", g.Admin(), h.ListUserSandboxes)
-		configs.POST("/:id/user-sandboxes/:digest/release", g.Admin(), h.ReleaseUserSandbox)
+		configs.PUT("/workspace-policy", g.SystemAdmin(), g.InfrastructureScope(), h.SetWorkspacePolicy)
+		configs.POST("/templates/query", g.SystemAdmin(), g.InfrastructureScope(), h.QueryTemplates)
+		configs.POST("", g.SystemAdmin(), g.InfrastructureScope(), h.Create)
+		configs.GET("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.Get)
+		configs.PUT("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.Update)
+		configs.DELETE("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.Delete)
+		configs.GET("/:id/sandboxes", g.SystemAdmin(), g.InfrastructureScope(), h.Inventory)
+		configs.GET("/:id/user-sandboxes", g.SystemAdmin(), g.InfrastructureScope(), h.ListUserSandboxes)
+		configs.POST("/:id/user-sandboxes/:digest/release", g.SystemAdmin(), g.InfrastructureScope(), h.ReleaseUserSandbox)
 		// Skills are Admin+ throughout, reads included: an upload drives a
 		// root shell whose output is baked into the image every session of
 		// this config boots, and the listing names what that image carries.
-		configs.GET("/:id/skills", g.Admin(), skills.List)
-		configs.POST("/:id/skills", g.Admin(), skills.Upload)
-		configs.GET("/:id/skills/:skillId", g.Admin(), skills.Get)
-		configs.GET("/:id/skills/:skillId/files", g.Admin(), skills.ListFiles)
-		configs.GET("/:id/skills/:skillId/files/content", g.Admin(), skills.GetFile)
-		configs.POST("/:id/skills/:skillId/reinstall", g.Admin(), skills.Reinstall)
-		configs.GET("/:id/skills/:skillId/guidance", g.Admin(), skills.InstallGuidance)
-		configs.POST("/:id/skills/:skillId/guidance", g.Admin(), skills.SteerInstall)
-		configs.POST("/:id/skills/:skillId/stop", g.Admin(), skills.Stop)
-		configs.PATCH("/:id/skills/:skillId", g.Admin(), skills.Patch)
-		configs.DELETE("/:id/skills/:skillId", g.Admin(), skills.Delete)
-		configs.GET("/:id/skills/:skillId/install-events", g.Admin(), skills.InstallEvents)
-		configs.GET("/:id/skills/:skillId/transcript", g.Admin(), skills.InstallTranscript)
+		configs.GET("/:id/skills", g.SystemAdmin(), g.InfrastructureScope(), skills.List)
+		configs.POST("/:id/skills", g.SystemAdmin(), g.InfrastructureScope(), skills.Upload)
+		configs.GET("/:id/skills/:skillId", g.SystemAdmin(), g.InfrastructureScope(), skills.Get)
+		configs.GET("/:id/skills/:skillId/files", g.SystemAdmin(), g.InfrastructureScope(), skills.ListFiles)
+		configs.GET("/:id/skills/:skillId/files/content", g.SystemAdmin(), g.InfrastructureScope(), skills.GetFile)
+		configs.POST("/:id/skills/:skillId/reinstall", g.SystemAdmin(), g.InfrastructureScope(), skills.Reinstall)
+		configs.GET("/:id/skills/:skillId/guidance", g.SystemAdmin(), g.InfrastructureScope(), skills.InstallGuidance)
+		configs.POST("/:id/skills/:skillId/guidance", g.SystemAdmin(), g.InfrastructureScope(), skills.SteerInstall)
+		configs.POST("/:id/skills/:skillId/stop", g.SystemAdmin(), g.InfrastructureScope(), skills.Stop)
+		configs.PATCH("/:id/skills/:skillId", g.SystemAdmin(), g.InfrastructureScope(), skills.Patch)
+		configs.DELETE("/:id/skills/:skillId", g.SystemAdmin(), g.InfrastructureScope(), skills.Delete)
+		configs.GET("/:id/skills/:skillId/install-events", g.SystemAdmin(), g.InfrastructureScope(), skills.InstallEvents)
+		configs.GET("/:id/skills/:skillId/transcript", g.SystemAdmin(), g.InfrastructureScope(), skills.InstallTranscript)
 	}
 }
 
@@ -244,19 +244,19 @@ func RegisterWebSearchProviderRoutes(
 		// List available provider types (metadata for UI forms) — Viewer+
 		providers.GET("/types", g.Viewer(), h.ListProviderTypes)
 		// Test with raw credentials (no persistence) — Admin+
-		providers.POST("/test", g.Admin(), h.TestProviderRaw)
+		providers.POST("/test", g.SystemAdmin(), g.InfrastructureScope(), h.TestProviderRaw)
 		// CRUD
-		providers.POST("", g.Admin(), h.CreateProvider)
+		providers.POST("", g.SystemAdmin(), g.InfrastructureScope(), h.CreateProvider)
 		providers.GET("", g.Viewer(), h.ListProviders)
-		providers.GET("/:id", g.Viewer(), h.GetProvider)
-		providers.PUT("/:id", g.Admin(), h.UpdateProvider)
-		providers.PATCH("/:id", g.Admin(), h.PatchProvider)
-		providers.DELETE("/:id", g.Admin(), h.DeleteProvider)
+		providers.GET("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.GetProvider)
+		providers.PUT("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.UpdateProvider)
+		providers.PATCH("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.PatchProvider)
+		providers.DELETE("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.DeleteProvider)
 		// Per-field credential subresource — Admin+
-		providers.PUT("/:id/credentials", g.Admin(), credHandler.Put)
-		providers.DELETE("/:id/credentials/:field", g.Admin(), credHandler.DeleteField)
+		providers.PUT("/:id/credentials", g.SystemAdmin(), g.InfrastructureScope(), credHandler.Put)
+		providers.DELETE("/:id/credentials/:field", g.SystemAdmin(), g.InfrastructureScope(), credHandler.DeleteField)
 		// Test existing saved provider — Admin+
-		providers.POST("/:id/test", g.Admin(), h.TestProviderByID)
+		providers.POST("/:id/test", g.SystemAdmin(), g.InfrastructureScope(), h.TestProviderByID)
 	}
 }
 
@@ -271,15 +271,15 @@ func RegisterVectorStoreRoutes(r *gin.RouterGroup, h *handler.VectorStoreHandler
 		// List available engine types (metadata for UI forms) — Viewer+
 		stores.GET("/types", g.Viewer(), h.ListStoreTypes)
 		// Test with raw credentials (no persistence) — Admin+
-		stores.POST("/test", g.Admin(), h.TestStoreRaw)
+		stores.POST("/test", g.SystemAdmin(), g.InfrastructureScope(), h.TestStoreRaw)
 		// CRUD
-		stores.POST("", g.Admin(), h.CreateStore)
+		stores.POST("", g.SystemAdmin(), g.InfrastructureScope(), h.CreateStore)
 		stores.GET("", g.Viewer(), h.ListStores)
-		stores.GET("/:id", g.Viewer(), h.GetStore)
-		stores.PUT("/:id", g.Admin(), h.UpdateStore)
-		stores.DELETE("/:id", g.Admin(), h.DeleteStore)
+		stores.GET("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.GetStore)
+		stores.PUT("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.UpdateStore)
+		stores.DELETE("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.DeleteStore)
 		// Test existing saved or env store — Admin+
-		stores.POST("/:id/test", g.Admin(), h.TestStoreByID)
+		stores.POST("/:id/test", g.SystemAdmin(), g.InfrastructureScope(), h.TestStoreByID)
 	}
 }
 
@@ -288,14 +288,14 @@ func RegisterStorageBackendRoutes(r *gin.RouterGroup, h *handler.StorageBackendH
 	backends := g.apiKeyGroup(r.Group("/storage-backends"), apiKeyManageStorageBackends(apiKeyFullAccess()))
 	{
 		backends.GET("/types", g.Viewer(), h.Types)
-		backends.POST("/test", g.Admin(), h.TestRaw)
-		backends.POST("", g.Admin(), h.Create)
+		backends.POST("/test", g.SystemAdmin(), g.InfrastructureScope(), h.TestRaw)
+		backends.POST("", g.SystemAdmin(), g.InfrastructureScope(), h.Create)
 		backends.GET("", g.Viewer(), h.List)
-		backends.GET("/:id", g.Viewer(), h.Get)
-		backends.PUT("/:id", g.Admin(), h.Update)
-		backends.DELETE("/:id", g.Admin(), h.Delete)
-		backends.POST("/:id/test", g.Admin(), h.TestByID)
-		backends.PUT("/:id/default", g.Admin(), h.SetDefault)
+		backends.GET("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.Get)
+		backends.PUT("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.Update)
+		backends.DELETE("/:id", g.SystemAdmin(), g.InfrastructureScope(), h.Delete)
+		backends.POST("/:id/test", g.SystemAdmin(), g.InfrastructureScope(), h.TestByID)
+		backends.PUT("/:id/default", g.SystemAdmin(), g.InfrastructureScope(), h.SetDefault)
 	}
 }
 

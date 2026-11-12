@@ -545,10 +545,10 @@ func validateOperation(op Operation) error {
 	if err != nil {
 		return err
 	}
-	if systemAdminReadRoute(strings.TrimPrefix(op.Route, "/api/v1/")) != op.SystemAdmin {
+	if (systemAdminReadRoute(strings.TrimPrefix(op.Route, "/api/v1/")) || platformInfrastructureOperation(op.Method, op.Route)) != op.SystemAdmin {
 		return fmt.Errorf("route %q requires matching system_admin declaration", op.Route)
 	}
-	if op.SystemAdmin && (op.Risk != RiskRead || op.Method != http.MethodGet) {
+	if op.SystemAdmin && !platformInfrastructureOperation(op.Method, op.Route) && (op.Risk != RiskRead || op.Method != http.MethodGet) {
 		return fmt.Errorf("system administrator operations must be read-only GET requests")
 	}
 	if readOnlyRouteAreas[area] && op.Risk.Mutates() {

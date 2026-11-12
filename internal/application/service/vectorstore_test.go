@@ -1086,16 +1086,16 @@ func TestDeleteStore_Guard_IgnoresSoftDeletedKB(t *testing.T) {
 	require.Equal(t, []string{"store-A"}, registry.unregistered)
 }
 
-func TestDeleteStore_Guard_IgnoresOtherTenantKB(t *testing.T) {
+func TestDeleteStore_Guard_ProtectsOtherTenantKB(t *testing.T) {
 	ctx := context.Background()
 	svc, db, registry := newGuardTestService(t)
 	insertGuardStore(t, db, "store-A", 1)
 	storeID := "store-A"
-	insertGuardKB(t, db, 2, &storeID) // cross-tenant binding (should not block)
+	insertGuardKB(t, db, 2, &storeID) // Shared infrastructure must protect cross-tenant bindings.
 
 	err := svc.DeleteStore(ctx, 1, "store-A")
-	require.NoError(t, err)
-	require.Equal(t, []string{"store-A"}, registry.unregistered)
+	require.ErrorContains(t, err, "still has 1 knowledge base")
+	require.Empty(t, registry.unregistered)
 }
 
 func TestDeleteStore_Guard_StoreNotFound(t *testing.T) {

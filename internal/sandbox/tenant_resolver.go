@@ -48,6 +48,8 @@ var ErrSandboxConfigCordoned = errors.New("sandbox: config is being updated")
 
 // ResolvedTenantSandboxConfig is what the loader reports about one config.
 type ResolvedTenantSandboxConfig struct {
+	// ConfigTenantID identifies the configuration owner; execution keeps the caller workspace.
+	ConfigTenantID uint64
 	// Config is nil when configID was empty (use the global default).
 	Config *types.TenantSandboxConfig
 
@@ -177,6 +179,9 @@ func (r *tenantSandboxResolver) Resolve(
 		return nil, fmt.Errorf("%w: %s", ErrSandboxConfigCordoned, configID)
 	}
 
+	if resolved.ConfigTenantID != 0 {
+		tenantID = resolved.ConfigTenantID
+	}
 	effective, err := ResolveEffectiveConfig(resolved.Config, r.deps.GlobalConfig)
 	if err != nil {
 		return nil, err

@@ -68,9 +68,13 @@ func (r *tenantSandboxConfigRepository) Create(
 func (r *tenantSandboxConfigRepository) GetByID(
 	ctx context.Context, tenantID uint64, id string,
 ) (*types.TenantSandboxConfigEntity, error) {
+	sharedID, scopeErr := platformInfrastructureScope(ctx, r.db, tenantID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	var e types.TenantSandboxConfigEntity
 	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND id = ?", tenantID, id).
+		Where("tenant_id IN ? AND id = ?", []uint64{tenantID, sharedID}, id).
 		First(&e).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
@@ -84,6 +88,11 @@ func (r *tenantSandboxConfigRepository) GetByID(
 func (r *tenantSandboxConfigRepository) ListByTenant(
 	ctx context.Context, tenantID uint64,
 ) ([]*types.TenantSandboxConfigEntity, error) {
+	sharedID, scopeErr := platformInfrastructureScope(ctx, r.db, tenantID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	tenantID = sharedID
 	var list []*types.TenantSandboxConfigEntity
 	err := r.db.WithContext(ctx).
 		Where("tenant_id = ?", tenantID).

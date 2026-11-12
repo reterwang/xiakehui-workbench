@@ -35,7 +35,13 @@ type TenantResponse struct {
 
 // NewTenantResponse converts a stored tenant into its HTTP response shape.
 func NewTenantResponse(ctx context.Context, tenant *types.Tenant) *TenantResponse {
-	return NewTenantResponseWithRole(tenant, RoleFromContext(ctx))
+	resp := NewTenantResponseWithRole(tenant, RoleFromContext(ctx))
+	if resp != nil && types.IsSystemAdminFromContext(ctx) {
+		resp.WebSearchConfig = types.WebSearchConfigForResponse(tenant.WebSearchConfig, true)
+		resp.ParserEngineConfig = types.ParserEngineConfigForResponse(tenant.ParserEngineConfig, true)
+		resp.StorageEngineConfig = types.StorageEngineConfigForResponse(tenant.StorageEngineConfig, true)
+	}
+	return resp
 }
 
 // NewTenantResponseWithRole converts a stored tenant using an explicit role
@@ -64,10 +70,7 @@ func NewTenantResponseWithRole(tenant *types.Tenant, role types.TenantRole) *Ten
 		DeletedAt:         tenant.DeletedAt,
 	}
 	if includeSecrets {
-		resp.WebSearchConfig = types.WebSearchConfigForResponse(tenant.WebSearchConfig, true)
-		resp.ParserEngineConfig = types.ParserEngineConfigForResponse(tenant.ParserEngineConfig, true)
 		resp.Credentials = types.CredentialsConfigForResponse(tenant.Credentials, true)
-		resp.StorageEngineConfig = types.StorageEngineConfigForResponse(tenant.StorageEngineConfig, true)
 	}
 	return resp
 }

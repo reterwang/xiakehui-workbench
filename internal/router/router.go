@@ -12,6 +12,7 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 	"go.uber.org/dig"
+	"gorm.io/gorm"
 
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -30,6 +31,7 @@ import (
 // RouterParams 路由参数
 type RouterParams struct {
 	dig.In
+	DB *gorm.DB `optional:"true"`
 
 	Config                       *config.Config
 	FileService                  interfaces.FileService
@@ -253,6 +255,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 			params.KBShareService,
 			params.AgentShareService,
 		)
+
+		rbacGuards.db = params.DB
+		rbacGuards.infrastructureTenants = params.TenantService
 
 		// API-key gate: single authority for X-API-Key principals. Runs
 		// first on every /api/v1 route (JWT sessions pass straight

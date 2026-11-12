@@ -1,9 +1,13 @@
 package router
 
 import (
+	"context"
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"gorm.io/gorm"
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
@@ -112,7 +116,9 @@ import (
 // window. When the flag flips to true, the same code paths start
 // rejecting unauthorised callers.
 type rbacGuards struct {
-	cfg *config.Config
+	db                    *gorm.DB
+	infrastructureTenants interfaces.TenantService
+	cfg                   *config.Config
 
 	// Lookup closures resolve a request's :id into the resource's creator
 	// user ID. Captured up front so the handler-level methods don't have
@@ -432,6 +438,48 @@ func (g *rbacGuards) assertAPIKeyPoliciesMatchRoutes(engine *gin.Engine) {
 	}
 	if len(missing) > 0 {
 		panic("api-key policy declared for non-existent route(s): " + strings.Join(missing, ", "))
+	}
+}
+
+// InfrastructureScope changes only the configuration source, never resource ownership.
+func (g *rbacGuards) InfrastructureKVScope() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Param("key") {
+		case "web-search-config", "parser-engine-config", "storage-engine-config":
+			if !types.IsSystemAdminFromContext(c.Request.Context()) {
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+			g.InfrastructureScope()(c)
+		default:
+			c.Next()
+		}
+	}
+}
+
+func (g *rbacGuards) InfrastructureScope() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if g.db == nil {
+			c.Next()
+			return
+		}
+		id, err := repository.PlatformInfrastructureTenant(g.db.WithContext(c.Request.Context()), c.GetUint64(types.TenantIDContextKey.String()))
+		if err != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		c.Set(types.TenantIDContextKey.String(), id)
+		ctx := types.WithExecutionTenant(c.Request.Context(), id)
+		if g.infrastructureTenants != nil {
+			tenant, loadErr := g.infrastructureTenants.GetTenantByID(ctx, id)
+			if loadErr != nil {
+				c.AbortWithStatus(http.StatusInternalServerError)
+				return
+			}
+			ctx = context.WithValue(ctx, types.TenantInfoContextKey, tenant)
+		}
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
 	}
 }
 

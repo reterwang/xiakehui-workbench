@@ -45,7 +45,7 @@ func NewWebSearchProviderResponse(ctx context.Context, e *types.WebSearchProvide
 		ProxyURL:    e.Parameters.ProxyURL,
 		ExtraConfig: e.Parameters.ExtraConfig,
 	}
-	if !CanViewIntegrationSecrets(ctx) {
+	if !types.IsSystemAdminFromContext(ctx) {
 		params.ProxyURL = ""
 		params.ExtraConfig = nil
 	}

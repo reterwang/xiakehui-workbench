@@ -132,6 +132,7 @@ func TestNewCatalogRejectsUnsafeDeclarations(t *testing.T) {
 	} {
 		op := readOp("skill.admin", route.path, routeParams(route.path)...)
 		op.Method = route.method
+		op.SystemAdmin = platformInfrastructureOperation(op.Method, op.Route)
 		if route.method != http.MethodGet {
 			op.Risk = RiskWrite
 			op.Target = &Target{Operation: "skill.get", Label: "name"}
@@ -175,12 +176,14 @@ func TestNewCatalogAdmitsInstalledSkillRoutes(t *testing.T) {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			op := readOp("skill.x", route.path, routeParams(route.path)...)
 			op.Method = route.method
+			op.SystemAdmin = platformInfrastructureOperation(op.Method, op.Route)
 			if route.method != http.MethodGet {
 				op.Risk = RiskWrite
 				op.Target = &Target{Operation: "skill.get", Label: "title"}
 			}
 			get := readOp("skill.get", "/api/v1/sandbox-configs/:id/skills/:skillId",
 				routeParams("/api/v1/sandbox-configs/:id/skills/:skillId")...)
+			get.SystemAdmin = true
 			if op.ID == get.ID {
 				op.ID = "skill.other"
 			}

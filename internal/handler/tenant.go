@@ -1281,7 +1281,7 @@ func (h *TenantHandler) GetTenantKV(c *gin.Context) {
 
 	switch key {
 	case "web-search-config", "parser-engine-config", "storage-engine-config":
-		if !dto.CanViewIntegrationSecrets(ctx) {
+		if !types.IsSystemAdminFromContext(ctx) {
 			c.Error(errors.NewForbiddenError("integration configuration requires admin access"))
 			return
 		}
@@ -1342,7 +1342,7 @@ func (h *TenantHandler) UpdateTenantKV(c *gin.Context) {
 
 	switch key {
 	case "web-search-config", "parser-engine-config", "storage-engine-config":
-		if !dto.CanViewIntegrationSecrets(ctx) {
+		if !types.IsSystemAdminFromContext(ctx) {
 			c.Error(errors.NewForbiddenError("integration configuration requires admin access"))
 			return
 		}

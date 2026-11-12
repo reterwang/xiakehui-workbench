@@ -15066,6 +15066,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "model.delete",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "destructive",
                     "role": "admin",
@@ -15152,6 +15153,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "model.update",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
@@ -15234,6 +15236,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "model.copy",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
@@ -16915,6 +16918,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.list_installed",
+                    "system_admin": true,
                     "max_items": 200,
                     "risk": "read",
                     "role": "admin"
@@ -17008,6 +17012,7 @@ const docTemplate = `{
                 "x-agent": {
                     "always_confirm": true,
                     "id": "skill.install",
+                    "system_admin": true,
                     "label_param": "source",
                     "risk": "write",
                     "role": "admin"
@@ -17086,6 +17091,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.get_installed",
+                    "system_admin": true,
                     "risk": "read",
                     "role": "admin"
                 },
@@ -17161,6 +17167,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.uninstall",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "destructive",
                     "role": "admin",
@@ -17256,6 +17263,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.set_enabled",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
@@ -19611,6 +19619,7 @@ const docTemplate = `{
                 "x-agent": {
                     "always_confirm": true,
                     "id": "skill.install_catalog",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
@@ -23692,6 +23701,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.get",
+                    "system_admin": true,
                     "risk": "read"
                 }
             },
@@ -23801,6 +23811,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.delete",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "destructive",
                     "role": "admin",
@@ -23868,6 +23879,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.update",
+                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
@@ -23921,6 +23933,7 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.test",
+                    "system_admin": true,
                     "risk": "probe",
                     "role": "admin"
                 },

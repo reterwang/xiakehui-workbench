@@ -159,7 +159,7 @@ func (h *WebSearchProviderHandler) ListProviders(c *gin.Context) {
 // @Failure      404  {object}  map[string]interface{}          "Provider 不存在"
 // @Security     Bearer
 // @Security     ApiKeyAuth
-// @x-agent {"id":"web_search_provider.get","risk":"read"}
+// @x-agent {"id":"web_search_provider.get","risk":"read","system_admin":true}
 // @Router       /web-search-providers/{id} [get]
 func (h *WebSearchProviderHandler) GetProvider(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -292,7 +292,7 @@ func (h *WebSearchProviderHandler) UpdateProvider(c *gin.Context) {
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent-hint "Deletes a saved search service and its credential. Agents referring to it may lose search access. Cannot be undone."
-// @x-agent {"id":"web_search_provider.delete","risk":"destructive","role":"admin","target":"web_search_provider.get","label":"name"}
+// @x-agent {"id":"web_search_provider.delete","risk":"destructive","role":"admin","target":"web_search_provider.get","label":"name","system_admin":true}
 // @Router       /web-search-providers/{id} [delete]
 func (h *WebSearchProviderHandler) DeleteProvider(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -358,7 +358,7 @@ func (h *WebSearchProviderHandler) ListProviderTypes(c *gin.Context) {
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent-hint "Performs a sample search using saved credentials; success false means connection/configuration failed. No configuration is changed. Credentials are entered on the settings page."
-// @x-agent {"id":"web_search_provider.test","risk":"probe","role":"admin"}
+// @x-agent {"id":"web_search_provider.test","risk":"probe","role":"admin","system_admin":true}
 // @Router       /web-search-providers/{id}/test [post]
 func (h *WebSearchProviderHandler) TestProviderByID(c *gin.Context) {
 	ctx := c.Request.Context()

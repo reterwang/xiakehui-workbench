@@ -323,6 +323,7 @@ func TestNewModelResponseStripsSpecFromNonAdmins(t *testing.T) {
 	}
 
 	admin := context.WithValue(context.Background(), types.TenantRoleContextKey, types.TenantRoleAdmin)
+	admin = context.WithValue(admin, types.SystemAdminContextKey, true)
 	if got := NewModelResponse(admin, model).Parameters.Spec; got == nil {
 		t.Fatalf("an admin configures this; it must still be returned")
 	}

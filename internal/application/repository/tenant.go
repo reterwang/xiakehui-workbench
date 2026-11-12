@@ -40,6 +40,9 @@ func (r *tenantRepository) GetTenantByID(ctx context.Context, id uint64) (*types
 		}
 		return nil, err
 	}
+	if err := applyPlatformInfrastructure(r.db.WithContext(ctx), &tenant); err != nil {
+		return nil, err
+	}
 	return &tenant, nil
 }
 
@@ -58,6 +61,9 @@ func (r *tenantRepository) GetTenantsByIDs(ctx context.Context, ids []uint64) (m
 	out := make(map[uint64]*types.Tenant, len(tenants))
 	for _, t := range tenants {
 		if t != nil {
+			if err := applyPlatformInfrastructure(r.db.WithContext(ctx), t); err != nil {
+				return nil, err
+			}
 			out[t.ID] = t
 		}
 	}
@@ -119,7 +125,15 @@ func (r *tenantRepository) SearchTenants(ctx context.Context, keyword string, te
 
 // UpdateTenant updates tenant.
 func (r *tenantRepository) UpdateTenant(ctx context.Context, tenant *types.Tenant) error {
-	return r.db.WithContext(ctx).Model(&types.Tenant{}).Where("id = ?", tenant.ID).Updates(tenant).Error
+	id, err := platformInfrastructureScope(ctx, r.db, tenant.ID)
+	if err != nil {
+		return err
+	}
+	query := r.db.WithContext(ctx).Model(&types.Tenant{}).Where("id = ?", tenant.ID)
+	if id != tenant.ID {
+		query = query.Omit("WebSearchConfig", "ParserEngineConfig", "StorageEngineConfig", "DefaultStorageBackendID", "RetrieverEngines")
+	}
+	return query.Updates(tenant).Error
 }
 
 func (r *tenantRepository) UpdateTenantProfile(ctx context.Context, id uint64, name, description *string) error {
@@ -142,6 +156,16 @@ func (r *tenantRepository) UpdateTenantProfile(ctx context.Context, id uint64, n
 // /auth/me still lists the defunct tenant (name lookup fails → UI shows
 // "#<id>").
 func (r *tenantRepository) DeleteTenant(ctx context.Context, id uint64) error {
+	if r.db.Migrator().HasTable(&PlatformInfrastructure{}) {
+		var count int64
+		if err := r.db.Model(&PlatformInfrastructure{}).Where("tenant_id = ?", id).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return errors.New("系统公共配置所属空间不能删除")
+		}
+	}
+
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("tenant_id = ?", id).Delete(&types.TenantMember{}).Error; err != nil {
 			return err

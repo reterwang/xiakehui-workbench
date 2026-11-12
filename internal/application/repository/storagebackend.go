@@ -20,8 +20,12 @@ func (r *storageBackendRepository) Create(ctx context.Context, backend *types.St
 }
 
 func (r *storageBackendRepository) GetByID(ctx context.Context, tenantID uint64, id string) (*types.StorageBackend, error) {
+	sharedID, scopeErr := platformInfrastructureScope(ctx, r.db, tenantID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	var backend types.StorageBackend
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(&backend).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("tenant_id IN ? AND id = ?", []uint64{tenantID, sharedID}, id).First(&backend).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -31,6 +35,11 @@ func (r *storageBackendRepository) GetByID(ctx context.Context, tenantID uint64,
 }
 
 func (r *storageBackendRepository) List(ctx context.Context, tenantID uint64) ([]*types.StorageBackend, error) {
+	sharedID, scopeErr := platformInfrastructureScope(ctx, r.db, tenantID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	tenantID = sharedID
 	var backends []*types.StorageBackend
 	err := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&backends).Error
 	return backends, err

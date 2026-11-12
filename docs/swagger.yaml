@@ -24042,6 +24042,7 @@ paths:
       - 模型管理
       x-agent:
         id: model.delete
+        system_admin: true
         label: name
         risk: destructive
         role: admin
@@ -24134,6 +24135,7 @@ paths:
       - 模型管理
       x-agent:
         id: model.update
+        system_admin: true
         label: name
         risk: write
         role: admin
@@ -24225,6 +24227,7 @@ paths:
       - 模型管理
       x-agent:
         id: model.copy
+        system_admin: true
         label: name
         risk: write
         role: admin
@@ -25421,6 +25424,7 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.list_installed
+        system_admin: true
         max_items: 200
         risk: read
         role: admin
@@ -25496,6 +25500,7 @@ paths:
       x-agent:
         always_confirm: true
         id: skill.install
+        system_admin: true
         label_param: source
         risk: write
         role: admin
@@ -25557,6 +25562,7 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.uninstall
+        system_admin: true
         label: name
         risk: destructive
         role: admin
@@ -25608,6 +25614,7 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.get_installed
+        system_admin: true
         risk: read
         role: admin
       x-agent-hint: 'Returns one installed skill. After skill.install, read it to
@@ -25671,6 +25678,7 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.set_enabled
+        system_admin: true
         label: name
         risk: write
         role: admin
@@ -27174,6 +27182,7 @@ paths:
       x-agent:
         always_confirm: true
         id: skill.install_catalog
+        system_admin: true
         label: name
         risk: write
         role: admin
@@ -29799,6 +29808,7 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.delete
+        system_admin: true
         label: name
         risk: destructive
         role: admin
@@ -29839,6 +29849,7 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.get
+        system_admin: true
         risk: read
     patch:
       consumes:
@@ -29876,6 +29887,7 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.update
+        system_admin: true
         label: name
         risk: write
         role: admin
@@ -29955,6 +29967,7 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.test
+        system_admin: true
         risk: probe
         role: admin
       x-agent-hint: Performs a sample search using saved credentials; success false
