@@ -27,7 +27,7 @@ func TestModelResponse_OmitsSecrets(t *testing.T) {
 			Provider:  "openai",
 		},
 	}
-	body, err := json.Marshal(NewModelResponse(adminContext(), m))
+	body, err := json.Marshal(NewModelResponse(context.WithValue(adminContext(), types.SystemAdminContextKey, true), m))
 	assert.NoError(t, err)
 	s := string(body)
 	assert.NotContains(t, s, "sk-real-api-key-do-not-leak")
@@ -155,7 +155,7 @@ func TestModelResponse_RedactsVendorSecretExtraConfig(t *testing.T) {
 			},
 		},
 	}
-	resp := NewModelResponse(adminContext(), m)
+	resp := NewModelResponse(context.WithValue(adminContext(), types.SystemAdminContextKey, true), m)
 
 	assert.NotContains(t, resp.Parameters.ExtraConfig, "secret_key")
 	assert.Equal(t, "ap-guangzhou", resp.Parameters.ExtraConfig["region"],
@@ -178,7 +178,7 @@ func TestModelResponse_SecretExtraConfigReportsAbsence(t *testing.T) {
 		Type:       types.ModelTypeRerank,
 		Parameters: types.ModelParameters{Provider: provider, ExtraConfig: map[string]string{"region": "ap-beijing"}},
 	}
-	resp := NewModelResponse(adminContext(), m)
+	resp := NewModelResponse(context.WithValue(adminContext(), types.SystemAdminContextKey, true), m)
 	assert.False(t, resp.Credentials["secret_key"].Configured)
 	assert.Equal(t, "ap-beijing", resp.Parameters.ExtraConfig["region"])
 }
@@ -194,7 +194,7 @@ func TestModelResponse_RedactsSecretExtraConfigForLegacyRowWithoutProvider(t *te
 			ExtraConfig: map[string]string{"secret_key": "cam-secret-do-not-leak"},
 		},
 	}
-	resp := NewModelResponse(adminContext(), m)
+	resp := NewModelResponse(context.WithValue(adminContext(), types.SystemAdminContextKey, true), m)
 	assert.NotContains(t, resp.Parameters.ExtraConfig, "secret_key")
 	assert.True(t, resp.Credentials["secret_key"].Configured)
 }
@@ -282,7 +282,7 @@ func TestModelResponse_RedactsSecretExtraDeclaredByAnotherVendor(t *testing.T) {
 				ExtraConfig: map[string]string{"secret_key": "cam-secret-do-not-leak", "region": "ap-beijing"},
 			},
 		}
-		resp := NewModelResponse(adminContext(), m)
+		resp := NewModelResponse(context.WithValue(adminContext(), types.SystemAdminContextKey, true), m)
 		body, err := json.Marshal(resp)
 		require.NoError(t, err)
 		assert.NotContains(t, string(body), "cam-secret-do-not-leak", "provider %q", provider)

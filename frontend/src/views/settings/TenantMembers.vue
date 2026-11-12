@@ -539,6 +539,7 @@ import {
 } from '@/api/tenant/audit-log'
 
 const { t, tm, locale } = useI18n()
+const props = defineProps<{ platformTenantId?: string }>()
 const authStore = useAuthStore()
 
 /** 悬停层限制在视口内，内容由内部滚动 */
@@ -650,7 +651,7 @@ const currentRole = computed<TenantRole | ''>(() => (authStore.currentTenantRole
 // who actually need them. Local Owners of their own tenant come in via
 // the role branch.
 const canManage = computed(
-  () => currentRole.value === 'owner' || authStore.canAccessAllTenants === true,
+  () => (Boolean(props.platformTenantId) && authStore.isSystemAdmin) || currentRole.value === 'owner' || authStore.canAccessAllTenants === true,
 )
 // Admin+ (and cross-tenant superusers) can view the audit log. Mirrors
 // the server's g.Admin() guard on /tenants/:id/audit-log so we don't
@@ -661,16 +662,16 @@ watch(canManage, (allowed) => {
 
 const canViewAudit = computed(
   () =>
-    currentRole.value === 'owner' ||
+    !props.platformTenantId && (currentRole.value === 'owner' ||
     currentRole.value === 'admin' ||
-    authStore.canAccessAllTenants === true,
+    authStore.canAccessAllTenants === true),
 )
 const currentUserId = computed(() => authStore.user?.id ?? '')
 
 // Use the active tenant id from the auth store; the route only allows
 // :id == active tenant (auth middleware enforces membership), so we
 // don't expose a tenant picker here.
-const activeTenantId = computed(() => Number(authStore.currentTenantId ?? 0))
+const activeTenantId = computed(() => Number(props.platformTenantId || authStore.currentTenantId || 0))
 
 const roleOptions = computed(() => [
   { label: t('tenantMember.role.owner'), value: 'owner' },

@@ -177,6 +177,7 @@ func HasAllSecretExtras(provider, baseURL string, extra map[string]string) bool 
 // stripped along with every other field that could leak how a particular
 // tenant configured the upstream provider.
 type ModelResponse struct {
+	Enabled     bool               `json:"enabled"`
 	ID          string             `json:"id" extensions:"x-agent=model_id"`
 	TenantID    uint64             `json:"tenant_id"`
 	Name        string             `json:"name" extensions:"x-agent"`
@@ -246,17 +247,8 @@ func NewModelResponse(ctx context.Context, m *types.Model) *ModelResponse {
 		Spec:                m.Parameters.Spec,
 	}
 	canManageBuiltin := m.IsBuiltin && types.IsSystemAdminFromContext(ctx)
-	if !CanViewIntegrationSecrets(ctx) && !canManageBuiltin {
-		params.ExtraConfig = nil
-		params.CustomHeaders = nil
-		params.BaseURL = ""
-		// Spec is deployment configuration of the same kind: it pins the
-		// protocol and carries the compat overlay, whose extra_body is
-		// merged verbatim into every request. It belongs with ExtraConfig,
-		// not with the capability fields kept below.
-		params.Spec = nil
-	}
-	if m.IsBuiltin && !canManageBuiltin {
+
+	if !types.IsSystemAdminFromContext(ctx) {
 		// Builtin: strip everything that could reveal per-tenant config.
 		// EmbeddingParameters and ParameterSize / Provider / InterfaceType /
 		// SupportsVision / ContextWindow / MaxOutputTokens are intentionally
@@ -323,6 +315,7 @@ func NewModelResponse(ctx context.Context, m *types.Model) *ModelResponse {
 		}
 	}
 	return &ModelResponse{
+		Enabled:      m.Enabled,
 		ID:           m.ID,
 		TenantID:     m.TenantID,
 		Name:         m.Name,

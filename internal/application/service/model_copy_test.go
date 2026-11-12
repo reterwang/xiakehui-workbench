@@ -74,6 +74,7 @@ func TestCopyModel_CopiesCredentialsAndKeepsName(t *testing.T) {
 	repo := &stubCopyModelRepo{source: source}
 	svc := NewModelService(repo, &stubKBRepoForModelDelete{}, &stubAgentRepoForModelDelete{}, nil, nil, nil)
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 
 	copied, err := svc.CopyModel(ctx, "src", "  生产 GPT 副本\n")
 	require.NoError(t, err)
@@ -112,6 +113,7 @@ func TestCopyModel_ActiveLocalModelSkipsDownload(t *testing.T) {
 	}}
 	svc := NewModelService(repo, &stubKBRepoForModelDelete{}, &stubAgentRepoForModelDelete{}, nil, nil, nil)
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 
 	copied, err := svc.CopyModel(ctx, "local-src", "qwen3:8b 副本")
 	require.NoError(t, err)
@@ -131,6 +133,7 @@ func TestCopyModel_RejectsBuiltinMissingAndOverlongDisplayName(t *testing.T) {
 	}}
 	svc := NewModelService(repo, &stubKBRepoForModelDelete{}, &stubAgentRepoForModelDelete{}, nil, nil, nil)
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 
 	_, err := svc.CopyModel(ctx, "builtin", "副本")
 	require.Error(t, err)

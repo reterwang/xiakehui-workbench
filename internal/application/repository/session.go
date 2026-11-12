@@ -22,8 +22,8 @@ func applySessionUserScope(db *gorm.DB, userID string) *gorm.DB {
 	if userID == "" {
 		return db
 	}
-	// Empty user_id rows are legacy/API-created tenant-level sessions.
-	return db.Where("(user_id = ? OR user_id IS NULL OR user_id = '')", userID)
+	// Unknown ownership never grants a signed-in user write access.
+	return db.Where("user_id = ?", userID)
 }
 
 // NewSessionRepository creates a new session repository instance
@@ -194,7 +194,7 @@ func (r *sessionRepository) QueryPaged(
 		if q.Kind == types.SessionKindAssistant {
 			db = db.Where("s.user_id = ? AND s.user_id <> ''", q.UserID)
 		} else if q.UserID != "" {
-			db = db.Where("(s.user_id = ? OR s.user_id IS NULL OR s.user_id = '')", q.UserID)
+			db = db.Where("s.user_id = ?", q.UserID)
 		}
 		// Skill image maintenance runs in a real session so its transcript can
 		// be read back, but it is not a conversation. Excluding it here rather
@@ -326,7 +326,7 @@ func (r *sessionRepository) SetPinned(
 		Model(&types.Session{}).
 		Where("tenant_id = ? AND id = ?", tenantID, id)
 	if userID != "" {
-		q = q.Where("(user_id = ? OR user_id IS NULL OR user_id = '')", userID)
+		q = q.Where("user_id = ?", userID)
 	}
 	res := q.Updates(updates)
 	return res.RowsAffected, res.Error

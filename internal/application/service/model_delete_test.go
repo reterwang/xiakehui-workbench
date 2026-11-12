@@ -159,6 +159,7 @@ func (s *stubModelRepoForDelete) ClearDefaultByType(context.Context, uint, types
 
 func TestDeleteModel_RejectsWhenReferenced(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "model-in-use"
 
 	svc := NewModelService(
@@ -189,6 +190,7 @@ func TestDeleteModel_RejectsWhenReferenced(t *testing.T) {
 
 func TestDeleteModel_RejectsWhenUsedByAgent(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "agent-model"
 
 	svc := NewModelService(
@@ -215,6 +217,7 @@ func TestDeleteModel_RejectsWhenUsedByAgent(t *testing.T) {
 
 func TestDeleteModel_SucceedsWhenUnreferenced(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "free-model"
 	deleted := false
 
@@ -255,6 +258,7 @@ func TestGetModelUsageDetails_NormalizesEmptyCollections(t *testing.T) {
 
 func TestDeleteModel_DoesNotDeleteWhenUsageLookupFails(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "lookup-failure"
 	wantErr := errors.New("usage lookup failed")
 	deleted := false
@@ -279,6 +283,7 @@ func TestDeleteModel_DoesNotDeleteWhenUsageLookupFails(t *testing.T) {
 
 func TestDeleteModel_ReportsUntruncatedTotalsWhenListsAreCapped(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "popular-embedding"
 	kbTotal := int64(80)
 	agentTotal := int64(12)
@@ -361,6 +366,7 @@ func (s *stubTenantServiceForModelDelete) GetWeKnoraCloudCredentials(context.Con
 
 func TestDeleteModel_RejectsWhenUsedByMemory(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "memory-embed"
 
 	svc := NewModelService(
@@ -393,6 +399,7 @@ func TestDeleteModel_RejectsWhenUsedByMemory(t *testing.T) {
 // stop silently instead of the delete being refused.
 func TestDeleteModel_RejectsWhenUsedByMemoryExtraction(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "memory-extract"
 
 	svc := NewModelService(
@@ -423,6 +430,7 @@ func TestDeleteModel_RejectsWhenUsedByMemoryExtraction(t *testing.T) {
 
 func TestDeleteModel_ReportsAllMemoryBindings(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 	modelID := "shared-memory-model"
 
 	svc := NewModelService(

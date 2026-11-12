@@ -24,7 +24,7 @@ func NewKnowledgeBaseRepository(db *gorm.DB) interfaces.KnowledgeBaseRepository 
 
 // CreateKnowledgeBase creates a new knowledge base
 func (r *knowledgeBaseRepository) CreateKnowledgeBase(ctx context.Context, kb *types.KnowledgeBase) error {
-	return r.db.WithContext(ctx).Create(kb).Error
+	return SaveResourceModels(r.db.WithContext(ctx), kb, nil, func(tx *gorm.DB) error { return tx.Create(kb).Error })
 }
 
 // GetKnowledgeBaseByID gets a knowledge base by id (no tenant scope; caller must enforce isolation where needed)
@@ -169,7 +169,11 @@ func (r *knowledgeBaseRepository) ListUserKBPinIDs(
 
 // UpdateKnowledgeBase updates a knowledge base
 func (r *knowledgeBaseRepository) UpdateKnowledgeBase(ctx context.Context, kb *types.KnowledgeBase) error {
-	return r.db.WithContext(ctx).Save(kb).Error
+	var previous types.KnowledgeBase
+	if err := r.db.WithContext(ctx).First(&previous, "id = ? AND tenant_id = ?", kb.ID, kb.TenantID).Error; err != nil {
+		return err
+	}
+	return SaveResourceModels(r.db.WithContext(ctx), kb, &previous, func(tx *gorm.DB) error { return tx.Save(kb).Error })
 }
 
 // UpdateKnowledgeBaseGeneratedProfile writes the generated_profile column

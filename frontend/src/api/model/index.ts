@@ -47,6 +47,7 @@ export interface ModelSpecOverride {
 
 // 模型类型定义
 export interface ModelConfig {
+  enabled?: boolean;
   id?: string;
   tenant_id?: number;
   name: string;

@@ -82,6 +82,11 @@ func (s *modelService) resolveWeKnoraCloudCredentials(ctx context.Context, param
 	if s.tenantService == nil {
 		return
 	}
+	if tenantID, ok := types.TenantIDFromContext(ctx); ok {
+		if tenant, err := s.tenantService.GetTenantByID(ctx, tenantID); err == nil && tenant != nil {
+			ctx = context.WithValue(ctx, types.TenantInfoContextKey, tenant)
+		}
+	}
 	creds := s.tenantService.GetWeKnoraCloudCredentials(ctx)
 	if creds == nil {
 		return
@@ -99,6 +104,9 @@ func (s *modelService) resolveWeKnoraCloudCredentials(ctx context.Context, param
 // For local models, it initiates an asynchronous download process
 // Remote models are immediately set to active status
 func (s *modelService) CreateModel(ctx context.Context, model *types.Model) error {
+	if !types.IsSystemAdminFromContext(ctx) {
+		return apperrors.NewForbiddenError("仅平台管理员可以管理模型")
+	}
 	logger.Infof(ctx, "Creating model: %s, type: %s, source: %s", model.Name, model.Type, model.Source)
 
 	// Handle remote models (e.g., OpenAI, Azure)
@@ -146,6 +154,9 @@ func (s *modelService) CreateModel(ctx context.Context, model *types.Model) erro
 // An active local model is already present, so the copy does not download it
 // again. A local model that is still downloading or failed starts a pull.
 func (s *modelService) CopyModel(ctx context.Context, sourceID, displayName string) (*types.Model, error) {
+	if !types.IsSystemAdminFromContext(ctx) {
+		return nil, apperrors.NewForbiddenError("仅平台管理员可以管理模型")
+	}
 	sourceID = strings.TrimSpace(sourceID)
 	if sourceID == "" {
 		return nil, apperrors.NewBadRequestError("model ID cannot be empty")
@@ -311,9 +322,7 @@ func (s *modelService) ListModels(ctx context.Context) ([]*types.Model, error) {
 	}
 	// GetModelByID is left alone: its result is written back by UpdateModel,
 	// and this overlay must never be persisted.
-	if settings := s.workspaceDefaultSettings(ctx, tenantID); settings != nil {
-		settings.ApplyModelDefaults(models)
-	}
+	// Platform defaults are applied by the repository; tenant defaults are legacy snapshots.
 
 	logger.Infof(ctx, "Retrieved %d models successfully", len(models))
 	return models, nil
@@ -337,6 +346,9 @@ func (s *modelService) workspaceDefaultSettings(ctx context.Context, tenantID ui
 
 // UpdateModel updates an existing model in the repository
 func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) error {
+	if !types.IsSystemAdminFromContext(ctx) {
+		return apperrors.NewForbiddenError("仅平台管理员可以管理模型")
+	}
 	logger.Info(ctx, "Start updating model")
 	logger.Infof(ctx, "Updating model ID: %s, name: %s", model.ID, model.Name)
 
@@ -362,6 +374,11 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 		model.ManagedBy = ""
 	}
 
+	if existingModel == nil {
+		return ErrModelNotFound
+	}
+	model.TenantID = existingModel.TenantID
+	model.Enabled = existingModel.Enabled
 	// Update model in repository
 	err = s.repo.Update(ctx, model)
 	if err != nil {
@@ -384,6 +401,9 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 func (s *modelService) UpdateModelCredentials(
 	ctx context.Context, id string, apiKey, appSecret *string,
 ) (*types.Model, error) {
+	if !types.IsSystemAdminFromContext(ctx) {
+		return nil, apperrors.NewForbiddenError("仅平台管理员可以管理模型")
+	}
 	tenantID := types.MustTenantIDFromContext(ctx)
 	existing, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
@@ -422,6 +442,9 @@ func (s *modelService) UpdateModelCredentials(
 
 // ClearModelCredential removes a single credential field. Idempotent.
 func (s *modelService) ClearModelCredential(ctx context.Context, id, field string) error {
+	if !types.IsSystemAdminFromContext(ctx) {
+		return apperrors.NewForbiddenError("仅平台管理员可以管理模型")
+	}
 	tenantID := types.MustTenantIDFromContext(ctx)
 	existing, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
@@ -465,6 +488,9 @@ func (s *modelService) ClearModelCredential(ctx context.Context, id, field strin
 
 // DeleteModel removes a model from the repository
 func (s *modelService) DeleteModel(ctx context.Context, id string) error {
+	if !types.IsSystemAdminFromContext(ctx) {
+		return apperrors.NewForbiddenError("仅平台管理员可以管理模型")
+	}
 	logger.Info(ctx, "Start deleting model")
 	logger.Infof(ctx, "Deleting model ID: %s", id)
 
@@ -512,7 +538,7 @@ func (s *modelService) DeleteModel(ctx context.Context, id string) error {
 	}
 
 	// Delete model from repository
-	err = s.repo.Delete(ctx, tenantID, id)
+	err = s.repo.Delete(ctx, existingModel.TenantID, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"model_id":  id,
@@ -528,6 +554,11 @@ func (s *modelService) DeleteModel(ctx context.Context, id string) error {
 func (s *modelService) getModelUsageDetails(
 	ctx context.Context, tenantID uint64, modelID string,
 ) (types.ModelUsageDetails, error) {
+	if global, ok := s.repo.(interface {
+		GlobalUsage(context.Context, string) (types.ModelUsageDetails, error)
+	}); ok {
+		return global.GlobalUsage(ctx, modelID)
+	}
 	details := types.ModelUsageDetails{
 		KnowledgeBases: make([]types.ModelUsageResource, 0),
 		Agents:         make([]types.ModelUsageResource, 0),
@@ -606,7 +637,7 @@ func (s *modelService) GetEmbeddingModel(ctx context.Context, modelId string) (e
 
 	logger.Infof(ctx, "Getting embedding model: %s, source: %s", model.Name, model.Source)
 
-	appID, appSecret := s.resolveWeKnoraCloudCredentials(ctx, &model.Parameters)
+	appID, appSecret := s.resolveWeKnoraCloudCredentials(context.WithValue(ctx, types.TenantIDContextKey, model.TenantID), &model.Parameters)
 
 	embedder, err := embedding.NewEmbedder(embedding.ConfigFromModel(model, appID, appSecret), s.pooler, s.ollamaService)
 	if err != nil {
@@ -653,7 +684,7 @@ func (s *modelService) GetEmbeddingModelForTenant(ctx context.Context, modelId s
 
 	logger.Infof(ctx, "Getting cross-tenant embedding model: %s, source: %s, tenant: %d", model.Name, model.Source, tenantID)
 
-	appID, appSecret := s.resolveWeKnoraCloudCredentials(ctx, &model.Parameters)
+	appID, appSecret := s.resolveWeKnoraCloudCredentials(context.WithValue(ctx, types.TenantIDContextKey, model.TenantID), &model.Parameters)
 
 	embedder, err := embedding.NewEmbedder(embedding.ConfigFromModel(model, appID, appSecret), s.pooler, s.ollamaService)
 	if err != nil {
@@ -683,7 +714,7 @@ func (s *modelService) GetRerankModel(ctx context.Context, modelId string) (rera
 
 	logger.Infof(ctx, "Getting rerank model: %s, source: %s", model.Name, model.Source)
 
-	appID, appSecret := s.resolveWeKnoraCloudCredentials(ctx, &model.Parameters)
+	appID, appSecret := s.resolveWeKnoraCloudCredentials(context.WithValue(ctx, types.TenantIDContextKey, model.TenantID), &model.Parameters)
 
 	reranker, err := rerank.NewReranker(rerank.ConfigFromModel(model, appID, appSecret))
 	if err != nil {
@@ -726,7 +757,7 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 
 	logger.Infof(ctx, "Getting chat model: %s, source: %s", model.Name, model.Source)
 
-	appID, appSecret := s.resolveWeKnoraCloudCredentials(ctx, &model.Parameters)
+	appID, appSecret := s.resolveWeKnoraCloudCredentials(context.WithValue(ctx, types.TenantIDContextKey, model.TenantID), &model.Parameters)
 
 	chatModel, err := chat.NewChat(chat.ConfigFromModel(model, appID, appSecret), s.ollamaService)
 	if err != nil {
@@ -763,7 +794,7 @@ func (s *modelService) GetVLMModel(ctx context.Context, modelId string) (vlm.VLM
 
 	logger.Infof(ctx, "Getting VLM model: %s, source: %s", model.Name, model.Source)
 
-	appID, appSecret := s.resolveWeKnoraCloudCredentials(ctx, &model.Parameters)
+	appID, appSecret := s.resolveWeKnoraCloudCredentials(context.WithValue(ctx, types.TenantIDContextKey, model.TenantID), &model.Parameters)
 
 	vlmModel, err := vlm.NewVLM(vlm.ConfigFromModel(model, appID, appSecret), s.ollamaService)
 	if err != nil {

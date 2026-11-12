@@ -24,7 +24,7 @@ func NewCustomAgentRepository(db *gorm.DB) interfaces.CustomAgentRepository {
 
 // CreateAgent creates a new custom agent
 func (r *customAgentRepository) CreateAgent(ctx context.Context, agent *types.CustomAgent) error {
-	return r.db.WithContext(ctx).Create(agent).Error
+	return SaveResourceModels(r.db.WithContext(ctx), agent, nil, func(tx *gorm.DB) error { return tx.Create(agent).Error })
 }
 
 // GetAgentByID gets an agent by id and tenant
@@ -53,7 +53,11 @@ func (r *customAgentRepository) ListAgentsByTenantID(ctx context.Context, tenant
 
 // UpdateAgent updates an agent
 func (r *customAgentRepository) UpdateAgent(ctx context.Context, agent *types.CustomAgent) error {
-	return r.db.WithContext(ctx).Save(agent).Error
+	var previous types.CustomAgent
+	if err := r.db.WithContext(ctx).First(&previous, "id = ? AND tenant_id = ?", agent.ID, agent.TenantID).Error; err != nil {
+		return err
+	}
+	return SaveResourceModels(r.db.WithContext(ctx), agent, &previous, func(tx *gorm.DB) error { return tx.Save(agent).Error })
 }
 
 // DeleteAgent deletes an agent (soft delete)

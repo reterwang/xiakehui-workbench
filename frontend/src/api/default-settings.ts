@@ -12,9 +12,9 @@ export interface DefaultSettings {
 }
 
 export function getTenantDefaultSettings() {
-  return get<{ success: boolean; data: DefaultSettings }>('/api/v1/tenants/kv/default-settings')
+  return get<{ success: boolean; data: DefaultSettings }>('/api/v1/models/defaults')
 }
 
 export function updateTenantDefaultSettings(settings: DefaultSettings) {
-  return put<{ success: boolean; data: DefaultSettings }>('/api/v1/tenants/kv/default-settings', settings)
+  return put<{ success: boolean; data: DefaultSettings }>('/api/v1/system/admin/platform/model-defaults', settings)
 }

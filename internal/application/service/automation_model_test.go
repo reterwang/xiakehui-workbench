@@ -65,8 +65,9 @@ func TestAutomationModelOverrideRejectsUnavailableModels(t *testing.T) {
 		ID: "inactive", TenantID: automationTenant,
 		Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusDownloading,
 	}
+	require.NoError(t, f.svc.validateModel(f.ctx, "other", automationTenant), "platform models are available across tenants")
 	a := f.create(t, types.AutomationPatch{ModelID: ptr("one")})
-	for _, id := range []string{"missing", "other", "embedding", "inactive"} {
+	for _, id := range []string{"missing", "embedding", "inactive"} {
 		_, err := f.svc.Update(f.ctx, a.ID, &types.AutomationPatch{ModelID: &id})
 		require.Error(t, err, id)
 		require.Equal(t, "one", f.reload(t, a.ID).ModelID)

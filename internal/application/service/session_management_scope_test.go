@@ -20,8 +20,8 @@ func TestSessionManagementScope(t *testing.T) {
 		principal types.Principal
 		allowed   bool
 	}{
-		{name: "owner", role: types.TenantRoleOwner, allowed: true},
-		{name: "admin", role: types.TenantRoleAdmin, allowed: true},
+		{name: "owner", role: types.TenantRoleOwner},
+		{name: "admin", role: types.TenantRoleAdmin},
 		{name: "contributor", role: types.TenantRoleContributor},
 		{name: "viewer", role: types.TenantRoleViewer},
 		{name: "missing_role"},
@@ -147,14 +147,12 @@ func TestBatchDeleteSessionsManagementScopeMixedIDs(t *testing.T) {
 				rows[0].ID, rows[1].ID, rows[2].ID, rows[3].ID, "missing",
 			}))
 			expectedCleanup := []string{rows[0].ID}
-			if role.HasPermission(types.TenantRoleAdmin) {
-				expectedCleanup = append(expectedCleanup, rows[1].ID)
-			}
+
 			require.ElementsMatch(t, expectedCleanup, cleanup.ids)
 			for i, row := range rows {
 				var stored types.Session
 				require.NoError(t, db.Unscoped().First(&stored, "id = ?", row.ID).Error)
-				wantDeleted := i == 0 || (i == 1 && role.HasPermission(types.TenantRoleAdmin))
+				wantDeleted := i == 0
 				require.Equal(t, wantDeleted, stored.DeletedAt.Valid, "session %s", row.Title)
 			}
 		})

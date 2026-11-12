@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // modelRepository implements the model repository interface
@@ -27,9 +29,7 @@ func (r *modelRepository) Create(ctx context.Context, m *types.Model) error {
 // GetByID retrieves a model by ID
 func (r *modelRepository) GetByID(ctx context.Context, tenantID uint64, id string) (*types.Model, error) {
 	var m types.Model
-	if err := r.db.WithContext(ctx).Where("id = ?", id).Where(
-		"(tenant_id = ? OR is_builtin = true)", tenantID,
-	).First(&m).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&m).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -43,9 +43,7 @@ func (r *modelRepository) List(
 	ctx context.Context, tenantID uint64, modelType types.ModelType, source types.ModelSource,
 ) ([]*types.Model, error) {
 	var models []*types.Model
-	query := r.db.WithContext(ctx).Where(
-		"(tenant_id = ? OR is_builtin = true)", tenantID,
-	)
+	query := r.db.WithContext(ctx).Order("created_at ASC, id ASC")
 
 	if modelType != "" {
 		query = query.Where("type = ?", modelType)
@@ -59,22 +57,43 @@ func (r *modelRepository) List(
 		return nil, err
 	}
 
+	var defaults types.PlatformModelDefaults
+	if err := r.db.WithContext(ctx).First(&defaults, 1).Error; err != nil {
+		return nil, err
+	}
+	defaults.Settings.ApplyModelDefaults(models)
+	for _, m := range models {
+		if !m.Enabled {
+			m.Status = "disabled"
+		}
+	}
 	return models, nil
 }
 
 // Update updates a model
 func (r *modelRepository) Update(ctx context.Context, m *types.Model) error {
 	// Use Select to explicitly update all fields, including zero values like false
-	return r.db.WithContext(ctx).Debug().Model(&types.Model{}).Where(
+	return r.db.WithContext(ctx).Model(&types.Model{}).Where(
 		"id = ? AND tenant_id = ?", m.ID, m.TenantID,
 	).Select("*").Updates(m).Error
 }
 
 // Delete deletes a model
 func (r *modelRepository) Delete(ctx context.Context, tenantID uint64, id string) error {
-	return r.db.WithContext(ctx).Where(
-		"id = ? AND tenant_id = ?", id, tenantID,
-	).Delete(&types.Model{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var state types.PlatformModelDefaults
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&state, 1).Error; err != nil {
+			return err
+		}
+		usage, err := (&modelRepository{db: tx}).GlobalUsage(ctx, id)
+		if err != nil {
+			return err
+		}
+		if usage.InUse() {
+			return apperrors.NewModelInUseError("模型仍被引用，不能删除", usage)
+		}
+		return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&types.Model{}).Error
+	})
 }
 
 // ClearDefaultByType clears the default flag for all models of a specific type
@@ -86,7 +105,7 @@ func (r *modelRepository) ClearDefaultByType(
 	excludeID string,
 ) error {
 	query := r.db.WithContext(ctx).Model(&types.Model{}).Where(
-		"tenant_id = ? AND type = ? AND is_default = ?", tenantID, modelType, true,
+		"type = ? AND is_default = ?", modelType, true,
 	)
 
 	// If excludeID is provided, exclude that model from the update

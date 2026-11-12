@@ -1,0 +1,3 @@
+ALTER TABLE models ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT TRUE;
+CREATE TABLE platform_model_defaults (id INTEGER PRIMARY KEY, settings TEXT NOT NULL DEFAULT '{}', prepared BOOLEAN NOT NULL DEFAULT FALSE);
+INSERT INTO platform_model_defaults (id) VALUES (1);

@@ -62,7 +62,7 @@
     </template>
     <div class="content-wrapper" :class="{
       'content-wrapper--wide': currentSection === 'members',
-      'content-wrapper--resource-list': ['models', 'mymemory', 'platform-api-keys', 'model-catalog', 'members', 'sandbox'].includes(currentSection),
+      'content-wrapper--resource-list': ['platform-management', 'models', 'mymemory', 'platform-api-keys', 'model-catalog', 'members', 'sandbox'].includes(currentSection),
       'content-wrapper--full': SYSTEM_ADMIN_SECTIONS.has(currentSection) || isIntegrationSection(currentSection),
     }">
       <!-- 角色不允许访问当前 section（deep-link 进来 / 跨空间切换后角色降级）—— 优先于具体 section 渲染。
@@ -91,6 +91,8 @@
         <div v-if="currentSection === 'weknoracloud'" class="section">
           <WeKnoraCloudSettings />
         </div>
+
+        <div v-if="currentSection === 'platform-management'" class="section"><PlatformManagement /></div>
 
         <!-- 模型配置 -->
         <div v-if="currentSection === 'models'" class="section">
@@ -223,6 +225,7 @@ import UserProfile from './UserProfile.vue'
 import AdminInvitation from './AdminInvitation.vue'
 import GeneralSettings from './GeneralSettings.vue'
 import ModelSettings from './ModelSettings.vue'
+import PlatformManagement from '../system/PlatformManagement.vue'
 import ModelCatalog from '../system/ModelCatalog.vue'
 import OllamaSettings from './OllamaSettings.vue'
 import WebSearchSettings from './WebSearchSettings.vue'
@@ -369,6 +372,7 @@ const navItems = computed(() => {
     label: t(`integrations.tabs.${item.key}`),
   }))
   const all: NavItem[] = [
+    { key: 'platform-management', icon: 'control-platform', label: '平台管理' },
     { key: 'admin-invitation', icon: 'user-add', label: '管理员邀请' },
     { key: 'general', icon: 'setting', label: t('general.title') },
     { key: 'ollama', icon: 'server', label: 'Ollama' },
@@ -447,7 +451,7 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'system_administration',
       label: t('settings.navGroups.systemAdministration'),
-      items: pickItems(['system-global', 'model-catalog', 'runtime-queues', 'platform-api-keys', 'system-audit-log']),
+      items: pickItems(['platform-management', 'system-global', 'model-catalog', 'runtime-queues', 'platform-api-keys', 'system-audit-log']),
     },
     {
       key: 'platform',

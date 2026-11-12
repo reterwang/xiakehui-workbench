@@ -49,6 +49,9 @@ export const SETTINGS_MANAGEMENT_SHORTCUT_MIN_ROLE = {
 
 export const SYSTEM_ADMIN_SETTINGS_SECTIONS = new Set([
   'admin-invitation',
+  'platform-management',
+  'ollama',
+  'weknoracloud',
   'system-global',
   'model-catalog',
   'runtime-queues',

@@ -32,28 +32,7 @@ func loadSessionForManage(
 	tenantID uint64,
 	ownerID, sessionID string,
 ) (*types.Session, error) {
-	session, err := repo.Get(ctx, tenantID, ownerID, sessionID)
-	if err == nil || !stderrors.Is(err, apperrors.ErrSessionNotFound) {
-		return session, err
-	}
-	principal, ok := types.PrincipalFromContext(ctx)
-	if !ok || principal.Type != types.PrincipalWebUser ||
-		!types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin) {
-		return nil, apperrors.ErrSessionNotFound
-	}
-
-	session, err = repo.GetByID(ctx, tenantID, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	imPlatform, err := repo.GetIMPlatform(ctx, tenantID, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if !types.SessionRequiresAdminConsoleRead(session, imPlatform) {
-		return nil, apperrors.ErrSessionNotFound
-	}
-	return session, nil
+	return repo.Get(ctx, tenantID, ownerID, sessionID)
 }
 
 // runtimeMayBypassAdminConsoleRead reports whether a non-admin caller on the
@@ -98,6 +77,9 @@ func loadSessionForRead(
 	tenantID uint64,
 	ownerID, sessionID string,
 ) (*types.Session, error) {
+	if id, _ := ctx.Value(types.PlatformSessionReadContextKey).(string); id == sessionID && id != "" && types.IsSystemAdminFromContext(ctx) {
+		return repo.GetByID(ctx, tenantID, sessionID)
+	}
 	isAdmin := types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin)
 
 	session, err := repo.Get(ctx, tenantID, ownerID, sessionID)
@@ -116,21 +98,7 @@ func loadSessionForRead(
 	if !stderrors.Is(err, apperrors.ErrSessionNotFound) {
 		return session, err
 	}
-	if !isAdmin {
-		return nil, err
-	}
-	s, e := repo.GetByID(ctx, tenantID, sessionID)
-	if e != nil {
-		return nil, err
-	}
-	imPlatform, _ := repo.GetIMPlatform(ctx, tenantID, sessionID)
-	if !types.SessionRequiresAdminConsoleRead(s, imPlatform) {
-		return nil, err
-	}
-	if imPlatform != "" {
-		s.IMPlatform = imPlatform
-	}
-	return s, nil
+	return nil, err
 }
 
 // generateEventID generates a unique event ID with type suffix for better traceability
@@ -400,21 +368,11 @@ func (s *sessionService) ListSessions(
 		return nil, apperrors.NewBadRequestError("invalid session kind")
 	}
 	query.TenantID = types.MustTenantIDFromContext(ctx)
-	// API / IM / embed source filters are tenant-wide admin views over channel
-	// traffic. Gate them behind Admin+ and drop the per-user owner scope so an
-	// Owner/admin can observe sessions that are otherwise isolated per key,
-	// visitor, or IM identity; everyone else stays scoped to their own principal.
-	if query.Kind == types.SessionKindAssistant {
-		query.UserID = types.SessionOwnerIDFromContext(ctx)
-	} else if types.SessionListSourceRequiresAdmin(query.Source) {
-		if !types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin) {
-			return nil, apperrors.NewForbiddenError(
-				"listing channel sessions requires tenant admin or owner role",
-			)
-		}
-		query.UserID = ""
-	} else if uid := types.SessionOwnerIDFromContext(ctx); uid != "" {
-		query.UserID = uid
+	// Personal/channel lists remain owner-scoped; platform-wide reads use
+	// the separate read-only management endpoints.
+	query.UserID = types.SessionOwnerIDFromContext(ctx)
+	if query.UserID == "" {
+		return nil, apperrors.NewForbiddenError("会话用户归属缺失")
 	}
 
 	items, total, err := s.sessionRepo.QueryPaged(ctx, query)

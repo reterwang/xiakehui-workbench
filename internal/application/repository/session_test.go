@@ -69,18 +69,17 @@ func TestSessionRepositoryGetAndListHonorUserScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, bobSession.ID, got.ID)
 
-	got, err = repo.Get(ctx, 1, "bob", legacySession.ID)
-	require.NoError(t, err)
-	require.Equal(t, legacySession.ID, got.ID)
+	_, err = repo.Get(ctx, 1, "bob", legacySession.ID)
+	require.ErrorIs(t, err, apperrors.ErrSessionNotFound)
 
 	sessions, err := repo.GetByTenantID(ctx, 1, "bob")
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{bobSession.ID, legacySession.ID}, sessionIDsForTest(sessions))
+	require.ElementsMatch(t, []string{bobSession.ID}, sessionIDsForTest(sessions))
 
 	paged, total, err := repo.GetPagedByTenantID(ctx, 1, "bob", &types.Pagination{Page: 1, PageSize: 10})
 	require.NoError(t, err)
-	require.EqualValues(t, 2, total)
-	require.ElementsMatch(t, []string{bobSession.ID, legacySession.ID}, sessionIDsForTest(paged))
+	require.EqualValues(t, 1, total)
+	require.ElementsMatch(t, []string{bobSession.ID}, sessionIDsForTest(paged))
 }
 
 func TestSessionRepositoryUpdateHonorsUserScope(t *testing.T) {
@@ -139,10 +138,10 @@ func TestSessionRepositoryBatchDeleteHonorsUserScope(t *testing.T) {
 
 	rows, err := repo.BatchDelete(ctx, 1, "bob", []string{aliceSession.ID, bobSession.ID, legacySession.ID})
 	require.NoError(t, err)
-	require.EqualValues(t, 2, rows)
+	require.EqualValues(t, 1, rows)
 	require.EqualValues(t, 1, countActiveSessionsForTest(t, db, aliceSession.ID))
 	require.Zero(t, countActiveSessionsForTest(t, db, bobSession.ID))
-	require.Zero(t, countActiveSessionsForTest(t, db, legacySession.ID))
+	require.EqualValues(t, 1, countActiveSessionsForTest(t, db, legacySession.ID))
 }
 
 func TestSessionRepositoryDeleteAllHonorsUserScope(t *testing.T) {
@@ -155,10 +154,10 @@ func TestSessionRepositoryDeleteAllHonorsUserScope(t *testing.T) {
 
 	rows, err := repo.DeleteAllByTenantID(ctx, 1, "bob")
 	require.NoError(t, err)
-	require.EqualValues(t, 2, rows)
+	require.EqualValues(t, 1, rows)
 	require.EqualValues(t, 1, countActiveSessionsForTest(t, db, aliceSession.ID))
 	require.Zero(t, countActiveSessionsForTest(t, db, bobSession.ID))
-	require.Zero(t, countActiveSessionsForTest(t, db, legacySession.ID))
+	require.EqualValues(t, 1, countActiveSessionsForTest(t, db, legacySession.ID))
 	require.EqualValues(t, 1, countActiveSessionsForTest(t, db, otherTenantSession.ID))
 }
 

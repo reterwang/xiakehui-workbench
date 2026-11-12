@@ -76,16 +76,17 @@ const ModelUsageListLimit = 50
 // ModelUsageListLimit entries; KnowledgeBaseTotal and AgentTotal are the
 // untruncated counts used by the deletion guard and UI headings.
 type ModelUsageDetails struct {
-	KnowledgeBases     []ModelUsageResource `json:"knowledge_bases"`
-	Agents             []ModelUsageResource `json:"agents"`
-	LongTermMemory     ModelUsageMemory     `json:"long_term_memory"`
-	KnowledgeBaseTotal int64                `json:"knowledge_base_total"`
-	AgentTotal         int64                `json:"agent_total"`
+	OtherReferenceTotal int64                `json:"other_reference_total"`
+	KnowledgeBases      []ModelUsageResource `json:"knowledge_bases"`
+	Agents              []ModelUsageResource `json:"agents"`
+	LongTermMemory      ModelUsageMemory     `json:"long_term_memory"`
+	KnowledgeBaseTotal  int64                `json:"knowledge_base_total"`
+	AgentTotal          int64                `json:"agent_total"`
 }
 
 // InUse reports whether at least one active object references the model.
 func (d ModelUsageDetails) InUse() bool {
-	return d.KnowledgeBaseTotal > 0 || d.AgentTotal > 0 ||
+	return d.OtherReferenceTotal > 0 || d.KnowledgeBaseTotal > 0 || d.AgentTotal > 0 ||
 		len(d.KnowledgeBases) > 0 || len(d.Agents) > 0 ||
 		len(d.LongTermMemory.Bindings) > 0
 }
@@ -213,6 +214,7 @@ const DefaultBuiltinModelTenantID uint64 = 10000
 
 // Model represents the AI model
 type Model struct {
+	Enabled bool `json:"enabled" yaml:"enabled" gorm:"not null;default:true"`
 	// Unique identifier of the model. The actual DB schema width is
 	// varchar(64) on both PostgreSQL and SQLite (see ModelIDMaxLen);
 	// GORM's struct tag is documented to match so AutoMigrate paths

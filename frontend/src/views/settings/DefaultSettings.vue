@@ -14,7 +14,7 @@
       </div>
     </div>
 
-    <h3 class="group-title">{{ t('defaultSettings.modelGroup') }}</h3>
+    <h3 class="group-title">平台默认模型（仅影响新建资源）</h3>
     <t-alert v-if="settingsLoadFailed" theme="error" :message="t('defaultSettings.loadFailed')">
       <template #operation>
         <t-button variant="text" @click="loadSettings">{{ t('common.retry') }}</t-button>
@@ -57,7 +57,7 @@
             <t-select
               :value="webSearchDefaultId"
               :options="webSearchOptions"
-              :disabled="!canEdit || saving || webSearchLoading"
+              :disabled="!authStore.hasRole('admin') || saving || webSearchLoading"
               :loading="webSearchLoading"
               :placeholder="t('defaultSettings.webSearch.placeholder')"
               clearable
@@ -117,7 +117,7 @@ const uiStore = useUIStore()
 const chatResources = useChatResourcesStore()
 const deploymentCapabilities = useDeploymentCapabilitiesStore()
 
-const canEdit = computed(() => authStore.hasRole('admin'))
+const canEdit = computed(() => authStore.isSystemAdmin)
 const saving = ref(false)
 const settingsLoaded = ref(false)
 const settingsLoadFailed = ref(false)
@@ -234,7 +234,7 @@ const loadWebSearchProviders = async () => {
 const onWebSearchChange = async (value: unknown) => {
   const id = typeof value === 'string' ? value : ''
   const current = webSearchDefaultId.value
-  if (!canEdit.value || saving.value || webSearchLoading.value || id === current) return
+  if (!authStore.hasRole('admin') || saving.value || webSearchLoading.value || id === current) return
   saving.value = true
   try {
     if (id) {

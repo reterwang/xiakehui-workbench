@@ -1,0 +1,202 @@
+<template>
+  <div class="platform-management">
+    <div class="section-header">
+      <h2>平台管理</h2>
+      <p>统一管理各空间的资源和成员，查看用户会话。操作不会切换你的当前空间。</p>
+    </div>
+    <t-tabs v-model="tab" @change="resetList">
+      <t-tab-panel value="knowledge-bases" label="知识库与文档" />
+      <t-tab-panel value="agents" label="智能体" />
+      <t-tab-panel value="members" label="空间成员" />
+      <t-tab-panel value="sessions" label="用户会话" />
+      <t-tab-panel value="models" label="全局模型" />
+      <t-tab-panel value="defaults" label="默认模型" />
+    </t-tabs>
+    <ModelSettings v-if="tab === 'models'" />
+    <DefaultSettings v-else-if="tab === 'defaults'" />
+    <template v-else>
+      <div class="platform-toolbar">
+        <t-select v-model="tenant" placeholder="全部空间" clearable filterable :options="tenantOptions" :loading="tenantLoading" @change="resetList" />
+        <t-input v-model="search" clearable placeholder="搜索名称或标题" @enter="resetList" @clear="resetList" />
+        <t-input v-if="tab === 'sessions'" v-model="user" clearable placeholder="用户 ID（精确筛选）" @enter="resetList" @clear="resetList" />
+        <t-button theme="default" variant="outline" @click="resetList">查询</t-button>
+        <t-button v-if="tenant && tab !== 'sessions'" @click="createResource">{{ tab === 'members' ? '管理成员' : '新建' }}</t-button>
+      </div>
+      <t-alert v-if="error" theme="error" :message="error" close @close="error = ''" />
+      <t-table :data="rows" :columns="columns" row-key="platformRowKey" :loading="loading" :pagination="{ current: page, pageSize: 20, total, showJumper: true, showPageSize: false }" @page-change="changePage">
+        <template #tenant="{ row }"><span>{{ tenantName(row.tenant_id) }}</span><div class="muted">ID: {{ row.tenant_id }}</div></template>
+        <template #name="{ row }">{{ row.name || row.title || '未命名会话' }}<div v-if="row.email" class="muted">{{ row.email }}</div></template>
+        <template #owner="{ row }">{{ row.user_id || '未知归属' }}<div class="muted">{{ row.kind || '普通／渠道会话' }}{{ row.parent_session_id ? ' · 子会话' : '' }}</div></template>
+        <template #role="{ row }">{{ roleNames[row.role] || row.role }}</template>
+        <template #updated="{ row }">{{ row.updated_at ? new Date(row.updated_at).toLocaleString() : '—' }}</template>
+        <template #operation="{ row }">
+          <t-button variant="text" theme="primary" @click="openResource(row)">{{ tab === 'sessions' ? '只读查看' : '管理' }}</t-button>
+          <t-button v-if="tab === 'knowledge-bases'" variant="text" theme="primary" @click="openDocuments(row)">文档</t-button>
+          <t-popconfirm v-if="tab === 'knowledge-bases' || tab === 'agents'" :content="`确定删除「${row.name}」？所属空间：${tenantName(row.tenant_id)}`" @confirm="removeResource(row)">
+            <t-button variant="text" theme="danger">删除</t-button>
+          </t-popconfirm>
+        </template>
+      </t-table>
+    </template>
+
+    <KnowledgeBaseEditorModal v-if="kbEditor" v-model:visible="kbEditor" :mode="editing ? 'edit' : 'create'" :kb-id="editing?.id" @success="load" />
+    <AgentEditorModal v-if="agentEditor" v-model:visible="agentEditor" :mode="editing ? 'edit' : 'create'" :agent="editing" @success="load" />
+    <t-drawer v-model:visible="membersVisible" :header="`成员管理 · ${tenantName(target)}`" size="85%" :footer="false" destroy-on-close>
+      <TenantMembers v-if="membersVisible" :platform-tenant-id="target" />
+    </t-drawer>
+    <t-drawer v-model:visible="sessionVisible" :header="`只读会话 · ${selectedSession?.title || '未命名'} · ${tenantName(selectedSession?.tenant_id)}`" size="75%" :footer="false" destroy-on-close>
+      <t-alert theme="info" message="仅查看已有记录。此页面不会发送消息或执行任务；附件与产物仍按关联权限访问。" />
+      <t-loading :loading="messageLoading">
+        <article v-for="message in messages" :key="message.id" class="history-message">
+          <div class="message-heading">{{ message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : message.role }}<span>{{ new Date(message.created_at).toLocaleString() }}</span></div>
+          <div class="history-content">{{ message.content }}</div>
+          <details v-if="message.agent_steps?.length"><summary>工具与执行步骤（历史记录）</summary><div v-for="(step, index) in message.agent_steps" :key="index" class="history-step"><strong>{{ step.tool_name || step.type || '步骤' }}</strong><pre>{{ JSON.stringify(step, null, 2) }}</pre></div></details>
+          <details v-if="message.knowledge_references?.length"><summary>引用来源</summary><p v-for="(ref, index) in message.knowledge_references" :key="index">{{ ref.title || ref.knowledge_title || ref.knowledge_id || '引用' }}<t-button v-if="ref.knowledge_id" variant="text" @click="previewReference(ref)">查看原文</t-button></p></details>
+          <p v-for="attachment in message.attachments || []" :key="attachment.id || attachment.name">{{ attachment.name || attachment.file_name || '附件' }}<t-button v-if="attachment.id" variant="text" @click="downloadAttachment(attachment)">下载附件</t-button></p>
+          <t-button v-if="message.role === 'assistant'" variant="text" @click="loadArtifacts(message)">查看产物</t-button>
+          <p v-for="artifact in message.platformArtifacts || []" :key="artifact.index">{{ artifact.file_name }}<t-button variant="text" @click="downloadFile(`${sessionBase()}/messages/${encodeURIComponent(message.id)}/artifacts/${artifact.index}/download`, artifact.file_name)">下载</t-button></p>
+        </article>
+        <t-button v-if="hasMoreMessages" theme="default" variant="outline" :loading="messageLoading" @click="loadMessages">加载更早消息</t-button>
+        <t-empty v-if="!messageLoading && !messages.length" description="暂无历史消息" />
+      </t-loading>
+    </t-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { get, del, getDown } from '@/utils/request'
+import { getApiBaseUrl } from '@/utils/api-base'
+import ModelSettings from '../settings/ModelSettings.vue'
+import DefaultSettings from '../settings/DefaultSettings.vue'
+import TenantMembers from '../settings/TenantMembers.vue'
+import KnowledgeBaseEditorModal from '../knowledge/KnowledgeBaseEditorModal.vue'
+import AgentEditorModal from '../agent/AgentEditorModal.vue'
+
+
+const base = '/api/v1/system/admin/platform'
+const route = useRoute(), router = useRouter()
+const tab = ref('knowledge-bases'), tenant = ref(''), user = ref(''), search = ref('')
+const tenants = ref<any[]>([]), rows = ref<any[]>([]), page = ref(1), total = ref(0)
+const loading = ref(false), tenantLoading = ref(false), error = ref('')
+const target = ref(''), editing = ref<any>(null), kbEditor = ref(false), agentEditor = ref(false), membersVisible = ref(false)
+const sessionVisible = ref(false), selectedSession = ref<any>(null), messages = ref<any[]>([]), messageLoading = ref(false), hasMoreMessages = ref(false)
+const roleNames: Record<string, string> = { owner: '所有者', admin: '管理员', contributor: '编辑', viewer: '访客' }
+const tenantOptions = computed(() => tenants.value.map(t => ({ label: `${t.name}（${t.id}）`, value: String(t.id) })))
+const tenantName = (id: unknown) => tenants.value.find(t => String(t.id) === String(id))?.name || `空间 ${id ?? ''}`
+const columns = computed(() => [
+  { colKey: 'tenant', title: '所属空间', width: 170 },
+  { colKey: 'name', title: tab.value === 'sessions' ? '会话标题' : '名称', ellipsis: true },
+  ...(tab.value === 'sessions' ? [{ colKey: 'owner', title: '所属用户／类型', width: 220 }] : []),
+  ...(tab.value === 'members' ? [{ colKey: 'role', title: '角色', width: 100 }] : [{ colKey: 'updated', title: '更新时间', width: 180 }]),
+  { colKey: 'operation', title: '操作', width: tab.value === 'knowledge-bases' ? 200 : 150 },
+])
+let listRequest = 0, messageRequest = 0
+async function load() {
+  if (['models', 'defaults'].includes(tab.value)) return
+  const request = ++listRequest
+  loading.value = true; error.value = ''
+  try {
+    const query = new URLSearchParams({ page: String(page.value), page_size: '20', q: search.value })
+    if (tenant.value) query.set('tenant_id', tenant.value)
+    if (tab.value === 'sessions' && user.value) query.set('user_id', user.value)
+    const result = await get(`${base}/${tab.value === 'sessions' ? 'sessions' : `resources/${tab.value}`}?${query}`)
+    if (request === listRequest) { rows.value = (result.data || []).map((row: any) => ({ ...row, platformRowKey: `${row.tenant_id}:${row.id}` })); total.value = result.total || 0 }
+  } catch { if (request === listRequest) error.value = '加载失败，请重试' }
+  finally { if (request === listRequest) loading.value = false }
+}
+function resetList() { page.value = 1; void load() }
+function changePage(value: { current: number }) { page.value = value.current; void load() }
+async function setTarget(id: unknown) {
+  target.value = String(id)
+  await router.replace({ query: { ...route.query, target_tenant: target.value } })
+}
+async function createResource() {
+  await setTarget(tenant.value); editing.value = null
+  if (tab.value === 'knowledge-bases') kbEditor.value = true
+  if (tab.value === 'agents') agentEditor.value = true
+  if (tab.value === 'members') membersVisible.value = true
+}
+async function openResource(row: any) {
+  if (tab.value === 'sessions') {
+    selectedSession.value = row; messages.value = []; hasMoreMessages.value = true; sessionVisible.value = true
+    ++messageRequest; await loadMessages(); return
+  }
+  await setTarget(row.tenant_id)
+  if (tab.value === 'knowledge-bases') { editing.value = row; kbEditor.value = true }
+  if (tab.value === 'members') membersVisible.value = true
+  if (tab.value === 'agents') {
+    try { const response = await get(`/api/v1/agents/${encodeURIComponent(row.id)}`); editing.value = response.data || response; agentEditor.value = true }
+    catch { MessagePlugin.error('读取智能体失败') }
+  }
+}
+async function openDocuments(row: any) {
+  await router.push(`/platform/manage/tenants/${row.tenant_id}/knowledge-bases/${encodeURIComponent(row.id)}`)
+}
+async function removeResource(row: any) {
+  try { await del(`${base}/tenants/${row.tenant_id}/${tab.value}/${encodeURIComponent(row.id)}`); await load() }
+  catch { MessagePlugin.error('删除失败，请检查引用和资源状态') }
+}
+async function loadMessages() {
+  const session = selectedSession.value; if (!session) return
+  const request = ++messageRequest; messageLoading.value = true
+  try {
+    const query = new URLSearchParams({ limit: '20' })
+    if (messages.value.length) query.set('before_time', messages.value[0].created_at)
+    const result = await get(`${base}/tenants/${session.tenant_id}/sessions/${encodeURIComponent(session.id)}/messages?${query}`)
+    if (request !== messageRequest) return
+    const incoming = result.data || []
+    messages.value = [...incoming, ...messages.value].filter((m, i, list) => list.findIndex(v => v.id === m.id) === i).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    hasMoreMessages.value = incoming.length >= 20
+  } catch { if (request === messageRequest) MessagePlugin.error('读取历史消息失败') }
+  finally { if (request === messageRequest) messageLoading.value = false }
+}
+async function downloadFile(url: string, name: string) {
+  try {
+    const blob = await getDown(url)
+    const objectURL = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectURL; link.download = name || '文件'; link.click()
+    setTimeout(() => URL.revokeObjectURL(objectURL), 1000)
+  } catch { MessagePlugin.error('无法下载，请检查文件状态与访问权限') }
+}
+function sessionBase() {
+  const session = selectedSession.value
+  return `${base}/tenants/${session.tenant_id}/sessions/${encodeURIComponent(session.id)}`
+}
+function previewReference(ref: any) {
+  if (ref.knowledge_id) void downloadFile(`${window.location.origin}${getApiBaseUrl()}/api/v1/knowledge/${encodeURIComponent(ref.knowledge_id)}/download`, ref.title || ref.knowledge_title || '引用原文')
+}
+function downloadAttachment(attachment: any) {
+  void downloadFile(`${sessionBase()}/attachments/${encodeURIComponent(attachment.id)}/preview`, attachment.name || attachment.file_name)
+}
+async function loadArtifacts(message: any) {
+  try {
+    const result = await get(`${sessionBase()}/messages/${encodeURIComponent(message.id)}/artifacts`)
+    message.platformArtifacts = result.data || []
+    if (!message.platformArtifacts.length) MessagePlugin.info('此消息暂无可下载产物')
+  } catch { MessagePlugin.error('读取产物失败') }
+}
+onMounted(async () => {
+  tenantLoading.value = true
+  try {
+    let p = 1, count = 0
+    do { const result = await get(`${base}/tenants?page=${p++}&page_size=100`); tenants.value.push(...(result.data || [])); count = result.total || 0 } while (tenants.value.length < count)
+  } catch { error.value = '空间列表加载失败' }
+  finally { tenantLoading.value = false }
+  await load()
+})
+</script>
+
+<style scoped lang="less">
+.platform-management { color: var(--td-text-color-primary); }
+.section-header { margin-bottom: 24px; h2 { margin: 0 0 12px; font-size: 22px; font-weight: 600; } p { color: var(--td-text-color-secondary); font-size: 14px; line-height: 1.6; } }
+.platform-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 24px 0 20px; :deep(.t-select__wrap), :deep(.t-input__wrap) { width: 220px; } }
+.muted { color: var(--td-text-color-secondary); font-size: 12px; margin-top: 4px; }
+.history-message { padding: 24px 0; border-bottom: 1px solid var(--td-component-border); }
+.message-heading { display: flex; justify-content: space-between; gap: 16px; font-weight: 600; margin-bottom: 12px; span { font-size: 12px; color: var(--td-text-color-secondary); font-weight: 400; } }
+.history-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+details { margin-top: 16px; summary { cursor: pointer; color: var(--td-brand-color); } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--td-bg-color-secondarycontainer); padding: 12px; border-radius: 6px; } }
+</style>

@@ -34,6 +34,6 @@ test('personal skill environment variables are visible to every member', () => {
 test('system administration settings stay explicitly system-admin-only', () => {
   assert.deepEqual(
     [...SYSTEM_ADMIN_SETTINGS_SECTIONS],
-    ['admin-invitation', 'system-global', 'model-catalog', 'runtime-queues', 'platform-api-keys', 'system-audit-log'],
+    ['admin-invitation', 'platform-management', 'ollama', 'weknoracloud', 'system-global', 'model-catalog', 'runtime-queues', 'platform-api-keys', 'system-audit-log'],
   )
 })
