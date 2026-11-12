@@ -318,7 +318,7 @@ func authenticateJWTUser(
 //
 // Priority:
 //  1. X-Tenant-ID header — must parse to a positive integer, the user must
-//     be allowed to access it (home tenant / cross-tenant superuser / active
+//     be allowed to access it (home tenant / system admin / cross-tenant superuser / active
 //     membership, see IsTenantAccessible) and the tenant must exist. The
 //     fetched tenant is returned so the caller doesn't refetch it.
 //  2. JWT tenant claim (falling back to user.TenantID when the claim is 0).
@@ -357,8 +357,8 @@ func resolveTargetTenant(
 			c.Abort()
 			return 0, nil, false, false
 		}
-		// 检查用户是否有权限访问目标空间：自家空间、跨空间超管、或
-		// 有 active membership 行——三选一，由 IsTenantAccessible 统一判定。
+		// 检查用户是否有权限访问目标空间：自家空间、系统管理员、跨空间超管、
+		// 或有 active membership 行，由 IsTenantAccessible 统一判定。
 		if !IsTenantAccessible(ctx, user, parsedTenantID, memberService, cfg) {
 			logger.Warnf(ctx, "User %s attempted to access tenant %d without permission", user.ID, parsedTenantID)
 			c.JSON(http.StatusForbidden, gin.H{
@@ -776,6 +776,8 @@ func principalTenantIDFromClaims(claims jwt.MapClaims) uint64 {
 // resolveTenantRole determines the caller's TenantRole inside targetTenantID.
 //
 // Order of resolution:
+//  0. System administrator visiting another tenant -> temporary Admin,
+//     regardless of membership; never writes or promotes to Owner.
 //  1. Active TenantMember row → return that role.
 //  2. Cross-tenant superuser switch (X-Tenant-ID with CanAccessAllTenants=true)
 //     → grant Admin in the target tenant. Org admins are intentionally not
@@ -808,6 +810,9 @@ func resolveTenantRole(
 	crossTenantSwitch bool,
 	cfg *config.Config,
 ) (types.TenantRole, bool) {
+	if user.IsSystemAdmin && targetTenantID != 0 && targetTenantID != user.TenantID {
+		return types.TenantRoleAdmin, true
+	}
 	// 1. 正常成员关系
 	member, err := memberService.GetMembership(ctx, user.ID, targetTenantID)
 	if err == nil && member != nil && member.Status == types.TenantMemberStatusActive {

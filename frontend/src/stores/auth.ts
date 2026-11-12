@@ -149,6 +149,9 @@ export const useAuthStore = defineStore('auth', () => {
         ? String(tenant.value.id)
         : ''
     if (!tid) return ''
+    // 平台管理员访问其他空间时使用临时 admin，不修改成员关系。
+    // 实际授权由服务端基于数据库中的系统管理员身份逐请求校验。
+    if (isSystemAdmin.value && tid !== String(user.value?.tenant_id)) return 'admin'
     const match = memberships.value.find((m) => String(m.tenant_id) === tid)
     if (match?.role) return match.role
     // Cross-tenant superuser visiting a tenant they're not a member of:

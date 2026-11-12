@@ -237,10 +237,11 @@ const currentRoleLabel = computed(() => formatRole(authStore.currentTenantRole))
 const currentRoleIcon = computed(() => roleIcon(authStore.currentTenantRole))
 
 // 单空间用户（memberships <= 1 且非 superuser）= 永远 home + owner，第三
-// 行就是 user-email 信息的重复，没必要占视觉空间；只对多空间 / superuser
+// 行就是 user-email 信息的重复，没必要占视觉空间；只对多空间 / 系统管理员 / superuser
 // 渲染。Lite 模式下没有 RBAC 概念，统一隐藏。
 const showTenantIdentityLine = computed(() => {
   if (authStore.isLiteMode) return false
+  if (authStore.isSystemAdmin) return true
   if (authStore.canAccessAllTenants) return true
   return (authStore.memberships ?? []).length > 1
 })
@@ -354,7 +355,13 @@ type Membership = {
 // single place to glance at "where am I right now"; clicking the current
 // row is a no-op (handled in switchToTenant).
 const switchableMemberships = computed<Membership[]>(() => {
-  return authStore.memberships ?? []
+  const members = authStore.memberships ?? []
+  const active = Number(authStore.effectiveTenantId)
+  if (authStore.isSystemAdmin && active > 0 && !members.some(m => Number(m.tenant_id) === active)) {
+    // 仅为当前访问的空间补一项展示；不写入真实成员列表。
+    return [...members, { tenant_id: active, tenant_name: activeTenantName.value, role: 'admin' }]
+  }
+  return members.map(m => isCurrentTenant(m.tenant_id) ? { ...m, role: authStore.currentTenantRole } : m)
 })
 
 // Rendered whenever the user has at least one membership — even single-

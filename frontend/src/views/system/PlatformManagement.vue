@@ -2,7 +2,7 @@
   <div class="platform-management">
     <div class="section-header">
       <h2>平台管理</h2>
-      <p>统一管理各空间的资源和成员，查看用户会话。操作不会切换你的当前空间。</p>
+      <p>统一管理各空间的资源和成员，查看用户会话。点击「切换」进入知识库所属空间，以管理员权限打开该知识库。</p>
     </div>
     <t-tabs v-model="tab" @change="resetList">
       <t-tab-panel value="knowledge-bases" label="知识库与文档" />
@@ -30,8 +30,8 @@
         <template #role="{ row }">{{ roleNames[row.role] || row.role }}</template>
         <template #updated="{ row }">{{ row.updated_at ? new Date(row.updated_at).toLocaleString() : '—' }}</template>
         <template #operation="{ row }">
-          <t-button variant="text" theme="primary" @click="openResource(row)">{{ tab === 'sessions' ? '只读查看' : '管理' }}</t-button>
-          <t-button v-if="tab === 'knowledge-bases'" variant="text" theme="primary" @click="openDocuments(row)">文档</t-button>
+          <t-button v-if="tab === 'knowledge-bases'" variant="text" theme="primary" :loading="switching === row.platformRowKey" :disabled="!!switching" @click="switchToKnowledgeBase(row)">切换</t-button>
+          <t-button v-else variant="text" theme="primary" @click="openResource(row)">{{ tab === 'sessions' ? '只读查看' : '管理' }}</t-button>
           <t-popconfirm v-if="tab === 'knowledge-bases' || tab === 'agents'" :content="`确定删除「${row.name}」？所属空间：${tenantName(row.tenant_id)}`" @confirm="removeResource(row)">
             <t-button variant="text" theme="danger">删除</t-button>
           </t-popconfirm>
@@ -69,6 +69,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { get, del, getDown } from '@/utils/request'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { useAuthStore } from '@/stores/auth'
+import { useUIStore } from '@/stores/ui'
+import { useRoleLabel } from '@/composables/useRoleLabel'
+import { navigateAfterTenantSwitch, persistLastActiveTenantPreference, stashTenantSwitchToast } from '@/utils/tenantSwitch'
 import ModelSettings from '../settings/ModelSettings.vue'
 import DefaultSettings from '../settings/DefaultSettings.vue'
 import TenantMembers from '../settings/TenantMembers.vue'
@@ -78,6 +82,9 @@ import AgentEditorModal from '../agent/AgentEditorModal.vue'
 
 const base = '/api/v1/system/admin/platform'
 const route = useRoute(), router = useRouter()
+const authStore = useAuthStore(), uiStore = useUIStore()
+const { formatRole } = useRoleLabel()
+const switching = ref('')
 const tab = ref('knowledge-bases'), tenant = ref(''), user = ref(''), search = ref('')
 const tenants = ref<any[]>([]), rows = ref<any[]>([]), page = ref(1), total = ref(0)
 const loading = ref(false), tenantLoading = ref(false), error = ref('')
@@ -132,8 +139,29 @@ async function openResource(row: any) {
     catch { MessagePlugin.error('读取智能体失败') }
   }
 }
-async function openDocuments(row: any) {
-  await router.push(`/platform/manage/tenants/${row.tenant_id}/knowledge-bases/${encodeURIComponent(row.id)}`)
+async function switchToKnowledgeBase(row: any) {
+  if (switching.value) return
+  const tenantId = Number(row.tenant_id), kbId = String(row.id || '')
+  if (!authStore.isSystemAdmin || !Number.isSafeInteger(tenantId) || tenantId <= 0 || !kbId) return
+  switching.value = row.platformRowKey || `${tenantId}:${kbId}`
+  try {
+    // 先确认目标知识库仍存在且属于该空间；失败时保留当前空间与设置页面。
+    const result = await get(`${base}/tenants/${tenantId}/knowledge-bases/${encodeURIComponent(kbId)}`)
+    if (result.data?.id !== kbId || Number(result.data?.tenant_id) !== tenantId) throw new Error('知识库已变更')
+    authStore.setSelectedTenant(tenantId, tenantName(tenantId))
+    const home = Number(authStore.user?.tenant_id)
+    await Promise.race([
+      persistLastActiveTenantPreference(tenantId === home ? null : tenantId),
+      new Promise(resolve => setTimeout(resolve, 500)),
+    ])
+    stashTenantSwitchToast({ name: tenantName(tenantId), role: formatRole(authStore.currentTenantRole), roleEnum: authStore.currentTenantRole })
+    uiStore.closeSettings()
+    navigateAfterTenantSwitch(kbId)
+  } catch {
+    MessagePlugin.error('切换失败，请刷新列表后重试')
+  } finally {
+    switching.value = ''
+  }
 }
 async function removeResource(row: any) {
   try { await del(`${base}/tenants/${row.tenant_id}/${tab.value}/${encodeURIComponent(row.id)}`); await load() }

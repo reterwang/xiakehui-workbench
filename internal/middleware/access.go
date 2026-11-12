@@ -34,11 +34,13 @@ import (
 //     middleware so the route declaration is the single source of
 //     truth.
 //
-// All of these honour cfg.Tenant.EnableCrossTenantAccess: the
+// Legacy cross-tenant superuser access honours cfg.Tenant.EnableCrossTenantAccess: the
 // CanAccessAllTenants attribute on a User row is meaningful only when
 // the cluster-wide flag is on. Reading the attribute alone (without the
 // flag) would let a dormant config grant escalation, which is exactly
 // what bit us during the PR 3 review.
+// Platform administrators independently receive temporary Admin access when
+// selecting a target workspace; this does not bypass Owner-only role guards.
 //
 // Rejections are reported via c.Error(*apperrors.AppError) + c.Abort(),
 // not c.JSON: this keeps the response shape consistent with the
@@ -61,8 +63,9 @@ func IsCrossTenantSuperuser(ctx context.Context, cfg *config.Config) bool {
 // `targetTenantID`. The decision order is:
 //
 //  1. Home tenant (user.TenantID == targetTenantID): always.
-//  2. Cross-tenant superuser: governed by IsCrossTenantSuperuser.
-//  3. Multi-tenant member: an active tenant_members row in the target
+//  2. System administrator: may visit without creating a membership.
+//  3. Cross-tenant superuser: governed by IsCrossTenantSuperuser.
+//  4. Multi-tenant member: an active tenant_members row in the target
 //     tenant grants access (this is what makes cross-tenant browsing
 //     work for non-superusers added via PR 3's member management).
 //
@@ -79,6 +82,9 @@ func IsTenantAccessible(
 		return false
 	}
 	if user.TenantID == targetTenantID {
+		return true
+	}
+	if user.IsSystemAdmin {
 		return true
 	}
 	if cfg != nil && cfg.Tenant != nil && cfg.Tenant.EnableCrossTenantAccess && user.CanAccessAllTenants {

@@ -1022,9 +1022,9 @@ func (s *userService) resolveLoginTenantID(ctx context.Context, user *types.User
 		}
 	}
 
-	// Membership (or cross-tenant superuser) must still be valid. Mirrors
+	// Membership or platform/cross-tenant administrator access must still be valid. Mirrors
 	// the gate in SwitchTenant so the two entry points stay consistent.
-	if !user.CanAccessAllTenants {
+	if !user.CanAccessAllTenants && !user.IsSystemAdmin {
 		if s.memberService == nil {
 			logger.Warnf(ctx,
 				"resolveLoginTenantID: member service unavailable; falling back to home for user %s",
@@ -1252,7 +1252,8 @@ func (s *userService) generateTokensForTenant(
 // token pair whose later refresh would bounce to a different workspace.
 //
 // Returns ErrMembershipNotFound when the user is not a member of the
-// target tenant. Cross-tenant superuser access (CanAccessAllTenants)
+// target tenant. Platform administrator (IsSystemAdmin) and cross-tenant
+// superuser access (CanAccessAllTenants)
 // is allowed without a membership row, mirroring the auth middleware's
 // resolveTenantRole behaviour.
 func (s *userService) SwitchTenant(
@@ -1268,9 +1269,9 @@ func (s *userService) SwitchTenant(
 		return nil, errors.New("target workspace ID is required")
 	}
 
-	// Verify membership unless the caller is a cross-tenant superuser
+	// Verify membership unless the caller is a platform/cross-tenant administrator
 	// switching outside their home tenant.
-	if !user.CanAccessAllTenants || targetTenantID == user.TenantID {
+	if (!user.CanAccessAllTenants && !user.IsSystemAdmin) || targetTenantID == user.TenantID {
 		if s.memberService == nil {
 			return nil, errors.New("workspace membership service unavailable")
 		}

@@ -1,28 +1,25 @@
 // Tenant-switch navigation helper.
 //
-// Switching the active tenant always lands the user on the platform's KB
-// list. 之前是「在当前路径 reload」+ 个别敏感路径回退到 KB 列表，但即便不带
-// resource id 的页面（设置、Agent 列表等）reload 后也常常因为新空间下没有
-// 对应数据出现空状态，体验跟跳到固定首页其实差不多——干脆统一跳到 KB 列表，
-// 用一次 full navigation 把所有 store / SSE / 请求都重置一遍。
+// 普通空间切换进入知识库列表；平台管理已核实目标知识库时直接打开该知识库。
+// 使用 full navigation 重置旧空间的 store、SSE 和飞行中的请求。
 
 import { updateMyPreferences } from '@/api/auth'
 
 const SAFE_FALLBACK_PATH = '/platform/knowledge-bases'
 
 /**
- * Return the URL to navigate to after a tenant switch. 目前始终返回 KB 列表
- * 作为登录页，保留函数签名是为了未来需要按路由做特殊处理时留个口子。
+ * 默认进入知识库列表；只接受明确的知识库 ID，避免携带旧空间的路由或管理参数。
  */
-export function tenantSwitchTargetPath(_currentPath: string): string {
+export function tenantSwitchTargetPath(_currentPath: string, knowledgeBaseId?: string): string {
+  if (knowledgeBaseId) return `${SAFE_FALLBACK_PATH}/${encodeURIComponent(knowledgeBaseId)}`
   return SAFE_FALLBACK_PATH
 }
 
 /**
- * Perform the post-switch navigation. 统一跳到 KB 列表。
+ * 执行完整页面导航，平台管理可指定已校验的目标知识库。
  */
-export function navigateAfterTenantSwitch(): void {
-  window.location.href = tenantSwitchTargetPath(window.location.pathname)
+export function navigateAfterTenantSwitch(knowledgeBaseId?: string): void {
+  window.location.href = tenantSwitchTargetPath(window.location.pathname, knowledgeBaseId)
 }
 
 // 切换成功后的 toast 跨 hard reload 传递：调用方在 reload 前把信息塞进
