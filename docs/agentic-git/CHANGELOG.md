@@ -6,8 +6,8 @@
 
 - Plan：按用户回归反馈，五项「数据与扩展」配置仅系统管理员维护并供各空间共用，普通账号包括个人空间 owner 隐藏入口、拒绝配置操作；模型管理行为不变。
 - Do：新增 PostgreSQL144／SQLite61 公共配置来源单例，固定最早有效系统管理员个人空间，复用既有配置与加密表；运行时共享配置而保留租户、用户及资源隔离、历史显式绑定和文件路径。入口和直接设置路由沿用统一策略；服务端强制系统管理员，关闭空间 RBAC 也不能绕过；保留去密钥的资源选项目录，沙箱不返回连接配置。补齐智能体工具目录权限，保护跨空间存储与向量引擎引用，阻止删除公共配置所属空间；新增部署脚本。
-- Check：前端4项入口测试和 vue-tsc 通过；完整 router、handler/dto、agent/operations 测试通过；基础设施仓储、处理器、服务及沙箱解析相关回归通过，router/container 构建通过。扩大仓储全量检查发现既有模型引用测试夹具缺少 platform_model_defaults、Windows SQLite 文件占用清理失败，未计为通过；本批针对性测试通过。云端发布及真实登录回归尚未完成。
-- Act：更新实现说明；仅提交本批文件与本条记录，保留原有登录、文案、知识生产文档等工作区修改。本地提交后独立构建、备份部署，发布结果追加本批记录；不推送。
+- Check：前端4项入口测试和 vue-tsc 通过；完整 router、handler/dto、agent/operations 测试通过；基础设施仓储、处理器、服务及沙箱解析相关回归通过，router/container 构建通过。扩大仓储全量检查发现既有模型引用测试夹具缺少 platform_model_defaults、Windows SQLite 文件占用清理失败，未计为通过；本批针对性测试通过。独立Linux anydoc及前端生产构建、Linux SQLite完整迁移回归通过；云端原8081服务发布成功，schema144且dirty=false，健康200、healthy且重启0，HTML／主JS及后端哈希匹配，保护表指纹和历史模型绑定一致，其他容器与认证配置未变。公网HTTP／浏览器校验被公司SSO拦截，登录后页面回归未完成。
+- Act：更新实现说明；仅提交本批文件与本条记录，保留原有登录、文案、知识生产文档等工作区修改。提交89c31fc后独立构建并发布platform-infrastructure-0064镜像；约299MiB数据库备份、日志与verified.json保留在服务器 /home/work/apps/weknora-platform-infrastructure-0064。用户登录原域名并强制刷新后继续回归；不推送。
 
 ---
 
