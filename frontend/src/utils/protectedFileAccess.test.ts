@@ -22,6 +22,19 @@ test('tenant access routes through the tenant-scoped proxy', () => {
   assert.equal(request?.url, `/files?file_path=${encodeURIComponent(RESOURCE)}`)
 })
 
+test('readonly history scopes file headers to the viewed workspace without changing local selection', t => {
+  const values = new Map([['weknora_token', 'test-token'], ['weknora_selected_tenant_id', '10']])
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => values.get(key) || null } })
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else Reflect.deleteProperty(globalThis, 'localStorage') })
+  const request = buildProtectedFileRequest(RESOURCE, { mode: 'tenant', tenantId: '20' })
+  assert.equal(request?.url, `/files?file_path=${encodeURIComponent(RESOURCE)}`)
+  assert.deepEqual(request?.headers, { Authorization: 'Bearer test-token', 'X-Tenant-ID': '20' })
+  assert.equal(values.get('weknora_selected_tenant_id'), '10')
+  assert.equal(buildProtectedFileRequest(RESOURCE, { mode: 'tenant', tenantId: '' }), null)
+  assert.equal(buildProtectedFileRequest(RESOURCE, { mode: 'tenant', tenantId: '../20' }), null)
+})
+
 test('embed access routes through the channel-scoped proxy with the Embed header', () => {
   const request = buildProtectedFileRequest(RESOURCE, {
     mode: 'embed',

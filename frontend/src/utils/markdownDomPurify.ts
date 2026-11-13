@@ -24,7 +24,8 @@ export const domPurifySecurityHooks = {
     if (!('tagName' in currentNode) || !('hasAttribute' in currentNode)) return;
     const element = currentNode as Element;
     if (element.tagName === 'SCRIPT') {
-      element.remove();
+      // FORBID_TAGS lets DOMPurify detach the script itself. Removing it in
+      // this hook makes a later removal fail in current DOMPurify versions.
       return;
     }
     domPurifyForbidAttr.forEach((attr) => {

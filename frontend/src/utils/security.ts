@@ -213,11 +213,12 @@ function buildProtectedImageTag(
   quote: string,
   protectedSrc: string,
   after: string,
+  reuseCached: boolean,
 ): string {
   // Reuse the already-hydrated file if we have one, so repeated re-renders
   // (typewriter streaming) keep the same stable image or download card
   // instead of flashing back to the placeholder every frame.
-  const cached = protectedFileBySource.get(protectedSrc);
+  const cached = reuseCached ? protectedFileBySource.get(protectedSrc) : undefined;
   if (cached) {
     if (isRasterProtectedImage(cached)) {
       return `<img${before} src=${quote}${cached.blobURL}${quote} data-protected-src=${quote}${protectedSrc}${quote}${after}>`;
@@ -230,13 +231,13 @@ function buildProtectedImageTag(
   return `<img${before} src=${quote}${PROVIDER_IMAGE_PLACEHOLDER}${quote} data-protected-src=${quote}${protectedSrc}${quote} data-img-loading=${quote}1${quote}${after}>`;
 }
 
-export function protectProviderImageSrcInHTML(html: string): string {
+export function protectProviderImageSrcInHTML(html: string, reuseCached = true): string {
   if (!html) return html;
   const withProviderImages = html.replace(
     PROVIDER_IMG_SRC_RE,
     (_m, before, quote, provider, restPathRaw, after) => {
       const restPath = decodeProviderURL(restPathRaw);
-      return buildProtectedImageTag(before, quote, `${provider}://${restPath}`, after);
+      return buildProtectedImageTag(before, quote, `${provider}://${restPath}`, after, reuseCached);
     },
   );
   return withProviderImages.replace(
@@ -248,6 +249,7 @@ export function protectProviderImageSrcInHTML(html: string): string {
         quote,
         `storage://${backendID}/${provider}://${restPath}`,
         after,
+        reuseCached,
       );
     },
   );

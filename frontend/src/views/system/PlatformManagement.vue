@@ -55,7 +55,7 @@
       <t-loading :loading="messageLoading">
         <article v-for="message in messages" :key="message.id" class="history-message">
           <div class="message-heading">{{ message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : message.role }}<span>{{ new Date(message.created_at).toLocaleString() }}</span></div>
-          <div class="history-content">{{ message.content }}</div>
+          <ReadonlyMessageContent :content="message.content" :role="message.role" :tenant-id="String(selectedSession.tenant_id)" :knowledge-references="message.knowledge_references" />
           <details v-if="message.agent_steps?.length"><summary>工具与执行步骤（历史记录）</summary><div v-for="(step, index) in message.agent_steps" :key="index" class="history-step"><strong>{{ step.tool_name || step.type || '步骤' }}</strong><pre>{{ JSON.stringify(step, null, 2) }}</pre></div></details>
           <details v-if="message.knowledge_references?.length"><summary>引用来源</summary><p v-for="(ref, index) in message.knowledge_references" :key="index">{{ ref.title || ref.knowledge_title || ref.knowledge_id || '引用' }}<t-button v-if="ref.knowledge_id" variant="text" @click="previewReference(ref)">查看原文</t-button></p></details>
           <p v-for="attachment in message.attachments || []" :key="attachment.id || attachment.name">{{ attachment.name || attachment.file_name || '附件' }}<t-button v-if="attachment.id" variant="text" @click="downloadAttachment(attachment)">下载附件</t-button></p>
@@ -86,6 +86,7 @@ import TenantMembers from '../settings/TenantMembers.vue'
 import KnowledgeBaseEditorModal from '../knowledge/KnowledgeBaseEditorModal.vue'
 import AgentEditorModal from '../agent/AgentEditorModal.vue'
 import WorkspaceOwnershipDialog from './WorkspaceOwnershipDialog.vue'
+import ReadonlyMessageContent from './ReadonlyMessageContent.vue'
 
 
 const base = '/api/v1/system/admin/platform'
@@ -243,6 +244,5 @@ onMounted(async () => {
 .muted { color: var(--td-text-color-secondary); font-size: 12px; margin-top: 4px; }
 .history-message { padding: 24px 0; border-bottom: 1px solid var(--td-component-border); }
 .message-heading { display: flex; justify-content: space-between; gap: 16px; font-weight: 600; margin-bottom: 12px; span { font-size: 12px; color: var(--td-text-color-secondary); font-weight: 400; } }
-.history-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
 details { margin-top: 16px; summary { cursor: pointer; color: var(--td-brand-color); } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--td-bg-color-secondarycontainer); padding: 12px; border-radius: 6px; } }
 </style>

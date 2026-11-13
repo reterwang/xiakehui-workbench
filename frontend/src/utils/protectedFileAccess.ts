@@ -25,7 +25,7 @@ const MESSAGE_FILE_PROXY_PATH_RE = /^\/api\/v1\/sessions\/[^/]+\/messages\/[^/]+
 
 export type ProtectedFileAccessContext =
   /** 登录态用户：Bearer + 选中租户。 */
-  | { mode: 'tenant' }
+  | { mode: 'tenant'; tenantId?: string }
   /** 嵌入访客：只持有 Embed token，无 Bearer、无租户上下文。 */
   | { mode: 'embed'; channelId: string; token: string }
   /** 知识库作用域：登录态用户读取共享库中归属其他租户的对象。 */
@@ -169,5 +169,12 @@ export function buildProtectedFileRequest(
     };
   }
 
-  return { url: `/files?${query}`, headers: tenantRequestHeaders() };
+  const headers = tenantRequestHeaders();
+  if (access.tenantId !== undefined) {
+    const tenantId = access.tenantId.trim();
+    // An invalid explicit scope must not fall back to the active workspace.
+    if (!/^[1-9]\d*$/.test(tenantId)) return null;
+    headers['X-Tenant-ID'] = tenantId;
+  }
+  return { url: `/files?${query}`, headers };
 }
