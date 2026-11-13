@@ -8,8 +8,8 @@
           <t-form-item label="原所有者">
             <t-select v-model="previousOwner" :options="ownerOptions" placeholder="选择需要交接的所有者" :disabled="loading || submitting" />
           </t-form-item>
-          <t-form-item label="接替账号邮箱">
-            <t-input v-model="successorEmail" placeholder="填写已注册的平台账号邮箱" :disabled="submitting" />
+          <t-form-item label="接替人">
+            <t-select v-model="successorId" :options="successorOptions" filterable clearable :filter="filterSuccessor" placeholder="选择接替人，可搜索姓名或邮箱" empty="暂无可选接替人" :loading="loading" :disabled="loading || submitting" />
           </t-form-item>
         </t-form>
       </t-loading>
@@ -24,39 +24,71 @@
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { get, post } from '@/utils/request'
+import { listAllUsers, type SystemAdminUser } from '@/api/system'
 
 const props = defineProps<{ visible: boolean; tenantId: string; tenantName: string }>()
 const emit = defineEmits<{ 'update:visible': [value: boolean]; success: [] }>()
-type Owner = { user_id: string; username?: string; email?: string }
-const owners = ref<Owner[]>([]), previousOwner = ref(''), successorEmail = ref('')
+type Member = { user_id: string; username?: string; email?: string; role: string; status: string }
+const members = ref<Member[]>([]), users = ref<SystemAdminUser[]>([])
+const owners = computed(() => members.value.filter(member => member.role === 'owner' && member.status === 'active'))
+const previousOwner = ref(''), successorId = ref('')
 const loading = ref(false), submitting = ref(false), error = ref('')
 const ownerOptions = computed(() => owners.value.map(owner => ({
   value: owner.user_id, label: owner.email ? `${owner.username || owner.user_id}（${owner.email}）` : owner.username || owner.user_id,
 })))
+const successors = computed(() => users.value.filter(user => user.is_active && user.email && user.id !== previousOwner.value
+  && !members.value.some(member => member.user_id === user.id && member.status !== 'active')))
+const successorOptions = computed(() => successors.value.map(user => ({
+  value: user.id, label: `${user.username || user.id}（${user.email}）`,
+})))
 const canSubmit = computed(() => !loading.value && !submitting.value && owners.value.some(owner => owner.user_id === previousOwner.value)
-  && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(successorEmail.value.trim()))
+  && successors.value.some(user => user.id === successorId.value))
+function filterSuccessor(search: string, option: { label?: unknown }) {
+  return String(option.label || '').toLowerCase().includes(search.trim().toLowerCase())
+}
+watch(previousOwner, () => {
+  if (successorId.value === previousOwner.value) successorId.value = ''
+})
 let request = 0
-watch(() => [props.visible, props.tenantId], async () => {
+watch(() => [props.visible, props.tenantId], async (_, __, onCleanup) => {
   const current = ++request
+  onCleanup(() => { ++request })
   if (!props.visible) return
-  owners.value = []; previousOwner.value = ''; successorEmail.value = ''; error.value = ''; loading.value = true
+  members.value = []; users.value = []; previousOwner.value = ''; successorId.value = ''; error.value = ''; loading.value = true
   try {
-    const result: Owner[] = []
-    let page = 1, count = 0, total = 0
-    do {
-      const response = await get(`/api/v1/system/admin/platform/tenants/${props.tenantId}/members?page=${page++}&page_size=100`)
-      if (current !== request) return
-      const members = response.data?.members || []
-      total = response.data?.total || 0
-      if (!members.length && count < total) throw new Error('成员列表不完整')
-      count += members.length
-      result.push(...members.filter((member: any) => member.role === 'owner' && member.status === 'active'))
-    } while (count < total)
-    owners.value = result
-    if (result.length === 1) previousOwner.value = result[0]!.user_id
-    if (!result.length) error.value = '该空间暂无可交接的所有者，请先检查空间成员。'
+    const [spaceMembers, platformUsers] = await Promise.all([
+      (async () => {
+        const result: Member[] = []
+        let page = 1, total = 0
+        do {
+          const response = await get(`/api/v1/system/admin/platform/tenants/${props.tenantId}/members?page=${page++}&page_size=100`)
+          if (current !== request) return []
+          const rows = response.data?.members || []
+          total = response.data?.total || 0
+          if (!rows.length && result.length < total) throw new Error('成员列表不完整')
+          result.push(...rows)
+        } while (result.length < total)
+        return result
+      })(),
+      (async () => {
+        const result: SystemAdminUser[] = []
+        let hasMore = false
+        do {
+          const response = await listAllUsers({ offset: result.length, limit: 100 })
+          if (current !== request) return []
+          if (!response.users.length && response.has_more) throw new Error('账号列表不完整')
+          result.push(...response.users)
+          hasMore = response.has_more
+        } while (hasMore)
+        return result
+      })(),
+    ])
+    if (current !== request) return
+    members.value = spaceMembers; users.value = platformUsers
+    if (owners.value.length === 1) previousOwner.value = owners.value[0]!.user_id
+    if (!owners.value.length) error.value = '该空间暂无可交接的所有者，请先检查空间成员。'
   } catch {
-    if (current === request) error.value = '读取所有者失败，请关闭后重新打开。'
+    if (current === request) error.value = '读取账号或所有者失败，请关闭后重新打开。'
   } finally {
     if (current === request) loading.value = false
   }
@@ -67,15 +99,11 @@ function close() {
 }
 async function submit() {
   if (!canSubmit.value) return
-  const email = successorEmail.value.trim()
-  if (owners.value.find(owner => owner.user_id === previousOwner.value)?.email?.toLowerCase() === email.toLowerCase()) {
-    error.value = '接替账号不能是原所有者本人。'
-    return
-  }
+  const successor = successors.value.find(user => user.id === successorId.value)!
   submitting.value = true; error.value = ''
   try {
     await post(`/api/v1/system/admin/platform/tenants/${props.tenantId}/ownership-transfer`, {
-      previous_owner_id: previousOwner.value, successor_email: email,
+      previous_owner_id: previousOwner.value, successor_email: successor.email,
     })
     MessagePlugin.success('空间交接成功，原所有者已降为只读成员')
     emit('update:visible', false)

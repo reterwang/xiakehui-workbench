@@ -4,17 +4,24 @@ import { fixture, flush } from '../../test-utils/vueFixture'
 
 const owner = { user_id: 'a', username: '原所有者', email: 'a@example.test', role: 'owner', status: 'active' }
 const viewer = { user_id: 'b', username: '接替人', email: 'b@example.test', role: 'viewer', status: 'active' }
+const account = (id: string, username = id, is_active = true) => ({ id, username, email: `${id}@example.test`, is_active })
 
-function setup(t: TestContext, pages = [[owner, viewer]]) {
+function setup(t: TestContext, pages = [[owner, viewer]], userPages = [[account('a'), account('b', '接替人'), account('outside', '空间外人员')]]) {
   const f = fixture(t)
   const requests: Array<{ url: string; data: any }> = [], events: any[] = []
   let write: () => Promise<any> = async () => ({ success: true })
+  const userReads: any[] = []
+  let readUsers = async (params: { offset: number; limit: number }): Promise<any> => {
+    const index = userPages.findIndex((_, index) => userPages.slice(0, index).reduce((n, page) => n + page.length, 0) === params.offset)
+    return { users: userPages[index] || [], has_more: index >= 0 && index < userPages.length - 1 }
+  }
   let read: (url: string) => Promise<any> = async url => ({ data: {
     members: pages[Number(new URL(url, 'https://example.test').searchParams.get('page')) - 1] || [],
     total: pages.reduce((n, page) => n + page.length, 0),
   } })
   const { vm, close } = f.component(new URL('./WorkspaceOwnershipDialog.vue', import.meta.url), {
     'tdesign-vue-next': { MessagePlugin: { success: (message: string) => events.push(['message', message]) } },
+    '@/api/system': { listAllUsers: (params: any) => { userReads.push(params); return readUsers(params) } },
     '@/utils/request': {
       get: (url: string) => read(url),
       post: (url: string, data: any) => { requests.push({ url, data }); return write() },
@@ -24,8 +31,9 @@ function setup(t: TestContext, pages = [[owner, viewer]]) {
     'onUpdate:visible': (visible: boolean) => events.push(['visible', visible]),
     onSuccess: () => events.push(['success']),
   })
-  return { vm, close, requests, events,
+  return { vm, close, requests, events, userReads,
     write: (fn: typeof write) => { write = fn }, read: (fn: typeof read) => { read = fn },
+    readUsers: (fn: typeof readUsers) => { readUsers = fn },
   }
 }
 
@@ -35,7 +43,7 @@ test('ownership transfer sends one space-scoped request and succeeds only after 
   assert.equal(h.vm.previousOwner, 'a')
   assert.equal(h.vm.owners.length, 1)
   assert.equal(h.vm.canSubmit, false)
-  h.vm.successorEmail = ' b@example.test '
+  h.vm.successorId = 'b'
   assert.equal(h.vm.canSubmit, true)
   let commit!: () => void
   h.write(() => new Promise(resolve => { commit = () => resolve({ success: true }) }))
@@ -55,23 +63,22 @@ test('ownership transfer sends one space-scoped request and succeeds only after 
   assert.equal(h.vm.submitting, false)
 })
 
-test('same account and invalid email cannot initiate a transfer', async t => {
+test('only selected existing eligible accounts can initiate a transfer', async t => {
   const h = setup(t)
   await flush()
-  for (const email of ['', 'bad-email']) {
-    h.vm.successorEmail = email
+  for (const id of ['', 'unregistered', 'a', 'b@example.test']) {
+    h.vm.successorId = id
     await h.vm.submit()
+    assert.equal(h.vm.canSubmit, false)
   }
-  h.vm.successorEmail = 'A@EXAMPLE.TEST'
-  await h.vm.submit()
-  assert.match(h.vm.error, /不能是原所有者本人/)
+  assert.ok(!h.vm.successorOptions.some((option: any) => option.value === 'a'))
   assert.equal(h.requests.length, 0)
 })
 
 test('failed transfer keeps the dialog open and can be retried without reporting success', async t => {
   const h = setup(t)
   await flush()
-  h.vm.successorEmail = 'b@example.test'
+  h.vm.successorId = 'b'
   h.write(async () => { throw { response: { data: { error: { message: '成员状态已变化' } } } } })
   await h.vm.submit()
   assert.equal(h.vm.error, '成员状态已变化')
@@ -88,7 +95,7 @@ test('all pages are read and multiple owners require explicitly choosing the out
   await flush()
   assert.equal(h.vm.owners.length, 2)
   assert.equal(h.vm.previousOwner, '')
-  h.vm.successorEmail = 'b@example.test'
+  h.vm.successorId = 'b'
   assert.equal(h.vm.canSubmit, false)
   h.vm.previousOwner = 'c'
   assert.equal(h.vm.canSubmit, true)
@@ -97,7 +104,89 @@ test('all pages are read and multiple owners require explicitly choosing the out
 test('spaces without an active owner cannot be submitted', async t => {
   const h = setup(t, [[viewer, { ...owner, status: 'suspended' }]])
   await flush()
-  h.vm.successorEmail = 'b@example.test'
+  h.vm.successorId = 'b'
   assert.equal(h.vm.canSubmit, false)
   assert.match(h.vm.error, /暂无可交接的所有者/)
+})
+
+test('all platform account pages are loaded, including people outside the space', async t => {
+  const h = setup(t, [[owner, viewer]], [[account('a'), account('disabled', '停用人员', false)], [account('outside', '空间外人员')]])
+  await flush()
+  assert.deepEqual(JSON.parse(JSON.stringify(h.userReads)), [{ offset: 0, limit: 100 }, { offset: 2, limit: 100 }])
+  assert.deepEqual(Array.from(h.vm.successorOptions, (option: any) => option.value), ['outside'])
+  h.vm.successorId = 'outside'
+  await h.vm.submit()
+  assert.equal(h.requests[0]!.data.successor_email, 'outside@example.test')
+})
+
+test('name and email searches ignore case and exclude inactive space memberships', async t => {
+  const h = setup(t, [[owner, { ...viewer, status: 'suspended' }]])
+  await flush()
+  assert.ok(!h.vm.successorOptions.some((option: any) => option.value === 'b'))
+  const option = h.vm.successorOptions.find((option: any) => option.value === 'outside')
+  assert.match(option.label, /空间外人员.*outside@example.test/)
+  assert.equal(h.vm.filterSuccessor('空间外', option), true)
+  assert.equal(h.vm.filterSuccessor(' OUTSIDE@EXAMPLE.TEST ', option), true)
+  assert.equal(h.vm.filterSuccessor('其他人', option), false)
+})
+
+test('changing the outgoing owner clears a now ineligible successor', async t => {
+  const h = setup(t, [[owner, { ...owner, user_id: 'b', email: 'b@example.test' }]])
+  await flush()
+  h.vm.previousOwner = 'a'; h.vm.successorId = 'b'
+  assert.equal(h.vm.canSubmit, true)
+  h.vm.previousOwner = 'b'
+  assert.equal(h.vm.canSubmit, false)
+  await flush()
+  assert.equal(h.vm.successorId, '')
+  assert.ok(!h.vm.successorOptions.some((option: any) => option.value === 'b'))
+})
+
+test('account load failures never enable partial results and reopening can retry', async t => {
+  const h = setup(t)
+  h.readUsers(async () => { throw new Error('network') })
+  // Reopen while the initial read is pending to exercise a failed fresh request.
+  h.vm.$.props.visible = false
+  await flush()
+  h.vm.$.props.visible = true
+  await flush()
+  assert.match(h.vm.error, /读取账号或所有者失败/)
+  assert.equal(h.vm.loading, false)
+  assert.equal(h.vm.canSubmit, false)
+  assert.equal(h.vm.successorOptions.length, 0)
+  h.readUsers(async () => ({ users: [account('b')], has_more: false }))
+  h.vm.$.props.visible = false
+  await flush()
+  h.vm.$.props.visible = true
+  await flush()
+  h.vm.successorId = 'b'
+  assert.equal(h.vm.error, '')
+  assert.equal(h.vm.canSubmit, true)
+})
+
+test('stale account responses cannot populate a reopened dialog or another space', async t => {
+  const h = setup(t)
+  await flush()
+  let finish!: (value: any) => void
+  h.readUsers(() => new Promise(resolve => { finish = resolve }))
+  h.vm.$.props.tenantId = '43'
+  await flush()
+  assert.equal(h.vm.loading, true)
+  h.readUsers(async () => ({ users: [account('new')], has_more: false }))
+  h.vm.$.props.tenantId = '44'
+  await flush()
+  finish({ users: [account('stale')], has_more: false })
+  await flush()
+  assert.deepEqual(Array.from(h.vm.successorOptions, (option: any) => option.value), ['new'])
+  assert.equal(h.vm.loading, false)
+})
+
+test('an incomplete account page reports an error instead of looping or allowing submission', async t => {
+  const h = setup(t)
+  h.readUsers(async () => ({ users: [], has_more: true }))
+  h.vm.$.props.tenantId = '43'
+  await flush()
+  assert.match(h.vm.error, /读取账号或所有者失败/)
+  assert.equal(h.vm.canSubmit, false)
+  assert.equal(h.vm.loading, false)
 })
