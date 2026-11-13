@@ -23,11 +23,11 @@ func TestSystemAdminSwitchPreferenceAndRevocation(t *testing.T) {
 		t.Fatalf("switch failed or changed identity: response=%+v err=%v", response, err)
 	}
 	stored, _ := repo.GetUserByID(ctx, user.ID)
-	if got := svc.resolveLoginTenantID(ctx, stored); got != 42 {
+	if got := svc.resolveActiveTenantID(ctx, stored); got != 42 {
 		t.Fatalf("preferred tenant=%d want=42", got)
 	}
 	stored.IsSystemAdmin = false
-	if got := svc.resolveLoginTenantID(ctx, stored); got != 7 {
+	if got := svc.resolveActiveTenantID(ctx, stored); got != 7 {
 		t.Fatalf("revoked administrator tenant=%d want home=7", got)
 	}
 	if stored.Preferences.LastActiveTenantID != nil {

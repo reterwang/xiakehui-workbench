@@ -971,12 +971,10 @@ func (s *userService) ValidatePassword(ctx context.Context, userID string, passw
 }
 
 // GenerateTokens generates access and refresh tokens for user. The
-// access token's tenant_id claim defaults to user.TenantID (home), but
-// if the user has persisted a still-valid "last active tenant"
-// preference we honour it instead — so login (and the refresh-token
-// rotation path that also calls into here) lands the user back where
-// they left off across devices. SwitchTenant remains the explicit tool
-// for switching to an arbitrary membership.
+// access token's tenant_id claim defaults to user.TenantID (home).
+// System administrators always start a fresh login at home; other users
+// may resume a valid last-active-tenant preference. RefreshToken resolves
+// the active workspace separately so renewal preserves an explicit switch.
 func (s *userService) GenerateTokens(
 	ctx context.Context,
 	user *types.User,
@@ -984,8 +982,22 @@ func (s *userService) GenerateTokens(
 	return s.generateTokensForTenant(ctx, user, s.resolveLoginTenantID(ctx, user))
 }
 
-// resolveLoginTenantID picks the tenant whose ID should be encoded in a
-// freshly minted access token. The contract:
+// resolveLoginTenantID resets system administrators to their own default
+// workspace on fresh authentication. Clear the persisted browsing preference
+// too, so the next token renewal does not restore the previous foreign space.
+// Ordinary users retain their existing remembered-workspace behaviour.
+func (s *userService) resolveLoginTenantID(ctx context.Context, user *types.User) uint64 {
+	if user != nil && user.IsSystemAdmin {
+		if user.Preferences.LastActiveTenantID != nil {
+			s.clearLastActiveTenantPreference(ctx, user)
+		}
+		return s.homeOrFirstMembershipTenant(ctx, user)
+	}
+	return s.resolveActiveTenantID(ctx, user)
+}
+
+// resolveActiveTenantID picks the workspace for a continuing session, or
+// a non-administrator's fresh login. The contract:
 //
 //  1. If the user has no LastActiveTenantID preference set (or it points
 //     at home), return home — the historical behaviour. A tenantless user
@@ -1000,7 +1012,7 @@ func (s *userService) GenerateTokens(
 // This is intentionally a private method on userService so it can reach
 // memberService / tenantService / userRepo. Errors from the validation
 // path never fail login; the worst case is the user lands in home.
-func (s *userService) resolveLoginTenantID(ctx context.Context, user *types.User) uint64 {
+func (s *userService) resolveActiveTenantID(ctx context.Context, user *types.User) uint64 {
 	if user == nil {
 		return 0
 	}
@@ -1146,7 +1158,7 @@ func (s *userService) resolveFirstMembershipTenant(ctx context.Context, user *ty
 }
 
 // clearLastActiveTenantPreference is the best-effort cleanup half of
-// resolveLoginTenantID. Failures here are logged but never propagated:
+// workspace resolution. Failures here are logged but never propagated:
 // the in-memory user already has the preference cleared for this login,
 // and the next login will re-attempt the cleanup.
 func (s *userService) clearLastActiveTenantPreference(ctx context.Context, user *types.User) {
@@ -1246,7 +1258,8 @@ func (s *userService) generateTokensForTenant(
 //
 // On success the target is also recorded as the user's last-active-
 // tenant preference. Refresh tokens do not carry tenant_id, so
-// RefreshToken / the next login re-resolve from this preference;
+// RefreshToken / ordinary users' next login re-resolve from this preference;
+// system administrators return home on fresh login. During a session,
 // a successful switch therefore has to persist it before minting
 // tokens. A write failure aborts the switch so we never return a
 // token pair whose later refresh would bounce to a different workspace.
@@ -1582,8 +1595,8 @@ func (s *userService) RefreshToken(
 	tokenRecord.IsRevoked = true
 	_ = s.tokenRepo.UpdateToken(ctx, tokenRecord)
 
-	// Generate new tokens
-	return s.GenerateTokens(ctx, user)
+	// Renewal continues the selected workspace; it is not a fresh login.
+	return s.generateTokensForTenant(ctx, user, s.resolveActiveTenantID(ctx, user))
 }
 
 // Logout invalidates every outstanding session for the user identified by
