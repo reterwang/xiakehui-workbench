@@ -1,12 +1,14 @@
 package router
 
 import (
+	"context"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +24,18 @@ func TestPlatformRoutesDenyNonAdminAndExposeNoSessionWrites(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/system/admin/platform"+path, nil))
 		require.Equal(t, 403, w.Code, path)
 	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/system/admin/platform/tenants/2/ownership-transfer", nil))
+	require.Equal(t, 403, w.Code, "空间交接必须拒绝非平台管理员")
+	machine := gin.New()
+	machine.Use(func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.SystemAdminContextKey, true)
+		c.Request = c.Request.WithContext(types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalAPIPlatform, ID: "key"}))
+	})
+	RegisterPlatformManagementRoutes(machine.Group("/api/v1"), p, g)
+	w = httptest.NewRecorder()
+	machine.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/system/admin/platform/tenants/2/ownership-transfer", nil))
+	require.Equal(t, 403, w.Code, "机器身份不得交接空间")
 	for _, route := range r.Routes() {
 		if route.Method != "GET" {
 			require.NotContains(t, route.Path, "/sessions/", "read-only routes must never mount runtime or mutations")

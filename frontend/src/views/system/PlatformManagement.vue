@@ -24,7 +24,10 @@
       </div>
       <t-alert v-if="error" theme="error" :message="error" close @close="error = ''" />
       <t-table :data="rows" :columns="columns" row-key="platformRowKey" :loading="loading" :pagination="{ current: page, pageSize: 20, total, showJumper: true, showPageSize: false }" @page-change="changePage">
-        <template #tenant="{ row }"><span>{{ tenantName(row.tenant_id) }}</span><div class="muted">ID: {{ row.tenant_id }}</div></template>
+        <template #tenant="{ row }">
+          <span>{{ tenantName(row.tenant_id) }}</span><div class="muted">ID: {{ row.tenant_id }}</div>
+          <t-button v-if="tab === 'knowledge-bases'" variant="text" theme="primary" size="small" @click="openOwnershipTransfer(row)">空间交接</t-button>
+        </template>
         <template #name="{ row }">{{ row.name || row.title || '未命名会话' }}<div v-if="row.email" class="muted">{{ row.email }}</div></template>
         <template #owner="{ row }">{{ row.user_id || '未知归属' }}<div class="muted">{{ row.kind || '普通／渠道会话' }}{{ row.parent_session_id ? ' · 子会话' : '' }}</div></template>
         <template #role="{ row }">{{ roleNames[row.role] || row.role }}</template>
@@ -39,6 +42,7 @@
       </t-table>
     </template>
 
+    <WorkspaceOwnershipDialog v-if="ownershipVisible" v-model:visible="ownershipVisible" :tenant-id="ownershipTenant" :tenant-name="tenantName(ownershipTenant)" @success="ownershipTransferred" />
     <KnowledgeBaseEditorModal v-if="kbEditor" v-model:visible="kbEditor" :mode="editing ? 'edit' : 'create'" :kb-id="editing?.id" @success="load" />
     <AgentEditorModal v-if="agentEditor" v-model:visible="agentEditor" :mode="editing ? 'edit' : 'create'" :agent="editing" @success="load" />
     <t-drawer v-model:visible="membersVisible" :header="`成员管理 · ${tenantName(target)}`" size="85%" :footer="false" destroy-on-close>
@@ -78,6 +82,7 @@ import DefaultSettings from '../settings/DefaultSettings.vue'
 import TenantMembers from '../settings/TenantMembers.vue'
 import KnowledgeBaseEditorModal from '../knowledge/KnowledgeBaseEditorModal.vue'
 import AgentEditorModal from '../agent/AgentEditorModal.vue'
+import WorkspaceOwnershipDialog from './WorkspaceOwnershipDialog.vue'
 
 
 const base = '/api/v1/system/admin/platform'
@@ -85,6 +90,7 @@ const route = useRoute(), router = useRouter()
 const authStore = useAuthStore(), uiStore = useUIStore()
 const { formatRole } = useRoleLabel()
 const switching = ref('')
+const ownershipVisible = ref(false), ownershipTenant = ref('')
 const tab = ref('knowledge-bases'), tenant = ref(''), user = ref(''), search = ref('')
 const tenants = ref<any[]>([]), rows = ref<any[]>([]), page = ref(1), total = ref(0)
 const loading = ref(false), tenantLoading = ref(false), error = ref('')
@@ -116,6 +122,15 @@ async function load() {
 }
 function resetList() { page.value = 1; void load() }
 function changePage(value: { current: number }) { page.value = value.current; void load() }
+function openOwnershipTransfer(row: any) {
+  if (!authStore.isSystemAdmin) return
+  ownershipTenant.value = String(row.tenant_id)
+  ownershipVisible.value = true
+}
+async function ownershipTransferred() {
+  await authStore.refreshFromAuthMe()
+  await load()
+}
 async function setTarget(id: unknown) {
   target.value = String(id)
   await router.replace({ query: { ...route.query, target_tenant: target.value } })

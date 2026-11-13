@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -13,12 +14,14 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// PlatformManagementHandler exposes projections only; resource mutations go
-// through the original handlers/services under an explicit target-tenant scope.
-type PlatformManagementHandler struct{ db *gorm.DB }
+// PlatformManagementHandler 提供平台查询；资源操作复用原处理器，空间交接使用专用事务服务。
+type PlatformManagementHandler struct {
+	db        *gorm.DB
+	ownership *service.WorkspaceOwnershipService
+}
 
 func NewPlatformManagementHandler(db *gorm.DB) *PlatformManagementHandler {
-	return &PlatformManagementHandler{db: db}
+	return &PlatformManagementHandler{db: db, ownership: service.NewWorkspaceOwnershipService(db)}
 }
 
 func platformPage(c *gin.Context) (int, int) {

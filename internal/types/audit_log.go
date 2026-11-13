@@ -11,6 +11,9 @@ import (
 type AuditAction string
 
 const (
+	// AuditActionWorkspaceOwnershipTransferred 记录整空间所有者交接及原所有者降为只读。
+	AuditActionWorkspaceOwnershipTransferred AuditAction = "workspace.ownership_transferred"
+
 	// AuditActionMemberAdded fires when a tenant Owner / Admin adds a
 	// new tenant_members row. The actor is the inviter; the target is
 	// the invited user.

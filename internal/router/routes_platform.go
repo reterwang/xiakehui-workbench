@@ -30,6 +30,7 @@ func RegisterPlatformManagementRoutes(r *gin.RouterGroup, p RouterParams, g *rba
 	admin.PUT("/model-defaults", h.UpdateDefaults)
 	admin.PUT("/models/:id/enabled", h.SetModelEnabled)
 	scoped := admin.Group("/tenants/:tenant_id", h.Scope)
+	scoped.POST("/ownership-transfer", h.TransferOwnership)
 	RegisterKnowledgeBaseRoutes(scoped, p.KBHandler, g)
 	RegisterKnowledgeRoutes(scoped, p.KnowledgeHandler, g)
 	RegisterCustomAgentRoutes(scoped, p.CustomAgentHandler, g)
