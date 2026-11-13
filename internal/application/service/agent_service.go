@@ -944,10 +944,8 @@ func (s *agentService) tenantSkillSource(
 		return nil
 	}
 	// The rows were fetched under the caller's workspace, so this is the
-	// caller's ID; it is read off the row rather than the context so the
-	// bundle download cannot resolve a different workspace's storage than the
-	// one the rows came from.
-	ownerTenantID := rows[0].TenantID
+	// caller's ID. Each row supplies its owner so a mixture of owned and shared
+	// skills resolves every bundle under the correct workspace's storage.
 	// The closure captures the engine-creation context because loadBundle
 	// takes no context of its own. That is the turn's context today -
 	// CreateAgentEngine and engine.Execute are called back to back with the
@@ -959,9 +957,12 @@ func (s *agentService) tenantSkillSource(
 	if s.hostDesktop && s.hostSkillsRoot != "" {
 		root = s.hostSkillsRoot
 	}
-	return skills.NewTenantSkillSourceAt(root, rows, func(row *types.TenantSkillEntity) ([]byte, error) {
-		return s.loadInstalledSkillBundle(ctx, ownerTenantID, row)
+	source := skills.NewTenantSkillSourceAt(root, rows, func(row *types.TenantSkillEntity) ([]byte, error) {
+		return s.loadInstalledSkillBundle(ctx, row.TenantID, row)
 	})
+	tenant, _ := types.TenantIDFromContext(ctx)
+	source.Authorize = func(row *types.TenantSkillEntity) error { return s.authorizeSharedSkill(ctx, tenant, row) }
+	return source
 }
 
 // loadInstalledSkillBundle reads the archive one installed skill was built
@@ -1035,12 +1036,10 @@ func (s *agentService) userEnvResolver(
 				"any configured environment variable", configID)
 		return nil
 	}
-	// The workspace is read off a row for the same reason tenantSkillSource
-	// does it: the rows were fetched under the caller's workspace, and a value
-	// must never be looked up in a different one. With no rows there is nothing
-	// to disagree with the context.
+	// Personal values belong to the execution workspace. Shared rows may
+	// come from several sources and must never select another user's scope.
 	tenantID, _ := types.TenantIDFromContext(ctx)
-	if len(rows) > 0 {
+	if tenantID == 0 && len(rows) > 0 {
 		tenantID = rows[0].TenantID
 	}
 	if tenantID == 0 {
@@ -1050,12 +1049,16 @@ func (s *agentService) userEnvResolver(
 	if !sandbox.IsHostSkillTarget(configID) {
 		createTime = sandboxCreateTimeEnvVars(ctx, s.db, tenantID, configID)
 	}
-	return NewUserEnvResolver(
+	resolver := NewUserEnvResolver(
 		rows,
 		repository.NewTenantSkillRepository(s.db),
 		createTime,
 		tenantID, configID,
 	)
+	resolver.authorize = func(ctx context.Context, row *types.TenantSkillEntity) error {
+		return s.authorizeSharedSkill(ctx, tenantID, row)
+	}
+	return resolver
 }
 
 // sandboxCreateTimeEnvVars loads the config's env_vars once per agent run for

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/sandbox"
@@ -54,14 +55,17 @@ func ServedInfoOf(row *types.TenantSkillEntity) *SkillServedInfo {
 
 // SkillCatalogView is a tenant skill definition plus its sandbox installations.
 type SkillCatalogView struct {
-	ID            string                    `json:"id" extensions:"x-agent=catalog_skill_id"`
-	Name          string                    `json:"name" extensions:"x-agent"`
-	Version       string                    `json:"version,omitempty" extensions:"x-agent"`
-	Description   string                    `json:"description,omitempty" extensions:"x-agent"`
-	BundleSHA256  string                    `json:"bundle_sha256,omitempty"`
-	CreatedAt     time.Time                 `json:"created_at"`
-	UpdatedAt     time.Time                 `json:"updated_at"`
-	Installations []SkillCatalogInstallView `json:"installations"`
+	Shared           bool                      `json:"shared,omitempty"`
+	SourceTenantID   uint64                    `json:"source_tenant_id,omitempty"`
+	OrganizationName string                    `json:"organization_name,omitempty"`
+	ID               string                    `json:"id" extensions:"x-agent=catalog_skill_id"`
+	Name             string                    `json:"name" extensions:"x-agent"`
+	Version          string                    `json:"version,omitempty" extensions:"x-agent"`
+	Description      string                    `json:"description,omitempty" extensions:"x-agent"`
+	BundleSHA256     string                    `json:"bundle_sha256,omitempty"`
+	CreatedAt        time.Time                 `json:"created_at"`
+	UpdatedAt        time.Time                 `json:"updated_at"`
+	Installations    []SkillCatalogInstallView `json:"installations"`
 	// InstalledOn lists the sandbox config ids of Installations.
 	InstalledOn []string `json:"installed_on" extensions:"x-agent"`
 }
@@ -157,6 +161,53 @@ func (s *TenantSkillService) ListCatalog(
 			}
 		}
 	}
+	if db := repository.GormDB(s.skills); db != nil {
+		shares, err := repository.ListAccessibleToolShares(ctx, db, tenantID, types.ToolShareSkill)
+		if err != nil {
+			return nil, err
+		}
+		for _, share := range shares {
+			if share.SourceTenantID == tenantID {
+				continue
+			}
+			if _, exists := seenCatalog[share.ResourceID]; exists {
+				continue
+			}
+			cat, err := s.skills.GetCatalog(ctx, share.SourceTenantID, share.ResourceID)
+			if err != nil {
+				return nil, err
+			}
+			if cat == nil {
+				continue
+			}
+			installs, err := s.skills.ListSkillsByCatalog(ctx, share.SourceTenantID, cat.ID)
+			if err != nil {
+				return nil, err
+			}
+			visible := make([]*types.TenantSkillEntity, 0, len(installs))
+			for _, row := range installs {
+				if configByID[row.SandboxConfigID] != nil {
+					visible = append(visible, row)
+				}
+			}
+			view := catalogView(cat, visible, configByID)
+			for i := range view.Installations {
+				view.Installations[i].Error = ""
+				cfg := configByID[view.Installations[i].SandboxConfigID]
+				if cfg == nil || !sandbox.SkillImageActive(cfg.Config) {
+					view.Installations[i].Enabled = false
+				}
+			}
+			view.Shared, view.SourceTenantID = true, share.SourceTenantID
+			var org types.Organization
+			if err := db.WithContext(ctx).First(&org, "id = ?", share.OrganizationID).Error; err != nil {
+				return nil, err
+			}
+			view.OrganizationName = org.Name
+			out = append(out, view)
+			seenCatalog[cat.ID] = struct{}{}
+		}
+	}
 	return out, nil
 }
 
@@ -177,6 +228,9 @@ func catalogView(
 	}
 	for _, row := range installs {
 		view.Installations = append(view.Installations, installView(row, configByID))
+		if !slices.Contains(view.InstalledOn, row.SandboxConfigID) {
+			view.InstalledOn = append(view.InstalledOn, row.SandboxConfigID)
+		}
 	}
 	return view
 }

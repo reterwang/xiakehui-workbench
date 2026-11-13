@@ -14,6 +14,8 @@ type mcpServiceRepository struct {
 	db *gorm.DB
 }
 
+func (r *mcpServiceRepository) GormDB() *gorm.DB { return r.db }
+
 // NewMCPServiceRepository creates a new MCP service repository
 func NewMCPServiceRepository(db *gorm.DB) interfaces.MCPServiceRepository {
 	return &mcpServiceRepository{db: db}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -19,6 +20,7 @@ import (
 
 // OrganizationHandler implements HTTP request handlers for organization management
 type OrganizationHandler struct {
+	db                 *gorm.DB
 	orgService         interfaces.OrganizationService
 	shareService       interfaces.KBShareService
 	agentShareService  interfaces.AgentShareService
@@ -45,8 +47,10 @@ func NewOrganizationHandler(
 	kbService interfaces.KnowledgeBaseService,
 	knowledgeRepo interfaces.KnowledgeRepository,
 	chunkRepo interfaces.ChunkRepository,
+	db *gorm.DB,
 ) *OrganizationHandler {
 	return &OrganizationHandler{
+		db:                 db,
 		orgService:         orgService,
 		shareService:       shareService,
 		agentShareService:  agentShareService,

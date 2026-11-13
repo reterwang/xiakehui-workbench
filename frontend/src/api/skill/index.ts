@@ -24,6 +24,9 @@ export interface SkillCatalogInstall {
 }
 
 export interface SkillCatalogItem {
+  shared?: boolean;
+  source_tenant_id?: number;
+  organization_name?: string;
   id: string;
   name: string;
   version?: string;

@@ -38,6 +38,7 @@ type MCPTool struct {
 	schemaErr              error
 	registeredName         string
 	serverInstructions     string
+	lookup                 MCPServiceLookup
 }
 
 // NewMCPTool creates a new MCP tool wrapper. authWaitTimeoutSeconds carries the
@@ -151,6 +152,9 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 	// callable merely because it was registered before the toggle was changed.
 	if t.gate != nil {
 		tenantID, ok := mcpPolicyTenantID(ctx)
+		if t.service.Shared {
+			tenantID, ok = t.service.TenantID, t.service.TenantID != 0
+		}
 		if !ok {
 			return disabledMCPToolResult(nil), nil
 		}
@@ -182,6 +186,9 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 	// Human approval gate for dangerous tools (issue #1173)
 	if t.gate != nil {
 		tenantID, _ := types.TenantIDFromContext(ctx)
+		if t.service.Shared {
+			tenantID = t.service.TenantID
+		}
 		action := t.gate.Action(ctx, tenantID, t.service.ID, t.mcpTool)
 		rules := policy.Rules{Level: types.AccessLevelFromContext(ctx)}
 		verdict := policy.Decide(action, rules)
@@ -326,6 +333,13 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 	}
 
 	connectAndCall := func(callCtx context.Context) (*mcp.CallToolResult, error) {
+		if t.lookup != nil {
+			tenant, _ := types.TenantIDFromContext(callCtx)
+			current, err := t.lookup(callCtx, tenant, t.service.ID)
+			if err != nil || current == nil || !current.Enabled || !current.UpdatedAt.Equal(t.service.UpdatedAt) || current.SharedOAuthUserID != t.service.SharedOAuthUserID {
+				return nil, fmt.Errorf("MCP 服务已停用、更新或取消共享，请重新发起对话")
+			}
+		}
 		client, err := getOrCreateMCPClientWithOAuthRetry(
 			callCtx, t.mcpManager, t.service, t.gate, oauthSess, t.mcpTool.Name, toolCallID,
 		)
@@ -714,6 +728,7 @@ func RegisterMCPTools(
 				}
 				seen[definition.Name] = true
 				tool := NewMCPTool(service, definition, mcpManager, gate, authWaitTimeoutSeconds)
+				tool.lookup = lookup
 				tool.serverInstructions = instructions
 				tools = append(tools, tool)
 			}

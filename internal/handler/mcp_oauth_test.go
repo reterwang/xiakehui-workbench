@@ -24,6 +24,32 @@ import (
 
 const mcpOAuthTestTenant = uint64(7)
 
+func TestSharedMCPOAuthManagementIsRefused(t *testing.T) {
+	env := newMCPOAuthTestEnv(t)
+	env.service.Shared = true
+	for _, action := range []struct {
+		name, body string
+		handler    gin.HandlerFunc
+	}{
+		{"authorize", `{"redirect_uri":"http://localhost/callback"}`, env.handler.AuthorizeURL},
+		{"assertion", `{"assertion":"test-assertion"}`, env.handler.AssertionGrant},
+		{"status", "", env.handler.Status},
+		{"revoke", "", env.handler.Revoke},
+	} {
+		t.Run(action.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			ctx := types.WithPrincipal(context.Background(), types.Principal{Type: types.PrincipalWebUser, ID: "member"})
+			c.Set(types.TenantIDContextKey.String(), mcpOAuthTestTenant)
+			c.Params = gin.Params{{Key: "id", Value: env.service.ID}}
+			c.Request = httptest.NewRequest("POST", "/", strings.NewReader(action.body)).WithContext(ctx)
+			action.handler(c)
+			require.NotEmpty(t, c.Errors)
+			require.Contains(t, c.Errors.String(), "来源管理者")
+		})
+	}
+}
+
 type mcpOAuthTestRepo struct {
 	interfaces.MCPOAuthRepository
 	mu      sync.Mutex

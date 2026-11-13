@@ -91,7 +91,7 @@ func RegisterSkillRoutes(r *gin.RouterGroup, skillHandler *handler.SkillHandler,
 	catalogWrite := g.apiKeyGroup(r.Group("/skills/catalog"), apiKeyFullAccess())
 	{
 		catalogWrite.POST("", g.Admin(), skillHandler.RegisterCatalog)
-		catalogWrite.POST("/:id/install", g.SystemAdmin(), g.InfrastructureScope(), skillHandler.InstallCatalog)
+		catalogWrite.POST("/:id/install", g.SystemAdmin(), skillHandler.InstallCatalog)
 		catalogWrite.GET("/:id/files", g.Admin(), skillHandler.ListCatalogFiles)
 		catalogWrite.GET("/:id/files/content", g.Admin(), skillHandler.GetCatalogFile)
 		catalogWrite.DELETE("/:id", g.Admin(), skillHandler.DeleteCatalog)
@@ -172,6 +172,9 @@ func RegisterOrganizationRoutes(r *gin.RouterGroup, orgHandler *handler.Organiza
 		orgs.GET("/:id/shares", g.Viewer(), orgHandler.ListOrgShares)
 		// List agents shared to this organization — Viewer+
 		orgs.GET("/:id/agent-shares", g.Viewer(), orgHandler.ListOrgAgentShares)
+		orgs.GET("/:id/tool-shares", g.Viewer(), orgHandler.ListOrgToolShares)
+		orgs.POST("/:id/tool-shares", g.Admin(), orgHandler.CreateToolShare)
+		orgs.DELETE("/:id/tool-shares/:share_id", g.Admin(), orgHandler.RemoveToolShare)
 		// List all knowledge bases in this organization (including mine) for list-page space view — Viewer+.
 		// Discovery is read-only, so a scoped key with `retrieve` may use it;
 		// the handler narrows rows to the key's KB allow-list.

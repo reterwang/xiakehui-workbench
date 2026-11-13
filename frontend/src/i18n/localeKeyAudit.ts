@@ -15,6 +15,7 @@ import {
 } from './auditActionRegistry.ts'
 import { AUDIT_ACTION_LOCALE_DEFAULTS, getAuditActionLocaleDefault } from './auditActionLocaleDefaults.ts'
 import { writeLocaleModule } from './localeSerialize.ts'
+import { toolShareMessages } from './toolShare.ts'
 
 import enUS from './locales/en-US.ts'
 import jaJP from './locales/ja-JP.ts'
@@ -24,12 +25,12 @@ import zhCN from './locales/zh-CN.ts'
 import zhTW from './locales/zh-TW.ts'
 
 export const LOCALE_BUNDLES = {
-  'en-US': enUS,
-  'zh-CN': zhCN,
-  'zh-TW': zhTW,
-  'ko-KR': koKR,
-  'ja-JP': jaJP,
-  'ru-RU': ruRU,
+  'en-US': { ...enUS, toolShare: toolShareMessages.en },
+  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh },
+  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh },
+  'ko-KR': { ...koKR, toolShare: toolShareMessages.en },
+  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en },
+  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en },
 } as const
 
 export type LocaleName = keyof typeof LOCALE_BUNDLES

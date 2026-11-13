@@ -738,6 +738,10 @@
         </div>
       </div>
 
+      <SharedToolsPanel v-if="visible && orgId && !isCreateMode" v-show="currentSection === 'sharedSkills'"
+        :organization-id="orgId" kind="skill" :can-contribute="canShareTools" @count="sharedSkillsCount = $event" />
+      <SharedToolsPanel v-if="visible && orgId && !isCreateMode" v-show="currentSection === 'sharedMcp'"
+        :organization-id="orgId" kind="mcp" :can-contribute="canShareTools" @count="sharedMcpCount = $event" />
     </div>
 
     <template #footer>
@@ -772,6 +776,7 @@ import {
 import { useOrganizationStore } from '@/stores/organization'
 import { useAuthStore } from '@/stores/auth'
 import SpaceAvatar from '@/components/SpaceAvatar.vue'
+import SharedToolsPanel from '@/components/SharedToolsPanel.vue'
 import agentIconSrc from '@/assets/img/agent.svg'
 import agentIconActiveSrc from '@/assets/img/agent-green.svg'
 
@@ -803,6 +808,9 @@ const orgInfo = computed(() => orgStore.currentOrganization)
 const members = computed(() => orgStore.currentMembers)
 const sharedKnowledgeBases = ref<KnowledgeBaseShare[]>([])
 const sharedAgents = ref<AgentShareResponse[]>([])
+const sharedSkillsCount = ref(0)
+const sharedMcpCount = ref(0)
+const canShareTools = computed(() => orgInfo.value?.is_owner || ['admin', 'editor'].includes(orgInfo.value?.my_role || ''))
 const joinRequests = ref<JoinRequestResponse[]>([])
 const joinRequestsLoading = ref(false)
 const joinRequestSearchQuery = ref('')
@@ -959,6 +967,8 @@ const navItems = computed(() => {
       label: t('organization.settings.sharedAgents'),
       badge: sharedAgents.value.length
     })
+    items.push({ key: 'sharedSkills', badgeClass: 'nav-badge-count', showZeroBadge: true, icon: 'code', label: t('toolShare.skills'), badge: sharedSkillsCount.value })
+    items.push({ key: 'sharedMcp', badgeClass: 'nav-badge-count', showZeroBadge: true, icon: 'tools', label: t('toolShare.mcp'), badge: sharedMcpCount.value })
   }
   return items
 })
@@ -990,7 +1000,7 @@ const navGroups = computed(() => {
     {
       key: 'resources',
       label: t('organization.navGroups.resources'),
-      items: pickItems(['sharedKb', 'sharedAgents']),
+      items: pickItems(['sharedKb', 'sharedAgents', 'sharedSkills', 'sharedMcp']),
     },
   ].filter((group) => group.items.length > 0)
 })

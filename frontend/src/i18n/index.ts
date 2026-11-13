@@ -7,14 +7,15 @@ import jaJP from './locales/ja-JP.ts'
 import zhTW from './locales/zh-TW.ts'
 import { BUILT_IN_DEFAULT, resolveDefaultLocale } from './resolveDefaultLocale.ts'
 import { pluralRules } from './pluralizationRules.ts'
+import { toolShareMessages } from './toolShare.ts'
 
 const messages = {
-  'zh-CN': zhCN,
-  'zh-TW': zhTW,
-  'en-US': enUS,
-  'ru-RU': ruRU,
-  'ko-KR': koKR,
-  'ja-JP': jaJP
+  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh },
+  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh },
+  'en-US': { ...enUS, toolShare: toolShareMessages.en },
+  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en },
+  'ko-KR': { ...koKR, toolShare: toolShareMessages.en },
+  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en }
 }
 
 // User's explicit past choice wins; otherwise use the deployment default.

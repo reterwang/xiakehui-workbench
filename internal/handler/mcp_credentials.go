@@ -88,6 +88,10 @@ func (h *MCPCredentialsHandler) Put(c *gin.Context) {
 			c.Error(errors.NewNotFoundError("MCP service not found"))
 			return
 		}
+		if svc.Shared {
+			c.Error(errors.NewForbiddenError("共享 MCP 的凭据由来源管理者维护"))
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": dto.CredentialsResponse{
 			Fields: map[string]dto.CredentialFieldMetadata{
 				"api_key":       {Configured: svc.AuthConfig != nil && svc.AuthConfig.APIKey != ""},

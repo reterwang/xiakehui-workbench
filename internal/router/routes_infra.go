@@ -73,17 +73,17 @@ func RegisterSandboxConfigRoutes(
 		// this config boots, and the listing names what that image carries.
 		configs.GET("/:id/skills", g.SystemAdmin(), g.InfrastructureScope(), skills.List)
 		configs.POST("/:id/skills", g.SystemAdmin(), g.InfrastructureScope(), skills.Upload)
-		configs.GET("/:id/skills/:skillId", g.SystemAdmin(), g.InfrastructureScope(), skills.Get)
-		configs.GET("/:id/skills/:skillId/files", g.SystemAdmin(), g.InfrastructureScope(), skills.ListFiles)
-		configs.GET("/:id/skills/:skillId/files/content", g.SystemAdmin(), g.InfrastructureScope(), skills.GetFile)
-		configs.POST("/:id/skills/:skillId/reinstall", g.SystemAdmin(), g.InfrastructureScope(), skills.Reinstall)
-		configs.GET("/:id/skills/:skillId/guidance", g.SystemAdmin(), g.InfrastructureScope(), skills.InstallGuidance)
-		configs.POST("/:id/skills/:skillId/guidance", g.SystemAdmin(), g.InfrastructureScope(), skills.SteerInstall)
-		configs.POST("/:id/skills/:skillId/stop", g.SystemAdmin(), g.InfrastructureScope(), skills.Stop)
-		configs.PATCH("/:id/skills/:skillId", g.SystemAdmin(), g.InfrastructureScope(), skills.Patch)
-		configs.DELETE("/:id/skills/:skillId", g.SystemAdmin(), g.InfrastructureScope(), skills.Delete)
-		configs.GET("/:id/skills/:skillId/install-events", g.SystemAdmin(), g.InfrastructureScope(), skills.InstallEvents)
-		configs.GET("/:id/skills/:skillId/transcript", g.SystemAdmin(), g.InfrastructureScope(), skills.InstallTranscript)
+		configs.GET("/:id/skills/:skillId", g.SystemAdmin(), g.SkillResourceScope(), skills.Get)
+		configs.GET("/:id/skills/:skillId/files", g.SystemAdmin(), g.SkillResourceScope(), skills.ListFiles)
+		configs.GET("/:id/skills/:skillId/files/content", g.SystemAdmin(), g.SkillResourceScope(), skills.GetFile)
+		configs.POST("/:id/skills/:skillId/reinstall", g.SystemAdmin(), g.SkillResourceScope(), skills.Reinstall)
+		configs.GET("/:id/skills/:skillId/guidance", g.SystemAdmin(), g.SkillResourceScope(), skills.InstallGuidance)
+		configs.POST("/:id/skills/:skillId/guidance", g.SystemAdmin(), g.SkillResourceScope(), skills.SteerInstall)
+		configs.POST("/:id/skills/:skillId/stop", g.SystemAdmin(), g.SkillResourceScope(), skills.Stop)
+		configs.PATCH("/:id/skills/:skillId", g.SystemAdmin(), g.SkillResourceScope(), skills.Patch)
+		configs.DELETE("/:id/skills/:skillId", g.SystemAdmin(), g.SkillResourceScope(), skills.Delete)
+		configs.GET("/:id/skills/:skillId/install-events", g.SystemAdmin(), g.SkillResourceScope(), skills.InstallEvents)
+		configs.GET("/:id/skills/:skillId/transcript", g.SystemAdmin(), g.SkillResourceScope(), skills.InstallTranscript)
 	}
 }
 

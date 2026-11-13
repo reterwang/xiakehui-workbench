@@ -100,6 +100,8 @@ type TenantSkillRepository interface {
 
 type tenantSkillRepository struct{ db *gorm.DB }
 
+func (r *tenantSkillRepository) GormDB() *gorm.DB { return r.db }
+
 // NewTenantSkillRepository returns a GORM-backed implementation.
 func NewTenantSkillRepository(db *gorm.DB) TenantSkillRepository {
 	return &tenantSkillRepository{db: db}

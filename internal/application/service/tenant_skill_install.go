@@ -1664,6 +1664,16 @@ func (s *TenantSkillService) startMaintenanceSession(
 	if mgr.GetType() == sandbox.SandboxTypeDisabled {
 		return nil, nil, errors.New("sandbox execution is disabled for this workspace")
 	}
+	configTenantID := tenantID
+	if s.placer != nil {
+		cfg, err := s.configs.GetByID(ctx, tenantID, configID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("resolve sandbox config owner: %w", err)
+		}
+		if cfg != nil {
+			configTenantID = cfg.TenantID
+		}
+	}
 	sess, err := s.sessions.CreateSession(ctx, &types.Session{
 		TenantID:        tenantID,
 		UserID:          sessionUserIDFromContext(ctx),
@@ -1680,7 +1690,7 @@ func (s *TenantSkillService) startMaintenanceSession(
 	if s.placer != nil {
 		if _, err := s.placer.Place(types.WithSandboxTenantID(ctx, tenantID), sandboxalloc.PlaceRequest{
 			SessionTenantID: tenantID, SessionID: sess.ID,
-			ConfigTenantID: tenantID, ConfigID: configID, Purpose: allocation.PurposeMaintenance,
+			ConfigTenantID: configTenantID, ConfigID: configID, Purpose: allocation.PurposeMaintenance,
 		}); err != nil {
 			// The row was created for this operation only and nothing has run
 			// in it; leaving it would keep a hidden, pinned session around.
@@ -1788,7 +1798,6 @@ func (s *TenantSkillService) switchImagePointer(
 		BaseTemplateID:   effectiveBaseTemplate(cfgEntity),
 		OwnerFingerprint: builtFingerprint,
 	}
-	cfgEntity.TenantID = tenantID
 	return s.configs.Update(ctx, cfgEntity)
 }
 

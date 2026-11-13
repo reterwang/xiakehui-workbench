@@ -29,8 +29,9 @@ type userEnvResolver struct {
 	// tenantID and configID are the scope the rows came from, not whatever the
 	// context happens to hold, so a lookup cannot resolve into another
 	// workspace or another config.
-	tenantID uint64
-	configID string
+	tenantID  uint64
+	configID  string
+	authorize func(context.Context, *types.TenantSkillEntity) error
 }
 
 // NewUserEnvResolver builds the resolver for one agent run. rows are this run's
@@ -81,6 +82,11 @@ func (r *userEnvResolver) ResolveEnv(
 
 	env := map[string]string{}
 	row := r.byName[skillName]
+	if row != nil && r.authorize != nil {
+		if err := r.authorize(ctx, row); err != nil {
+			return nil, nil, err
+		}
+	}
 	if row != nil {
 		for _, declared := range row.Envs {
 			// An empty admin value means unset; injecting it would make an

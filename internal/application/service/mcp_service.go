@@ -81,7 +81,16 @@ func (s *mcpServiceService) GetMCPServiceByID(
 	}
 
 	if service == nil {
-		return nil, fmt.Errorf("MCP service not found")
+		shared, err := s.sharedMCPServices(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range shared {
+			if row.ID == id {
+				return row, nil
+			}
+		}
+		return nil, types.ErrMCPServiceNotFound
 	}
 	return service, nil
 }
@@ -96,7 +105,11 @@ func (s *mcpServiceService) ListMCPServices(ctx context.Context, tenantID uint64
 		logger.GetLogger(ctx).Errorf("Failed to list MCP services: %v", err)
 		return nil, fmt.Errorf("failed to list MCP services: %w", err)
 	}
-	return services, nil
+	shared, err := s.sharedMCPServices(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return append(services, shared...), nil
 }
 
 // ListMCPServicesByIDs retrieves multiple MCP services by IDs
@@ -115,6 +128,15 @@ func (s *mcpServiceService) ListMCPServicesByIDs(
 		return nil, fmt.Errorf("failed to list MCP services by IDs: %w", err)
 	}
 
+	shared, err := s.sharedMCPServices(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range shared {
+		if slices.Contains(ids, row.ID) {
+			services = append(services, row)
+		}
+	}
 	return services, nil
 }
 

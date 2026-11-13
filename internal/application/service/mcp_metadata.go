@@ -16,6 +16,12 @@ func metadataPrincipal(ctx context.Context, service *types.MCPService) (string, 
 	if !service.AuthConfig.IsOAuth() {
 		return "", nil
 	}
+	if service.Shared {
+		if service.SharedOAuthUserID == "" {
+			return "", types.ErrMCPOAuthPrincipalRequired
+		}
+		return (types.Principal{Type: types.PrincipalWebUser, ID: service.SharedOAuthUserID}).StorageID(), nil
+	}
 	p := types.MCPOAuthPrincipalFromContext(ctx).StorageID()
 	if p == "" {
 		return "", types.ErrMCPOAuthPrincipalRequired
@@ -36,7 +42,7 @@ func (s *mcpServiceService) loadServiceForMetadata(
 	tenant uint64,
 	id string,
 ) (*types.MCPService, string, interfaces.MCPMetadataRepository, error) {
-	service, err := s.mcpServiceRepo.GetByID(ctx, tenant, id)
+	service, err := s.GetMCPServiceByID(ctx, tenant, id)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -59,7 +65,7 @@ func (s *mcpServiceService) GetMCPMetadata(ctx context.Context, tenant uint64, i
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := repo.GetMetadata(ctx, tenant, id, principal)
+	snapshot, err := repo.GetMetadata(ctx, mcpMetadataOwner(tenant, service), id, principal)
 	if err == nil && snapshot != nil {
 		snapshot.Stale = snapshot.ConfigFingerprint != types.MCPConfigFingerprint(service)
 	}
@@ -100,6 +106,16 @@ func (s *mcpServiceService) ListMCPMetadataSummaries(
 		}
 		principal, err := metadataPrincipal(ctx, service)
 		if err != nil {
+			continue
+		}
+		if service.Shared {
+			snapshot, err := repo.GetMetadata(ctx, service.TenantID, service.ID, principal)
+			if err != nil {
+				return nil, err
+			}
+			if snapshot != nil {
+				out[service.ID] = &types.MCPMetadataSummary{ServiceID: service.ID, Principal: principal, ConfigFingerprint: snapshot.ConfigFingerprint, ToolCount: len(snapshot.Tools), SyncedAt: snapshot.SyncedAt}
+			}
 			continue
 		}
 		if row := byKey[service.ID+"\x00"+principal]; row != nil {
@@ -179,7 +195,7 @@ func (s *mcpServiceService) PersistMCPMetadata(
 		return err
 	}
 	_, err = s.commitMCPMetadata(
-		ctx, tenant, service, principal, listed, instructions, "", "", "", time.Now().UTC(),
+		ctx, mcpMetadataOwner(tenant, service), service, principal, listed, instructions, "", "", "", time.Now().UTC(),
 	)
 	return err
 }
@@ -195,6 +211,9 @@ func (s *mcpServiceService) RefreshMCPMetadata(
 	service, principal, _, err := s.loadServiceForMetadata(ctx, tenant, id)
 	if err != nil {
 		return nil, err
+	}
+	if service.Shared {
+		return nil, fmt.Errorf("共享 MCP 的连接和工具目录由来源管理者维护")
 	}
 	started := time.Now().UTC()
 	config := &mcp.ClientConfig{Service: service}

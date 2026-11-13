@@ -24,7 +24,7 @@ async function fixture(
   const calls: Array<{ id: string; data: unknown }> = []
   const errors: string[] = []
   const deletes: unknown[] = []
-  const service = reactive({ id: 'one', name: 'Logs', enabled: true, is_builtin: false })
+  const service = reactive({ id: 'one', name: 'Logs', enabled: true, is_builtin: false, shared: false })
   let pageContext: () => unknown = () => null
   const route = reactive({ path: '/platform/toolbox/mcp', query: { ...(options.query || {}) } as Record<string, string> })
   const replaced: unknown[] = []
@@ -162,6 +162,19 @@ test('viewer controls and builtin mutations cannot update services', async () =>
     assert.equal(builtin.calls.length, 0)
     assert.equal(builtin.deletes.length, 0)
   } finally { viewer.close(); builtin.close() }
+})
+
+test('shared service cannot open management, toggle or delete', async () => {
+  const f = await fixture()
+  try {
+    f.service.shared = true
+    f.vm.handleEdit(f.service, 1)
+    await f.vm.handleToggleEnabled(f.service)
+    f.vm.handleDelete(f.service)
+    assert.equal(f.vm.dialogVisible, false)
+    assert.equal(f.calls.length, 0)
+    assert.equal(f.deletes.length, 0)
+  } finally { f.close() }
 })
 
 const rows = () => [

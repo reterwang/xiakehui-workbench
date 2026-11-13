@@ -261,6 +261,12 @@ definitions:
       name:
         type: string
         x-agent: true
+      organization_name:
+        type: string
+      shared:
+        type: boolean
+      source_tenant_id:
+        type: integer
       updated_at:
         type: string
       version:
@@ -703,6 +709,10 @@ definitions:
       name:
         type: string
         x-agent: true
+      organization_name:
+        type: string
+      shared:
+        type: boolean
       stdio_config:
         $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.MCPStdioConfig'
       tenant_id:
@@ -25006,6 +25016,81 @@ paths:
       security:
       - Bearer: []
       summary: 获取组织的共享知识库列表
+      tags:
+      - 组织管理
+  /organizations/{id}/tool-shares:
+    get:
+      parameters:
+      - description: 共享空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - Bearer: []
+      - ApiKeyAuth: []
+      summary: 查看共享空间中的技能和 MCP
+      tags:
+      - 组织管理
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 共享空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'resource_type: skill/mcp, resource_id'
+        in: body
+        name: request
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - Bearer: []
+      summary: 共享技能或 MCP
+      tags:
+      - 组织管理
+  /organizations/{id}/tool-shares/{share_id}:
+    delete:
+      parameters:
+      - description: 共享空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 共享记录 ID
+        in: path
+        name: share_id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - Bearer: []
+      summary: 取消技能或 MCP 共享
       tags:
       - 组织管理
   /organizations/join:

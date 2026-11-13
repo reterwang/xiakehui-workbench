@@ -70,7 +70,8 @@
                   <span v-if="item.version" class="skill-card__type">{{ item.version }}</span>
                 </div>
                 <div class="skill-card__actions">
-                  <button type="button" class="skill-card__icon-btn" :title="$t('settings.sandbox.skillFiles')"
+                  <ToolShareButton v-if="!item.shared && shareAuth.hasRole('admin')" kind="skill" :resource-id="item.id" :name="item.name" />
+                  <button v-if="!item.shared" type="button" class="skill-card__icon-btn" :title="$t('settings.sandbox.skillFiles')"
                     :aria-label="$t('settings.sandbox.skillFiles')" @click="openCatalogFiles(item)">
                     <folder-icon size="14px" />
                   </button>
@@ -84,7 +85,10 @@
               <p v-if="item.description" class="skill-card__desc" :title="item.description">
                 {{ compactText(item.description) }}
               </p>
-              <div v-for="view in [installsView(item)]" :key="'installs'" class="skill-card__installs">
+              <p v-if="item.shared" class="skill-card__desc">{{ $t('toolShare.source') }}：{{ item.organization_name }} · {{ $t('toolShare.skillHint') }}
+                <br />{{ item.installations.map(install => install.sandbox_config_name || install.sandbox_config_id).join('、') || $t('toolShare.unavailable') }}
+              </p>
+              <div v-for="view in (item.shared ? [] : [installsView(item)])" :key="'installs'" class="skill-card__installs">
                 <span v-if="view.installs.length === 0 && !view.canAdd" class="skill-card__installs-label">
                   {{ skillText('noInstalls') }}
                 </span>
@@ -398,6 +402,8 @@ import { matchesResourceQuery } from '@/utils/resourceListSearch'
 import { SKILL_ICON } from '@/types/mention'
 import { useUIStore } from '@/stores/ui'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
+import { useAuthStore } from '@/stores/auth'
+import ToolShareButton from '@/components/ToolShareButton.vue'
 import { MAX_SKILL_BUNDLE_SIZE_BYTES, MAX_SKILL_BUNDLE_SIZE_MB } from '@/utils'
 import {
   deleteSkillCatalog,
@@ -432,6 +438,7 @@ const emit = defineEmits<{ count: [value: number] }>()
 
 const { t, te, locale } = useI18n()
 const uiStore = useUIStore()
+const shareAuth = useAuthStore()
 const deploymentCapabilities = useDeploymentCapabilitiesStore()
 const confirmDelete = useConfirmDelete()
 const hostOnly = computed(() => hostSkillsOnly(
@@ -584,7 +591,7 @@ function liveInstalls(item: SkillCatalogItem): SkillCatalogInstall[] {
 }
 
 function canDelete(item: SkillCatalogItem): boolean {
-  return liveInstalls(item).length === 0
+  return !item.shared && liveInstalls(item).length === 0
 }
 
 function targetsFor(item: SkillCatalogItem): SandboxConfigRecord[] {

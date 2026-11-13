@@ -1,6 +1,8 @@
 import { get, post, put, del } from '@/utils/request'
 
 export interface MCPService {
+  shared?: boolean
+  organization_name?: string
   id: string
   tenant_id?: number
   name: string

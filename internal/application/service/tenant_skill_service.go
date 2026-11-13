@@ -188,6 +188,15 @@ func NewTenantSkillService(
 func (s *TenantSkillService) withConfigLock(
 	ctx context.Context, tenantID uint64, configID string, fn func(context.Context) error,
 ) error {
+	if s.configs != nil && !sandbox.IsHostSkillTarget(configID) {
+		cfg, err := s.configs.GetByID(ctx, tenantID, configID)
+		if err != nil {
+			return err
+		}
+		if cfg != nil {
+			tenantID = cfg.TenantID
+		}
+	}
 	return s.withSkillLock(ctx, skillImageLockKey(tenantID, configID), fn)
 }
 

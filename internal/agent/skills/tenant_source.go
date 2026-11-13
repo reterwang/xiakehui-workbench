@@ -67,6 +67,8 @@ type TenantSkillSource struct {
 	// are available. Callers that leave install.BundleRef empty should resolve
 	// the catalog object here.
 	loadBundle func(row *types.TenantSkillEntity) ([]byte, error)
+	// Authorize is checked even for cached instructions and files.
+	Authorize func(row *types.TenantSkillEntity) error
 
 	mu sync.Mutex
 	// cache holds downloaded archives, most recently used first, keyed by
@@ -140,6 +142,11 @@ func (s *TenantSkillSource) DiscoverSkills() ([]*SkillMetadata, error) {
 	metadata := make([]*SkillMetadata, 0, len(s.order))
 	for _, name := range s.order {
 		row := s.byName[name]
+		if s.Authorize != nil {
+			if err := s.Authorize(row); err != nil {
+				return nil, err
+			}
+		}
 		basePath, err := s.skillDir(row.Name)
 		if err != nil {
 			return nil, err
@@ -279,6 +286,11 @@ func (s *TenantSkillSource) RemoteScriptPath(name, relativePath string) (string,
 
 func (s *TenantSkillSource) row(name string) (*types.TenantSkillEntity, error) {
 	if row, ok := s.byName[name]; ok {
+		if s.Authorize != nil {
+			if err := s.Authorize(row); err != nil {
+				return nil, err
+			}
+		}
 		return row, nil
 	}
 	return nil, fmt.Errorf("skill not found: %s", name)

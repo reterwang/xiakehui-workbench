@@ -104,6 +104,10 @@ func (h *MCPOAuthHandler) AuthorizeURL(c *gin.Context) {
 		c.Error(errors.NewNotFoundError("MCP service not found"))
 		return
 	}
+	if service.Shared {
+		c.Error(errors.NewForbiddenError("共享 MCP 的授权由来源管理者维护"))
+		return
+	}
 	if !service.AuthConfig.IsOAuth() {
 		c.Error(errors.NewValidationError("MCP service is not configured to use OAuth"))
 		return
@@ -186,6 +190,10 @@ func (h *MCPOAuthHandler) AssertionGrant(c *gin.Context) {
 	service, err := h.svc.GetMCPServiceByID(ctx, tenantID, serviceID)
 	if err != nil || service == nil {
 		_ = c.Error(errors.NewNotFoundError("MCP service not found"))
+		return
+	}
+	if service.Shared {
+		c.Error(errors.NewForbiddenError("共享 MCP 的授权由来源管理者维护"))
 		return
 	}
 	if !service.AuthConfig.IsOAuth() {
@@ -304,6 +312,16 @@ func (h *MCPOAuthHandler) Status(c *gin.Context) {
 		return
 	}
 
+	service, err := h.svc.GetMCPServiceByID(ctx, tenantID, serviceID)
+	if err != nil || service == nil {
+		c.Error(errors.NewNotFoundError("MCP service not found"))
+		return
+	}
+	if service.Shared {
+		c.Error(errors.NewForbiddenError("共享 MCP 的授权由来源管理者维护"))
+		return
+	}
+
 	attemptID := strings.TrimSpace(c.Query("authorization_attempt"))
 	if attemptID != "" {
 		authorized, err := h.oauth.IsAuthorizationAttemptComplete(
@@ -350,6 +368,16 @@ func (h *MCPOAuthHandler) Revoke(c *gin.Context) {
 	principal, _ := mcpOAuthPrincipalsFromContext(c)
 	if tenantID == 0 || !principal.Valid() {
 		c.Error(errors.NewUnauthorizedError("authentication required"))
+		return
+	}
+
+	service, err := h.svc.GetMCPServiceByID(ctx, tenantID, serviceID)
+	if err != nil || service == nil {
+		c.Error(errors.NewNotFoundError("MCP service not found"))
+		return
+	}
+	if service.Shared {
+		c.Error(errors.NewForbiddenError("共享 MCP 的授权由来源管理者维护"))
 		return
 	}
 

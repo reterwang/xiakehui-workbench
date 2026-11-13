@@ -1433,6 +1433,7 @@
                     <div class="skill-pick__body">
                       <div class="skill-pick__title-row">
                         <span class="skill-name" :title="skill.name">{{ skill.name }}</span>
+                        <span v-if="skill.shared" class="skill-pick__hint">{{ $t('toolShare.source') }}：{{ skill.organization_name }}</span>
                         <span
                           v-if="!skill.selectable"
                           class="skill-pick__hint"
@@ -1486,7 +1487,7 @@
                       {{ $t('settings.skills.upgrade') }}
                     </t-button>
                     <t-button
-                      v-else-if="canInstallSkills && isSkillBusy(skill)"
+                      v-else-if="canInstallSkills && !skill.shared && isSkillBusy(skill)"
                       size="small"
                       variant="text"
                       theme="primary"
@@ -2277,6 +2278,7 @@ function isSkillBusy(skill: CatalogSkillRow): boolean {
 }
 
 function canInstallSkillRow(skill: CatalogSkillRow): boolean {
+  if (skill.shared) return false
   if (!canInstallSkills.value || !hasSandboxSelected.value) return false
   return !skill.installed || skill.installStatus === 'failed'
 }
@@ -2284,7 +2286,7 @@ function canInstallSkillRow(skill: CatalogSkillRow): boolean {
 // Upgrading writes the sandbox image through the same admin-only catalog
 // install, so it is offered, and even mentioned, only to those who can run it.
 function canUpgradeSkillRow(skill: CatalogSkillRow): boolean {
-  return canInstallSkills.value && hasSandboxSelected.value && skill.upgradable
+  return !skill.shared && canInstallSkills.value && hasSandboxSelected.value && skill.upgradable
 }
 
 // Installing the catalog version over what this sandbox has is an upgrade:
@@ -2403,6 +2405,7 @@ async function syncInstalledSkills(force = false) {
 }
 
 async function installCatalogToCurrent(skill: CatalogSkillRow) {
+  if (skill.shared) return
   const configId = skillTargetId.value
   if (!configId || installingCatalogId.value) return
   installingCatalogId.value = skill.id

@@ -281,7 +281,7 @@ func (c *MCPCatalog) snapshot(ctx context.Context, id string, live bool) ([]*MCP
 			entry.store(current, nil, "disabled")
 			return nil, "disabled", fmt.Errorf("MCP service is disabled")
 		}
-		if !current.UpdatedAt.Equal(service.UpdatedAt) {
+		if !current.UpdatedAt.Equal(service.UpdatedAt) || current.SharedOAuthUserID != service.SharedOAuthUserID {
 			// Re-read the saved directory with the new service row. Do not
 			// treat a documentation edit as an upstream refresh.
 			reload = true
@@ -316,12 +316,23 @@ func (c *MCPCatalog) snapshot(ctx context.Context, id string, live bool) ([]*MCP
 
 // Listing checks policies in bulk; exact reads and calls check only their
 // target. Policies are always fresh even when the tool definitions are cached.
+func (c *MCPCatalog) policyTenant(id string) uint64 {
+	if entry := c.servers[id]; entry != nil {
+		entry.mu.Lock()
+		defer entry.mu.Unlock()
+		if entry.service.Shared {
+			return entry.service.TenantID
+		}
+	}
+	return c.tenantID
+}
+
 func (c *MCPCatalog) visibleTools(ctx context.Context, id string, tools []*MCPTool) ([]*MCPTool, error) {
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		names = append(names, tool.mcpTool.Name)
 	}
-	policies, err := approval.EnabledTools(ctx, c.gate, c.tenantID, id, names)
+	policies, err := approval.EnabledTools(ctx, c.gate, c.policyTenant(id), id, names)
 	if err != nil {
 		return nil, fmt.Errorf("MCP tool permissions are temporarily unavailable")
 	}
@@ -354,7 +365,7 @@ func (c *MCPCatalog) offeredTools(ctx context.Context, id string, tools []*MCPTo
 		ToolRisks(context.Context, uint64, string, []*types.MCPTool) (map[string]policy.Risk, error)
 	}); ok {
 		var err error
-		if risks, err = ranker.ToolRisks(ctx, c.tenantID, id, definitions); err != nil {
+		if risks, err = ranker.ToolRisks(ctx, c.policyTenant(id), id, definitions); err != nil {
 			return nil, err
 		}
 	} else {
@@ -372,7 +383,11 @@ func (c *MCPCatalog) checkEnabled(ctx context.Context, tool *MCPTool) error {
 	if c.gate == nil {
 		return nil
 	}
-	enabled, err := c.gate.IsEnabled(ctx, c.tenantID, tool.service.ID, tool.mcpTool.Name)
+	tenant := c.tenantID
+	if tool.service.Shared {
+		tenant = tool.service.TenantID
+	}
+	enabled, err := c.gate.IsEnabled(ctx, tenant, tool.service.ID, tool.mcpTool.Name)
 	if err != nil {
 		return fmt.Errorf("MCP tool permissions are temporarily unavailable")
 	}

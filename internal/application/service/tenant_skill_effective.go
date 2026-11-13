@@ -113,6 +113,11 @@ func effectiveTenantSkills(
 	}
 
 	rows, err := skills.ListSkillsByConfig(ctx, tenantID, configID)
+	if available, ok := skills.(interface {
+		ListAvailableSkillsByConfig(context.Context, uint64, string) ([]*types.TenantSkillEntity, error)
+	}); ok {
+		rows, err = available.ListAvailableSkillsByConfig(ctx, tenantID, configID)
+	}
 	if err != nil {
 		logger.Warnf(ctx, "[skill] list skills of sandbox config %s failed: %v", configID, err)
 		return builtin

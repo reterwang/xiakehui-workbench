@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/sandbox"
@@ -352,6 +353,10 @@ func (s *TenantSkillService) countRemainingSkills(
 	ctx context.Context, tenantID uint64, configID, removedSkillID string,
 ) (int, error) {
 	skills, err := s.skills.ListSkillsByConfig(ctx, tenantID, configID)
+	// A platform image can contain definitions from several source workspaces.
+	if db := repository.GormDB(s.skills); db != nil {
+		err = db.WithContext(ctx).Where("sandbox_config_id = ?", configID).Find(&skills).Error
+	}
 	if err != nil {
 		return 0, fmt.Errorf("list skills of config %s: %w", configID, err)
 	}
@@ -388,7 +393,6 @@ func (s *TenantSkillService) clearImagePointer(
 		BaseTemplateID:   effectiveBaseTemplate(cfgEntity),
 		OwnerFingerprint: skillOwnerFingerprint(cfgEntity.Config),
 	}
-	cfgEntity.TenantID = tenantID
 	return s.configs.Update(ctx, cfgEntity)
 }
 

@@ -123,7 +123,14 @@ func (r *organizationRepository) Update(ctx context.Context, org *types.Organiza
 
 // Delete soft deletes an organization
 func (r *organizationRepository) Delete(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.Organization{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if tx.Migrator().HasTable(&types.ToolShare{}) {
+			if err := tx.Where("organization_id = ?", id).Delete(&types.ToolShare{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Where("id = ?", id).Delete(&types.Organization{}).Error
+	})
 }
 
 // AddTenantMember inserts a new (org, tenant) membership row. Returns
@@ -172,17 +179,22 @@ func (r *organizationRepository) AddTenantMember(
 
 // RemoveTenantMember removes the (org, tenant) membership row.
 func (r *organizationRepository) RemoveTenantMember(ctx context.Context, orgID string, tenantID uint64) error {
-	result := r.db.WithContext(ctx).
-		Where("organization_id = ? AND tenant_id = ?", orgID, tenantID).
-		Delete(&types.OrganizationTenantMember{})
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.
+			Where("organization_id = ? AND tenant_id = ?", orgID, tenantID).
+			Delete(&types.OrganizationTenantMember{})
 
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrOrgMemberNotFound
-	}
-	return nil
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrOrgMemberNotFound
+		}
+		if tx.Migrator().HasTable(&types.ToolShare{}) {
+			return tx.Where("organization_id = ? AND source_tenant_id = ?", orgID, tenantID).Delete(&types.ToolShare{}).Error
+		}
+		return nil
+	})
 }
 
 // UpdateTenantMemberRole updates the role for a (org, tenant) membership.

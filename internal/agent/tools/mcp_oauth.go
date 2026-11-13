@@ -97,6 +97,9 @@ func getOrCreateMCPClientWithOAuthRetry(
 	mcpToolName, toolCallID string,
 ) (mcp.MCPClient, error) {
 	client, err := mcpManager.GetOrCreateClient(ctx, service)
+	if err != nil && service.Shared {
+		return nil, fmt.Errorf("共享 MCP 暂不可用，请来源管理者检查连接或重新授权")
+	}
 	if err == nil {
 		return client, nil
 	}
@@ -235,7 +238,13 @@ func emitMCPOAuthRequiredNotice(
 // message the agent (and ultimately the user) can act on.
 func oauthAwareConnectError(service *types.MCPService, err error) string {
 	if errors.Is(err, mcp.ErrToolCallOutcomeUnknown) {
+		if service.Shared {
+			return "共享 MCP 调用结果未知，请先向来源管理者核实执行结果，勿自动重试"
+		}
 		return fmt.Sprintf("MCP tool call failed: %v", err)
+	}
+	if service.Shared {
+		return "共享 MCP 连接不可用，请联系来源管理者检查连接和授权"
 	}
 	if service.AuthConfig.IsOAuth() && isAuthorizationRequired(err) {
 		return fmt.Sprintf(

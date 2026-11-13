@@ -483,6 +483,28 @@ func (g *rbacGuards) InfrastructureScope() gin.HandlerFunc {
 	}
 }
 
+// SkillResourceScope preserves ownership of catalog installations. Legacy
+// platform installations continue using the platform infrastructure scope.
+// Call only after SystemAdmin: installing code mutates the common image.
+func (g *rbacGuards) SkillResourceScope() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if g.db != nil && c.Param("skillId") != "" {
+			var count int64
+			err := g.db.WithContext(c.Request.Context()).Model(&types.TenantSkillEntity{}).
+				Where("id = ? AND sandbox_config_id = ? AND tenant_id = ?", c.Param("skillId"), c.Param("id"), c.GetUint64(types.TenantIDContextKey.String())).Count(&count).Error
+			if err != nil {
+				c.AbortWithStatus(http.StatusInternalServerError)
+				return
+			}
+			if count == 1 {
+				c.Next()
+				return
+			}
+		}
+		g.InfrastructureScope()(c)
+	}
+}
+
 func (g *rbacGuards) SystemAdmin() gin.HandlerFunc {
 	return middleware.RequireSystemAdmin(g.cfg)
 }

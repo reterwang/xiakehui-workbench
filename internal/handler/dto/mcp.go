@@ -22,6 +22,8 @@ import (
 // only a boolean per credential field so the frontend can render a
 // "configured / not configured" badge without an additional round-trip.
 type MCPServiceResponse struct {
+	Shared            bool                     `json:"shared,omitempty"`
+	OrganizationName  string                   `json:"organization_name,omitempty"`
 	UsageInstructions string                   `json:"usage_instructions"`
 	ID                string                   `json:"id" extensions:"x-agent=mcp_service_id"`
 	TenantID          uint64                   `json:"tenant_id"`
@@ -88,6 +90,8 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 	}
 	includeDetail := CanViewIntegrationSecrets(ctx)
 	resp := &MCPServiceResponse{
+		Shared:            svc.Shared,
+		OrganizationName:  svc.SharedOrganizationName,
 		ID:                svc.ID,
 		TenantID:          svc.TenantID,
 		Name:              svc.Name,
@@ -125,7 +129,7 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 		}
 		resp.AuthConfig = auth
 	}
-	if svc.IsBuiltin {
+	if svc.IsBuiltin || svc.Shared {
 		// Builtin services are shared across tenants — strip everything that
 		// could leak how this tenant configured the underlying provider.
 		resp.URL = nil
@@ -133,6 +137,7 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 		resp.EnvVars = nil
 		resp.StdioConfig = nil
 		resp.AuthConfig = nil
+		resp.AdvancedConfig = nil
 	} else {
 		resp.Credentials = map[string]CredentialFieldMetadata{
 			"api_key":       {Configured: svc.AuthConfig != nil && svc.AuthConfig.APIKey != ""},

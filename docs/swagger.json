@@ -15425,6 +15425,126 @@
                 }
             }
         },
+        "/organizations/{id}/tool-shares": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织管理"
+                ],
+                "summary": "查看共享空间中的技能和 MCP",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "共享空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织管理"
+                ],
+                "summary": "共享技能或 MCP",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "共享空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "resource_type: skill/mcp, resource_id",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/organizations/{id}/tool-shares/{share_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "tags": [
+                    "组织管理"
+                ],
+                "summary": "取消技能或 MCP 共享",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "共享空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "共享记录 ID",
+                        "name": "share_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/organizations/join": {
             "post": {
                 "security": [
@@ -24547,6 +24667,15 @@
                     "type": "string",
                     "x-agent": true
                 },
+                "organization_name": {
+                    "type": "string"
+                },
+                "shared": {
+                    "type": "boolean"
+                },
+                "source_tenant_id": {
+                    "type": "integer"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -25160,6 +25289,12 @@
                 "name": {
                     "type": "string",
                     "x-agent": true
+                },
+                "organization_name": {
+                    "type": "string"
+                },
+                "shared": {
+                    "type": "boolean"
                 },
                 "stdio_config": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.MCPStdioConfig"
