@@ -1891,6 +1891,7 @@ import AssistantActionButton from '@/components/assistant/AssistantActionButton.
 import {
   createAgent,
   updateAgent,
+  updatePlatformBuiltinAgent,
   listIMChannels,
   type CustomAgent,
   type PlaceholderDefinition,
@@ -1988,6 +1989,7 @@ const props = defineProps<{
   // wired here yet (the modal has 3000+ lines of form inputs); instead
   // we just remove the only mutation surface — the footer button.
   readOnly?: boolean;
+  platformBuiltin?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -5035,6 +5037,7 @@ const hasPlaceholder = (text: string | undefined, placeholder: string): boolean 
 };
 
 const handleSave = async () => {
+  if (props.readOnly) return;
   // 验证必填项（内置智能体不验证名称和系统提示词）
   if (!isBuiltinAgent.value) {
     if (!formData.value.name || !formData.value.name.trim()) {
@@ -5137,7 +5140,7 @@ const handleSave = async () => {
       notifyAllowedToolsWarnings(result?.allowed_tools_warnings);
       emit('success', created);
     } else {
-      const updated: any = await updateAgent(formData.value.id, payload);
+      const updated: any = await (props.platformBuiltin ? updatePlatformBuiltinAgent : updateAgent)(formData.value.id, payload);
       MessagePlugin.success(t('agent.messages.updated'));
       emit('success');
       handleClose();

@@ -71,6 +71,9 @@ func NewCustomAgentService(
 
 // CreateAgent creates a new custom agent
 func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.CustomAgent) (*types.CustomAgent, error) {
+	if types.IsPlatformBuiltinAgent(agent.ID) {
+		return nil, ErrCannotModifyBuiltin
+	}
 	// Validate required fields
 	if strings.TrimSpace(agent.Name) == "" {
 		return nil, ErrAgentNameRequired
@@ -146,9 +149,13 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 			// Found in database, overlay locale-specific name/description/avatar
 			agent.EnsureDefaults()
 			types.ApplyBuiltinAgentLocalization(ctx, agent)
+			s.filterPlatformBuiltinKnowledge(ctx, agent)
 			return agent, nil
 		}
 		// Not in database, return default built-in agent from registry (i18n-aware)
+		if !errors.Is(err, repository.ErrCustomAgentNotFound) {
+			return nil, err
+		}
 		if builtinAgent := types.GetBuiltinAgentWithContext(ctx, id, tenantID); builtinAgent != nil {
 			return builtinAgent, nil
 		}
@@ -218,6 +225,17 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 
 	// Add built-in agents in order
 	for _, builtinID := range builtinIDs {
+		if types.IsPlatformBuiltinAgent(builtinID) {
+			if !types.IsBuiltinAgentID(builtinID) {
+				continue
+			}
+			agent, err := s.GetAgentByID(ctx, builtinID)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, agent)
+			continue
+		}
 		if builtinInDB[builtinID] {
 			// Use customized config from database
 			for _, agent := range allAgents {
@@ -267,6 +285,9 @@ func (s *customAgentService) UpdateAgent(
 
 	// Handle built-in agents specially using registry
 	if types.IsBuiltinAgentID(agent.ID) {
+		if types.IsPlatformBuiltinAgent(agent.ID) && !canEditPlatformBuiltin(ctx) {
+			return nil, ErrCannotModifyBuiltin
+		}
 		return s.updateBuiltinAgent(ctx, agent, tenantID)
 	}
 

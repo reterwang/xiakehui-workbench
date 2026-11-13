@@ -11,9 +11,11 @@
       <t-tab-panel value="sessions" label="用户会话" />
       <t-tab-panel value="models" label="全局模型" />
       <t-tab-panel value="defaults" label="默认模型" />
+      <t-tab-panel value="builtin-agents" label="内置智能体" />
     </t-tabs>
     <ModelSettings v-if="tab === 'models'" />
     <DefaultSettings v-else-if="tab === 'defaults'" />
+    <PlatformBuiltinAgents v-else-if="tab === 'builtin-agents'" />
     <template v-else>
       <div class="platform-toolbar">
         <t-select v-model="tenant" placeholder="全部空间" clearable filterable :options="tenantOptions" :loading="tenantLoading" @change="resetList" />
@@ -79,6 +81,7 @@ import { useRoleLabel } from '@/composables/useRoleLabel'
 import { navigateAfterTenantSwitch, persistLastActiveTenantPreference, stashTenantSwitchToast } from '@/utils/tenantSwitch'
 import ModelSettings from '../settings/ModelSettings.vue'
 import DefaultSettings from '../settings/DefaultSettings.vue'
+import PlatformBuiltinAgents from './PlatformBuiltinAgents.vue'
 import TenantMembers from '../settings/TenantMembers.vue'
 import KnowledgeBaseEditorModal from '../knowledge/KnowledgeBaseEditorModal.vue'
 import AgentEditorModal from '../agent/AgentEditorModal.vue'
@@ -108,7 +111,7 @@ const columns = computed(() => [
 ])
 let listRequest = 0, messageRequest = 0
 async function load() {
-  if (['models', 'defaults'].includes(tab.value)) return
+  if (['models', 'defaults', 'builtin-agents'].includes(tab.value)) { ++listRequest; loading.value = false; return }
   const request = ++listRequest
   loading.value = true; error.value = ''
   try {

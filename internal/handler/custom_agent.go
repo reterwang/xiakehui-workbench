@@ -649,6 +649,12 @@ func (h *CustomAgentHandler) validateAgentSkillNames(
 // PUT and PATCH.
 func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req UpdateAgentRequest) {
 	ctx := c.Request.Context()
+	if types.IsPlatformBuiltinAgent(id) {
+		if !types.CanManagePlatformBuiltinAgents(ctx) {
+			_ = c.Error(errors.NewForbiddenError("仅系统管理员可修改全局内置智能体"))
+			return
+		}
+	}
 	if err := authorizeAgentKnowledgeScope(ctx, req.Config); err != nil {
 		c.Error(err)
 		return

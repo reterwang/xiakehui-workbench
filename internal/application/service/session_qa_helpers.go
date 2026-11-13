@@ -152,6 +152,11 @@ func (s *sessionService) resolveChatModelID(
 	if req.SharedAgentReadOnly {
 		summaryModelID = ""
 	}
+	// A stale client can still send its former workspace model selection.
+	// Platform agents always use the administrator's current model binding.
+	if customAgent != nil && types.IsPlatformBuiltinAgent(customAgent.ID) {
+		summaryModelID = ""
+	}
 
 	if customAgent != nil {
 		configuredAgentModelID = strings.TrimSpace(customAgent.Config.ModelID)

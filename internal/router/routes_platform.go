@@ -25,6 +25,8 @@ func RegisterPlatformManagementRoutes(r *gin.RouterGroup, p RouterParams, g *rba
 	admin.GET("/tenants", h.Tenants)
 	admin.GET("/resources/:kind", h.Resources)
 	admin.GET("/sessions", h.Sessions)
+	admin.GET("/builtin-agents", h.BuiltinAgents)
+	admin.PUT("/builtin-agents/:id", h.BuiltinAgentScope, p.CustomAgentHandler.UpdateAgent)
 	r.GET("/models/defaults", g.Viewer(), h.Defaults)
 	admin.GET("/model-defaults", h.Defaults)
 	admin.PUT("/model-defaults", h.UpdateDefaults)

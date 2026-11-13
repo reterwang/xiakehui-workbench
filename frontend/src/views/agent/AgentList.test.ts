@@ -4,7 +4,7 @@ import * as vue from 'vue'
 import * as sorting from '../../utils/resourceSorting.ts'
 import { change, fixture, flush } from '../../test-utils/vueFixture.ts'
 
-function setup(t: TestContext) {
+function setup(t: TestContext, isSystemAdmin = false) {
   const f = fixture(t)
   const fetchAgentsForList = t.mock.fn(async (_params: unknown, _force: boolean) => ({
     data: [{ id: 'agent', name: 'Updated agent' }], disabled_own_agent_ids: [],
@@ -13,7 +13,7 @@ function setup(t: TestContext) {
     'vue-router': { useRoute: () => ({ query: {} }), useRouter: () => ({}) },
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
     'tdesign-vue-next': { MessagePlugin: {} },
-    '@/stores/auth': { useAuthStore: () => ({ hasRole: () => true }) },
+    '@/stores/auth': { useAuthStore: () => ({ hasRole: () => true, isSystemAdmin }) },
     '@/stores/ui': { useUIStore: () => ({}) },
     '@/stores/organization': { useOrganizationStore: () => ({
       sharedAgents: [], async fetchOrganizations() {}, async fetchSharedAgents() {},
@@ -33,6 +33,19 @@ function setup(t: TestContext) {
   })
   return { ...f, ...page, fetchAgentsForList }
 }
+
+test('workspace administrators cannot edit platform builtins but can still manage their independent copies', async t => {
+  const f = setup(t)
+  await flush()
+  assert.equal(f.vm.canManageAgent({ id: 'builtin-quick-answer', is_builtin: true }), false)
+  assert.equal(f.vm.canManageAgent({ id: 'copied', is_builtin: false }), true)
+})
+
+test('system administrators retain editing access to platform builtins', async t => {
+  const f = setup(t, true)
+  await flush()
+  assert.equal(f.vm.canManageAgent({ id: 'builtin-quick-answer', is_builtin: true }), true)
+})
 
 test('refreshes the mounted agent list once per burst, ignoring other areas and unmounted pages', async t => {
   const f = setup(t)

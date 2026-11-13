@@ -228,6 +228,11 @@ export function updateAgent(id: string, data: UpdateAgentRequest) {
   return put<{ data: CustomAgent; allowed_tools_warnings?: AllowedToolsWarnings }>(`/api/v1/agents/${id}`, data);
 }
 
+export function updatePlatformBuiltinAgent(id: string, data: UpdateAgentRequest) {
+  return put<{ data: CustomAgent; allowed_tools_warnings?: AllowedToolsWarnings }>(
+    `/api/v1/system/admin/platform/builtin-agents/${encodeURIComponent(id)}`, data);
+}
+
 // 删除智能体
 export function deleteAgent(id: string) {
   return del<{ success: boolean }>(`/api/v1/agents/${id}`);

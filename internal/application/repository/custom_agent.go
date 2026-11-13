@@ -24,17 +24,50 @@ func NewCustomAgentRepository(db *gorm.DB) interfaces.CustomAgentRepository {
 
 // CreateAgent creates a new custom agent
 func (r *customAgentRepository) CreateAgent(ctx context.Context, agent *types.CustomAgent) error {
+	if types.IsPlatformBuiltinAgent(agent.ID) {
+		stored := *agent
+		var err error
+		stored.TenantID, err = platformInfrastructureScope(ctx, r.db, agent.TenantID)
+		if err != nil {
+			return err
+		}
+		agent = &stored
+	}
 	return SaveResourceModels(r.db.WithContext(ctx), agent, nil, func(tx *gorm.DB) error { return tx.Create(agent).Error })
 }
 
 // GetAgentByID gets an agent by id and tenant
 func (r *customAgentRepository) GetAgentByID(ctx context.Context, id string, tenantID uint64) (*types.CustomAgent, error) {
+	callerTenantID := tenantID
+	if types.IsPlatformBuiltinAgent(id) {
+		var err error
+		tenantID, err = platformInfrastructureScope(ctx, r.db, tenantID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var agent types.CustomAgent
 	if err := r.db.WithContext(ctx).Where("id = ? AND tenant_id = ?", id, tenantID).First(&agent).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if types.IsPlatformBuiltinAgent(id) && r.db.Migrator().HasTable(&PlatformInfrastructure{}) {
+				defaults := types.GetBuiltinAgent(id, callerTenantID)
+				if defaults != nil {
+					models, modelErr := NewModelRepository(r.db).List(ctx, tenantID, "", "")
+					if modelErr != nil {
+						return nil, modelErr
+					}
+					types.PinAgentModels(defaults, models)
+					return defaults, nil
+				}
+			}
 			return nil, ErrCustomAgentNotFound
 		}
 		return nil, err
+	}
+	// Configuration ownership never becomes execution authority. A global
+	// agent executes as its actual caller, not as the administrator's tenant.
+	if types.IsPlatformBuiltinAgent(id) {
+		agent.TenantID = callerTenantID
 	}
 	return &agent, nil
 }
@@ -53,8 +86,20 @@ func (r *customAgentRepository) ListAgentsByTenantID(ctx context.Context, tenant
 
 // UpdateAgent updates an agent
 func (r *customAgentRepository) UpdateAgent(ctx context.Context, agent *types.CustomAgent) error {
+	if types.IsPlatformBuiltinAgent(agent.ID) {
+		stored := *agent
+		var err error
+		stored.TenantID, err = platformInfrastructureScope(ctx, r.db, agent.TenantID)
+		if err != nil {
+			return err
+		}
+		agent = &stored
+	}
 	var previous types.CustomAgent
 	if err := r.db.WithContext(ctx).First(&previous, "id = ? AND tenant_id = ?", agent.ID, agent.TenantID).Error; err != nil {
+		if types.IsPlatformBuiltinAgent(agent.ID) && errors.Is(err, gorm.ErrRecordNotFound) {
+			return SaveResourceModels(r.db.WithContext(ctx), agent, nil, func(tx *gorm.DB) error { return tx.Save(agent).Error })
+		}
 		return err
 	}
 	return SaveResourceModels(r.db.WithContext(ctx), agent, &previous, func(tx *gorm.DB) error { return tx.Save(agent).Error })

@@ -1304,6 +1304,7 @@ const handleEdit = (agent: AgentWithUI) => {
 // mutation; this gate just hides buttons the user has no authority
 // to use.
 function canManageAgent(agent: AgentWithUI): boolean {
+  if (agent.is_builtin) return authStore.isSystemAdmin
   const userId = authStore.user?.id || ''
   const creatorId = (agent as any).created_by || ''
   // A creator demoted to Viewer no longer manages it (access.CreatorRoleFloor).

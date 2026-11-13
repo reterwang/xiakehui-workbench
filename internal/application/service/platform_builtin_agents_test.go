@@ -1,0 +1,150 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/stretchr/testify/require"
+)
+
+type platformBuiltinRepo struct {
+	interfaces.CustomAgentRepository
+	global *types.CustomAgent
+	copied *types.CustomAgent
+	err    error
+}
+
+func (r *platformBuiltinRepo) GetAgentByID(_ context.Context, _ string, tenantID uint64) (*types.CustomAgent, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	b, _ := json.Marshal(r.global)
+	var a types.CustomAgent
+	_ = json.Unmarshal(b, &a)
+	a.TenantID = tenantID
+	return &a, nil
+}
+func (r *platformBuiltinRepo) ListAgentsByTenantID(context.Context, uint64) ([]*types.CustomAgent, error) {
+	return []*types.CustomAgent{{ID: types.BuiltinQuickAnswerID, Config: types.CustomAgentConfig{ModelID: "obsolete"}}}, nil
+}
+func (r *platformBuiltinRepo) UpdateAgent(_ context.Context, a *types.CustomAgent) error {
+	r.global = a
+	return nil
+}
+func (r *platformBuiltinRepo) CreateAgent(_ context.Context, a *types.CustomAgent) error {
+	r.copied = a
+	return nil
+}
+
+func platformBuiltinContext(admin bool, principal string) context.Context {
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(20))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, "user")
+	ctx = context.WithValue(ctx, types.SystemAdminContextKey, admin)
+	return types.WithPrincipal(ctx, types.Principal{Type: principal, ID: "user"})
+}
+
+func TestPlatformBuiltinUpdateRequiresHumanSystemAdmin(t *testing.T) {
+	require.NoError(t, types.LoadBuiltinAgentsConfig("../../../config"))
+	for _, tc := range []struct {
+		name      string
+		admin     bool
+		principal string
+		allowed   bool
+	}{
+		{"普通用户", false, types.PrincipalWebUser, false},
+		{"机器超管", true, types.PrincipalAPIPlatform, false},
+		{"缺少身份", true, "", false},
+		{"系统管理员", true, types.PrincipalWebUser, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &platformBuiltinRepo{global: types.GetBuiltinAgent(types.BuiltinQuickAnswerID, 10)}
+			svc := &customAgentService{repo: repo}
+			_, err := svc.UpdateAgent(platformBuiltinContext(tc.admin, tc.principal), &types.CustomAgent{ID: types.BuiltinQuickAnswerID, Config: types.CustomAgentConfig{ModelID: "global"}}, nil)
+			if tc.allowed {
+				require.NoError(t, err)
+				require.Equal(t, "global", repo.global.Config.ModelID)
+			} else {
+				require.ErrorIs(t, err, ErrCannotModifyBuiltin)
+			}
+		})
+	}
+}
+
+func TestPlatformBuiltinCopyRemainsIndependentAndListIgnoresLegacy(t *testing.T) {
+	require.NoError(t, types.LoadBuiltinAgentsConfig("../../../config"))
+	repo := &platformBuiltinRepo{global: types.GetBuiltinAgent(types.BuiltinQuickAnswerID, 10)}
+	repo.global.Config.ModelID = "global-v1"
+	svc := &customAgentService{repo: repo}
+	ctx := platformBuiltinContext(false, types.PrincipalWebUser)
+	copy, err := svc.CopyAgent(ctx, repo.global.ID)
+	require.NoError(t, err)
+	require.False(t, copy.IsBuiltin)
+	require.NotEqual(t, repo.global.ID, copy.ID)
+	require.EqualValues(t, 20, copy.TenantID)
+	require.Equal(t, "user", copy.CreatedBy)
+	repo.global.Config.ModelID = "global-v2"
+	require.Equal(t, "global-v1", copy.Config.ModelID)
+	agents, err := svc.ListAgents(ctx)
+	require.NoError(t, err)
+	for _, agent := range agents {
+		if types.IsPlatformBuiltinAgent(agent.ID) {
+			require.Equal(t, "global-v2", agent.Config.ModelID)
+		}
+	}
+	repo.err = errors.New("database unavailable")
+	_, err = svc.GetAgentByID(ctx, types.BuiltinQuickAnswerID)
+	require.ErrorContains(t, err, "database unavailable", "不能在数据库异常时悄悄退回旧设置")
+	repo.err = repository.ErrCustomAgentNotFound
+	_, err = svc.CreateAgent(ctx, &types.CustomAgent{ID: types.BuiltinQuickAnswerID, Name: "forged"})
+	require.ErrorIs(t, err, ErrCannotModifyBuiltin)
+}
+
+func TestPlatformBuiltinKnowledgeScopeUsesCallerAndCurrentSharing(t *testing.T) {
+	require.NoError(t, types.LoadBuiltinAgentsConfig("../../../config"))
+	repo := &platformBuiltinRepo{global: types.GetBuiltinAgent(types.BuiltinQuickAnswerID, 10)}
+	repo.global.Config.KBSelectionMode = "selected"
+	repo.global.Config.KnowledgeBases = []string{"own", "shared", "private", "missing"}
+	shares := &suggestionKBShareService{allowed: map[string]bool{"shared": true}}
+	svc := &customAgentService{repo: repo, kbShareService: shares, kbService: &suggestionKBService{kbs: map[string]*types.KnowledgeBase{
+		"own": {ID: "own", TenantID: 20}, "shared": {ID: "shared", TenantID: 10}, "private": {ID: "private", TenantID: 10},
+	}}}
+	ctx := platformBuiltinContext(false, types.PrincipalWebUser)
+	a, err := svc.GetAgentByID(ctx, repo.global.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"own", "shared"}, a.Config.KnowledgeBases)
+	require.Len(t, repo.global.Config.KnowledgeBases, 4, "权限投影不能改写全局原始配置")
+	shares.allowed["shared"] = false
+	a, err = svc.GetAgentByID(ctx, repo.global.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"own"}, a.Config.KnowledgeBases)
+	admin, err := svc.GetAgentByID(platformBuiltinContext(true, types.PrincipalWebUser), repo.global.ID)
+	require.NoError(t, err)
+	require.Len(t, admin.Config.KnowledgeBases, 4, "管理编辑仍显示完整配置")
+	svc.kbService = nil
+	a, err = svc.GetAgentByID(ctx, repo.global.ID)
+	require.NoError(t, err)
+	require.Empty(t, a.Config.KnowledgeBases)
+	require.Equal(t, "selected", a.Config.KBSelectionMode, "无权限时不能退化成全部知识库")
+}
+
+func TestPlatformBuiltinModelIgnoresStaleClientOverride(t *testing.T) {
+	svc := &sessionService{modelService: &stubModelService{modelsByID: map[string]*types.Model{
+		"global": {ID: "global", Type: types.ModelTypeKnowledgeQA},
+		"old":    {ID: "old", Type: types.ModelTypeKnowledgeQA},
+	}}}
+	req := &types.QARequest{SummaryModelID: "old", CustomAgent: &types.CustomAgent{
+		ID: types.BuiltinQuickAnswerID, Config: types.CustomAgentConfig{ModelID: "global"},
+	}}
+	id, _, err := svc.resolveChatModelID(platformBuiltinContext(false, types.PrincipalWebUser), req, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "global", id)
+	req.CustomAgent.ID = "independent-copy"
+	id, _, err = svc.resolveChatModelID(platformBuiltinContext(false, types.PrincipalWebUser), req, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "old", id, "复制品保留原有独立模型选择规则")
+}
