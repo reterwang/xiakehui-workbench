@@ -1,7 +1,7 @@
 <template>
   <SettingsModalShell :visible="visible"
     :title="editorMode === 'create' ? $t('agent.editor.createTitle') : $t('agent.editor.editTitle')"
-    v-model="currentSection" :nav-groups="navGroups" :loading="editorInitializing" :z-index="1000"
+    v-model="currentSection" :nav-groups="navGroups" :loading="editorInitializing" :z-index="platformBuiltin ? 1200 : 1000"
     nav-guide="agent-editor-sidebar" nav-item-guide-prefix="agent-editor-nav" @close="modalShell.requestClose">
     <div ref="contentWrapperRef" class="content-wrapper" :class="{ 'content-wrapper--prompts': currentSection === 'prompts' }">
       <!-- 基础设置 -->
