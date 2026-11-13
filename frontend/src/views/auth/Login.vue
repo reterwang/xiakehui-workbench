@@ -95,11 +95,6 @@
       </svg>
     </div>
 
-    <!-- Logo - Top Left -->
-    <a href="https://github.com/Tencent/WeKnora" target="_blank" class="header-logo" :title="$t('common.github')">
-      <img src="@/assets/img/weknora.png" alt="WeKnora" class="logo-image" />
-    </a>
-
     <!-- Header Links - Top Right -->
     <div class="header-links">
       <a href="https://weknora.weixin.qq.com" target="_blank" class="header-link" :title="$t('common.website')">
@@ -1171,19 +1166,6 @@ onMounted(async () => {
   z-index: 2;
 }
 
-.header-logo {
-  position: fixed;
-  top: 32px;
-  left: 50px;
-  z-index: 100;
-  cursor: pointer;
-
-  .logo-image {
-    width: 120px;
-    height: auto;
-  }
-}
-
 .header-links {
   position: fixed;
   top: 28px;
@@ -1626,15 +1608,6 @@ onMounted(async () => {
     font-size: var(--app-text-2xl);
   }
 
-  .header-logo {
-    top: 26px;
-    left: 40px;
-
-    .logo-image {
-      width: 100px;
-    }
-  }
-
   .header-links {
     top: 22px;
     right: 22px;
@@ -1674,15 +1647,6 @@ onMounted(async () => {
 
   .showcase-content {
     max-width: 100%;
-  }
-
-  .header-logo {
-    top: 22px;
-    left: 30px;
-
-    .logo-image {
-      width: 80px;
-    }
   }
 
   .showcase-subtitle {
@@ -1735,15 +1699,6 @@ onMounted(async () => {
 
   .showcase-section {
     padding: 32px 20px;
-  }
-
-  .header-logo {
-    top: 18px;
-    left: 20px;
-
-    .logo-image {
-      width: 70px;
-    }
   }
 
   .showcase-subtitle {
@@ -1812,10 +1767,6 @@ html[theme-mode="dark"] {
 
   .connection-line {
     stroke: rgba(255, 255, 255, 0.25);
-  }
-
-  .header-logo .logo-image {
-    filter: invert(1) hue-rotate(180deg) brightness(1.1);
   }
 
   .header-link {

@@ -1,12 +1,8 @@
 <template>
     <div class="aside_box" :class="{ 'aside_box--collapsed': uiStore.sidebarCollapsed, 'aside_box--resizing': uiStore.sidebarResizing }">
-        <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
-        <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
-            <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <img class="logo" src="@/assets/img/weknora.png" alt="">
-                <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
-            </div>
-            <div class="logo_actions">
+        <!-- 展开时：助手、搜索和折叠按钮 -->
+        <div class="sidebar-header" v-if="!uiStore.sidebarCollapsed">
+            <div class="sidebar-header-actions">
                 <t-tooltip v-if="assistantStore.entry === 'sidebar'" :content="assistantName" placement="bottom">
                     <AssistantButton data-guide="assistant-entry" icon-only :icon-size="18" :label="assistantName"
                         :active="assistantStore.visible" @click="assistantStore.toggle()" />
@@ -63,7 +59,7 @@
 
         <!-- 上半部分：新对话吸顶 + 知识库/智能体/共享空间/历史会话随滚动一起滚走 -->
         <div class="menu_top" ref="scrollContainer" @scroll="handleScroll">
-            <!-- 全局搜索入口：点击打开命令面板（⌘K）。展开态移至顶部 logo_row 的图标按钮；
+            <!-- 全局搜索入口：点击打开命令面板（⌘K）。展开态移至顶部 sidebar-header 的图标按钮；
                  折叠态在此处保留为图标项 + 深色 tooltip。 -->
             <div class="menu_box menu_box--cmdk" v-if="uiStore.sidebarCollapsed">
                 <t-tooltip placement="right">
@@ -394,7 +390,6 @@ const hasAnySession = computed(() =>
 type MenuItem = { title: string; icon: string; path: string; childrenPath?: string; children?: any[] };
 const { menuArr, visibleMenuArr } = storeToRefs(usemenuStore);
 let activeSubmenu = ref<string>('');
-const isLiteEdition = ref(false);
 
 // 批量管理状态
 const batchMode = ref(false)
@@ -1076,10 +1071,8 @@ onMounted(async () => {
 
     window.addEventListener(SESSION_MUTATION_EVENT, handleSessionMutation);
 
-    isLiteEdition.value = authStore.isLiteMode
     editorResources.ensureSystemInfo().then(() => {
         if (editorResources.systemInfo?.edition === 'lite') {
-            isLiteEdition.value = true
             authStore.setLiteMode(true)
         }
     }).catch(() => { })
@@ -1271,7 +1264,7 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 </script>
 <style lang="less" scoped>
 .aside_box {
-    // 侧栏水平栅格：图标列与文案列统一对齐（Logo / 菜单 / 会话分组 / 会话行）
+    // 侧栏水平栅格：图标列与文案列统一对齐（菜单 / 会话分组 / 会话行）
     --sidebar-inset-x: 10px;
     --sidebar-icon-size: 18px;
     --sidebar-channel-icon: 14px;
@@ -1348,11 +1341,10 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         }
     }
 
-    .logo_row {
+    .sidebar-header {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        // 保留侧栏顶部留白，让 Logo 和操作按钮与窗口顶边保持舒适间距
+        justify-content: flex-end;
         height: 39px;
         margin: 0 0 4px;
         flex-shrink: 0;
@@ -1375,30 +1367,6 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         &:hover {
             background: var(--td-bg-color-container-hover);
             color: var(--td-text-color-primary);
-        }
-    }
-
-    .logo_box {
-        display: flex;
-        align-items: center;
-        flex: 1;
-        min-width: 0;
-        overflow: hidden;
-
-        .logo {
-            width: 108px;
-            height: auto;
-        }
-
-        .lite-badge {
-            margin-left: 2px;
-            align-self: flex-start;
-            margin-top: 2px;
-            font-size: 9px;
-            font-weight: 600;
-            color: var(--td-text-color-placeholder);
-            user-select: none;
-            white-space: nowrap;
         }
     }
 
@@ -1826,8 +1794,8 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     user-select: none;
 }
 
-// 顶部 logo_row 右侧的图标按钮组（搜索 + 折叠），与折叠按钮风格一致
-.logo_actions {
+// 顶部 sidebar-header 右侧的图标按钮组（搜索 + 折叠），与折叠按钮风格一致
+.sidebar-header-actions {
     display: flex;
     align-items: center;
     gap: 2px;
@@ -2002,11 +1970,6 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 }
 </style>
 <style lang="less">
-// Dark mode: invert dark logo to light
-html[theme-mode="dark"] .aside_box .logo_box .logo {
-    filter: invert(1) hue-rotate(180deg);
-}
-
 // Dark mode: 滚动条在深色背景下需要更亮的颜色才看得见
 html[theme-mode="dark"] .aside_box .menu_top:hover {
     scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
