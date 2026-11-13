@@ -1,7 +1,14 @@
 <template>
     <div class="aside_box" :class="{ 'aside_box--collapsed': uiStore.sidebarCollapsed, 'aside_box--resizing': uiStore.sidebarResizing }">
-        <!-- 展开时：助手、搜索和折叠按钮 -->
+        <!-- 展开时：品牌标识与助手、搜索和折叠按钮 -->
         <div class="sidebar-header" v-if="!uiStore.sidebarCollapsed">
+            <RouterLink class="sidebar-brand" :class="{ 'sidebar-brand--compact': uiStore.sidebarWidth < 250 }"
+                to="/platform/knowledge-bases" aria-label="侠客汇知识平台" title="侠客汇知识平台">
+                <img class="sidebar-brand-mark" src="@/assets/img/xkhub-mark.svg" alt="" width="28" height="28">
+                <span class="sidebar-brand-name" aria-hidden="true">
+                    <strong>侠客汇</strong><span>知识平台</span>
+                </span>
+            </RouterLink>
             <div class="sidebar-header-actions">
                 <t-tooltip v-if="assistantStore.entry === 'sidebar'" :content="assistantName" placement="bottom">
                     <AssistantButton data-guide="assistant-entry" icon-only :icon-size="18" :label="assistantName"
@@ -1344,11 +1351,66 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     .sidebar-header {
         display: flex;
         align-items: center;
-        justify-content: flex-end;
+        justify-content: space-between;
+        gap: 6px;
         height: 39px;
         margin: 0 0 4px;
         flex-shrink: 0;
         padding: 0 2px 0 var(--sidebar-inset-x);
+    }
+
+    .sidebar-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        color: var(--td-text-color-primary);
+        text-decoration: none;
+        border-radius: var(--app-radius-xs);
+
+        &:focus-visible {
+            outline: 2px solid var(--td-brand-color);
+            outline-offset: 3px;
+        }
+    }
+
+    .sidebar-brand-mark {
+        display: block;
+        width: 28px;
+        height: 28px;
+        flex-shrink: 0;
+    }
+
+    .sidebar-brand-name {
+        display: flex;
+        align-items: baseline;
+        gap: 2px;
+        font-family: var(--app-font-family);
+        white-space: nowrap;
+        line-height: 1;
+
+        strong {
+            font-size: 18px;
+            font-weight: 700;
+            letter-spacing: -0.025em;
+        }
+
+        > span {
+            font-size: 12px;
+            font-weight: 400;
+        }
+    }
+
+    .sidebar-brand--compact .sidebar-brand-name {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+
+        > span {
+            font-size: 10px;
+            letter-spacing: 0.14em;
+            color: var(--td-text-color-secondary);
+        }
     }
 
     .sidebar-toggle {
