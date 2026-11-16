@@ -93,6 +93,18 @@ func TestSharedMCPUsesSourceCredentialsAndRevokesAccess(t *testing.T) {
 	require.Error(t, svc.DeleteMCPService(ctx, 2, "mcp"))
 	_, err = svc.UpdateMCPCredentials(ctx, 2, "mcp", nil, ptrShared("replacement"), nil)
 	require.Error(t, err)
+	// Platform defaults keep using the same source credentials even when the
+	// source workspace does not participate in the receiving shared space.
+	require.NoError(t, db.AutoMigrate(&repository.PlatformToolSource{}))
+	require.NoError(t, db.Create(&repository.PlatformToolSource{ID: 1, TenantID: 1}).Error)
+	require.NoError(t, db.Model(grant).Update("is_platform_default", true).Error)
+	require.NoError(t, repository.NewOrganizationRepository(db).RemoveTenantMember(ctx, "space", 1))
+	row, err = svc.GetMCPServiceByID(ctx, 2, "mcp")
+	require.NoError(t, err)
+	client, err = manager.GetOrCreateClient(ctx, row)
+	require.NoError(t, err)
+	_, err = client.CallTool(ctx, "echo", map[string]any{})
+	require.NoError(t, err)
 	require.NoError(t, db.Model(&types.MCPService{}).Where("id = ?", "mcp").Update("enabled", false).Error)
 	row, err = svc.GetMCPServiceByID(ctx, 2, "mcp")
 	require.NoError(t, err)

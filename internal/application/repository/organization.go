@@ -37,7 +37,15 @@ func NewOrganizationRepository(db *gorm.DB) interfaces.OrganizationRepository {
 
 // Create creates a new organization
 func (r *organizationRepository) Create(ctx context.Context, org *types.Organization) error {
-	return r.db.WithContext(ctx).Create(org).Error
+	return createWithPlatformToolShares(ctx, r.db, 0, func(tx *gorm.DB, source uint64) error {
+		if err := tx.Create(org).Error; err != nil {
+			return err
+		}
+		if source == 0 {
+			return nil
+		}
+		return sharePlatformCatalog(tx, source, org.ID)
+	})
 }
 
 // GetByID gets an organization by ID
@@ -191,7 +199,7 @@ func (r *organizationRepository) RemoveTenantMember(ctx context.Context, orgID s
 			return ErrOrgMemberNotFound
 		}
 		if tx.Migrator().HasTable(&types.ToolShare{}) {
-			return tx.Where("organization_id = ? AND source_tenant_id = ?", orgID, tenantID).Delete(&types.ToolShare{}).Error
+			return tx.Where("organization_id = ? AND source_tenant_id = ? AND is_platform_default = ?", orgID, tenantID, false).Delete(&types.ToolShare{}).Error
 		}
 		return nil
 	})

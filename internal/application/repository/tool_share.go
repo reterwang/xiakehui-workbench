@@ -7,15 +7,19 @@ import (
 	"gorm.io/gorm"
 )
 
-// AccessibleToolShares checks both memberships on every read. Leaving an
-// organization invalidates grants even when old share rows remain in storage.
+// AccessibleToolShares checks live recipient membership on every read. Only
+// pinned platform defaults may be used without source membership.
 func AccessibleToolShares(ctx context.Context, db *gorm.DB, tenant uint64, kind string) *gorm.DB {
-	return db.WithContext(ctx).Model(&types.ToolShare{}).
+	q := db.WithContext(ctx).Model(&types.ToolShare{}).
 		Joins("JOIN organizations org ON org.id = tool_shares.organization_id AND org.deleted_at IS NULL").
-		Joins("JOIN organization_tenant_members src ON src.organization_id = org.id AND src.tenant_id = tool_shares.source_tenant_id").
+		Joins("LEFT JOIN organization_tenant_members src ON src.organization_id = org.id AND src.tenant_id = tool_shares.source_tenant_id").
 		Joins("JOIN organization_tenant_members dst ON dst.organization_id = org.id AND dst.tenant_id = ?", tenant).
 		Joins("JOIN tenants source ON source.id = tool_shares.source_tenant_id AND source.deleted_at IS NULL").
 		Where("tool_shares.resource_type = ?", kind)
+	if !db.Migrator().HasTable(&PlatformToolSource{}) {
+		return q.Where("src.tenant_id IS NOT NULL")
+	}
+	return q.Where("src.tenant_id IS NOT NULL OR (tool_shares.is_platform_default = ? AND EXISTS (SELECT 1 FROM platform_tool_sources p WHERE p.id = 1 AND p.tenant_id = tool_shares.source_tenant_id))", true)
 }
 
 func ListAccessibleToolShares(ctx context.Context, db *gorm.DB, tenant uint64, kind string) ([]types.ToolShare, error) {

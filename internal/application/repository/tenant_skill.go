@@ -409,7 +409,15 @@ func (r *tenantSkillRepository) DeleteUserEnvVarsByConfig(
 }
 
 func (r *tenantSkillRepository) CreateCatalog(ctx context.Context, e *types.TenantSkillCatalogEntity) error {
-	return r.db.WithContext(ctx).Create(e).Error
+	return createWithPlatformToolShares(ctx, r.db, e.TenantID, func(tx *gorm.DB, source uint64) error {
+		if err := tx.Create(e).Error; err != nil {
+			return err
+		}
+		if source == 0 || source != e.TenantID {
+			return nil
+		}
+		return sharePlatformTool(tx, source, types.ToolShareSkill, e.ID, "")
+	})
 }
 
 func (r *tenantSkillRepository) GetCatalog(

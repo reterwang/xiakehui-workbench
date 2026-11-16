@@ -23,7 +23,15 @@ func NewMCPServiceRepository(db *gorm.DB) interfaces.MCPServiceRepository {
 
 // Create creates a new MCP service
 func (r *mcpServiceRepository) Create(ctx context.Context, service *types.MCPService) error {
-	return r.db.WithContext(ctx).Create(service).Error
+	return createWithPlatformToolShares(ctx, r.db, service.TenantID, func(tx *gorm.DB, source uint64) error {
+		if err := tx.Create(service).Error; err != nil {
+			return err
+		}
+		if service.IsBuiltin || source == 0 || source != service.TenantID {
+			return nil
+		}
+		return sharePlatformTool(tx, source, types.ToolShareMCP, service.ID, "")
+	})
 }
 
 // GetByID retrieves an MCP service by ID and tenant ID
