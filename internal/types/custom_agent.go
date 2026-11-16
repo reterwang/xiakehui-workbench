@@ -580,6 +580,7 @@ func (a *CustomAgent) EnsureDefaults() {
 	if a == nil {
 		return
 	}
+	a.ensureBuiltinAgentIdentity()
 	if a.Config.QuestionSuggestions == nil {
 		a.Config.QuestionSuggestions = &QuestionSuggestionConfig{
 			Starters: StarterSuggestionConfig{
