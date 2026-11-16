@@ -2057,6 +2057,8 @@ export default {
       skillInstallOr: 'または',
       skillSourceFailed: 'レジストリからのスキルのインストールに失敗しました',
       skillUploadFailed: 'スキルのアップロードに失敗しました',
+      skillBundleInvalidZip: 'ZIPを読み取れません。スキルのフォルダーを再度圧縮してアップロードしてください。',
+      skillBundleMissingManifest: 'ZIPにSKILL.mdがありません。このファイルを含むスキルのフォルダーを圧縮してアップロードしてください。',
       skillBundleTooLarge: 'スキルバンドルのサイズは{size} MBを超えることはできません。',
       skillBundleTooManyFiles: 'スキルディレクトリに含められるファイルは{count}個までです。',
       skillBundleTooManyZipEntries: 'アーカイブに含められるzipエントリは{count}個までです。',
@@ -5388,6 +5390,7 @@ export default {
   error: {
     networkError: 'ネットワークエラーです。接続を確認してください',
     requestTimeout: 'リクエストがタイムアウトしました。大きなファイルや低速な回線では再試行してください',
+    unexpectedHtmlResponse: 'サーバーがエラーページを返しました（HTTP {status}）。入力やファイル形式を確認して再試行してください。解決しない場合は管理者に連絡してください。',
     invalidCredentials: 'ユーザ名またはパスワードが正しくありません',
     tokenRefreshFailed: 'トークンの更新に失敗しました',
     pleaseRelogin: '再度ログインしてください',

@@ -4316,6 +4316,7 @@ export default {
   error: {
     networkError: '네트워크 오류, 연결을 확인해 주세요',
     requestTimeout: '요청 시간이 초과되었습니다. 파일이 크거나 네트워크가 느린 경우 다시 시도해 주세요',
+    unexpectedHtmlResponse: '서버가 오류 페이지를 반환했습니다(HTTP {status}). 입력 또는 파일 형식을 확인한 후 다시 시도하세요. 문제가 계속되면 관리자에게 문의하세요.',
     invalidCredentials: '사용자 이름 또는 비밀번호가 올바르지 않습니다',
     tokenRefreshFailed: '토큰 갱신 실패',
     pleaseRelogin: '다시 로그인해 주세요',
@@ -7576,6 +7577,8 @@ export default {
       skillInstallOr: '또는',
       skillSourceFailed: '레지스트리에서 스킬을 설치하지 못했습니다',
       skillUploadFailed: 'Failed to upload the skill',
+      skillBundleInvalidZip: 'ZIP 파일을 읽을 수 없습니다. 스킬 폴더를 다시 압축하여 업로드하세요.',
+      skillBundleMissingManifest: '압축 파일에 SKILL.md가 없습니다. 해당 파일이 포함된 스킬 폴더를 압축하여 업로드하세요.',
       skillBundleTooLarge: '스킬 압축 파일은 {size} MB를 넘을 수 없습니다.',
       skillBundleTooManyFiles: '스킬 디렉터리의 파일은 {count}개를 넘을 수 없습니다.',
       skillBundleTooManyZipEntries: '압축 파일 항목은 {count}개를 넘을 수 없습니다.',

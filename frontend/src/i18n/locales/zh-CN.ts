@@ -4318,6 +4318,7 @@ export default {
   error: {
     networkError: '网络错误，请检查您的网络连接',
     requestTimeout: '请求超时，文件较大或网络较慢时请稍后重试',
+    unexpectedHtmlResponse: '服务器返回了错误页面（HTTP {status}）。请检查输入或文件格式后重试；若仍失败，请联系管理员。',
     invalidCredentials: '用户名或密码错误',
     tokenRefreshFailed: 'Token刷新失败',
     pleaseRelogin: '请重新登录',
@@ -7577,6 +7578,8 @@ export default {
       skillInstallOr: '或',
       skillSourceFailed: '从托管平台安装技能失败',
       skillUploadFailed: '技能上传失败',
+      skillBundleInvalidZip: '无法读取 ZIP 压缩包，请重新压缩技能目录后上传。',
+      skillBundleMissingManifest: '压缩包中缺少 SKILL.md，请将包含该文件的技能目录压缩后上传。',
       skillBundleTooLarge: '技能压缩包不能超过 {size} MB。',
       skillBundleTooManyFiles: '技能目录里的文件不能超过 {count} 个。',
       skillBundleTooManyZipEntries: '压缩包条目不能超过 {count} 个。',

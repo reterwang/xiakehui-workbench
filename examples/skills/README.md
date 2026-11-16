@@ -7,6 +7,8 @@
 ```
 skills/
 ├── README.md              # 本文件
+├── upload-check/          # 无脚本的最小上传测试技能
+│   └── SKILL.md
 └── pdf-processing/        # PDF 处理技能示例
     ├── SKILL.md           # 主文件（Level 2）
     ├── FORMS.md           # 补充文档（Level 3）
@@ -54,6 +56,12 @@ mkdir my-new-skill/scripts
 ## 详细文档
 
 完整文档请参阅：[Agent Skills 文档](../../website-docs/03-features/22-skills-sandbox.md)
+
+## 示例：upload-check
+
+将 `upload-check/` 目录压缩成 ZIP，在工具箱的技能管理中上传。压缩包应包含 `upload-check/SKILL.md`，也支持将 `SKILL.md` 直接放在 ZIP 根目录。
+
+该示例只包含文字指令，无脚本和额外依赖。上传成功后可以查看文件并刷新确认保存；目录登记不代表已安装或已执行。智能体使用技能仍需按部署方式安装到其所用沙箱并在智能体配置中启用。
 
 ## 示例：pdf-processing
 

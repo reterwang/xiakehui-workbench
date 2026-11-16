@@ -4316,6 +4316,7 @@ export default {
   error: {
     networkError: 'Ошибка сети, проверьте подключение',
     requestTimeout: 'Время ожидания запроса истекло. Для больших файлов или медленного соединения повторите попытку',
+    unexpectedHtmlResponse: 'Сервер вернул страницу ошибки (HTTP {status}). Проверьте данные или формат файла и повторите попытку. Если ошибка сохраняется, обратитесь к администратору.',
     invalidCredentials: 'Неверное имя пользователя или пароль',
     tokenRefreshFailed: 'Не удалось обновить токен',
     pleaseRelogin: 'Пожалуйста, войдите снова',
@@ -7576,6 +7577,8 @@ export default {
       skillInstallOr: 'или',
       skillSourceFailed: 'Не удалось установить навык из реестра',
       skillUploadFailed: 'Failed to upload the skill',
+      skillBundleInvalidZip: 'Не удалось прочитать ZIP. Снова упакуйте папку навыка и загрузите архив.',
+      skillBundleMissingManifest: 'В архиве нет SKILL.md. Упакуйте папку навыка с этим файлом и загрузите ZIP.',
       skillBundleTooLarge: 'Архив навыка не может превышать {size} МБ.',
       skillBundleTooManyFiles: 'В каталоге навыка не может быть больше {count} файлов.',
       skillBundleTooManyZipEntries: 'В архиве не может быть больше {count} записей.',

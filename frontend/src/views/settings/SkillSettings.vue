@@ -399,6 +399,7 @@ import ModelSelector from '@/components/ModelSelector.vue'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
 import { useConfigSkillInstallProgress } from '@/composables/useConfigSkillInstallProgress'
 import { matchesResourceQuery } from '@/utils/resourceListSearch'
+import { checkSkillBundle } from '@/utils/skillBundleValidation'
 import { SKILL_ICON } from '@/types/mention'
 import { useUIStore } from '@/stores/ui'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
@@ -1124,6 +1125,9 @@ async function registerThenAdvance() {
     if (pendingFile.value) {
       uploading.value = true
       uploadPercent.value = 0
+      const issue = await checkSkillBundle(pendingFile.value)
+      if (issue === 'invalidZip') throw new Error(t('settings.sandbox.skillBundleInvalidZip'))
+      if (issue === 'missingManifest') throw new Error(t('settings.sandbox.skillBundleMissingManifest'))
       const res = await registerSkillCatalogFromFile(pendingFile.value, (percent) => {
         uploadPercent.value = percent
       })

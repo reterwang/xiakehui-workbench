@@ -6,6 +6,7 @@ import i18n from '@/i18n'
 import { getApiBaseUrl } from './api-base';
 import { isSkillBundleUploadUrl } from './uploadLimit';
 import { isTimeoutError, uploadTimeoutMs } from './requestTimeouts';
+import { httpErrorMessage, isHtmlResponse } from './httpError';
 import {
   forceReloginRedirect,
   isEmbedPage,
@@ -15,6 +16,7 @@ import {
 export { forceReloginRedirect, refreshAccessTokenShared };
 
 const t = (key: string) => i18n.global.t(key)
+const htmlErrorMessage = (status: number) => i18n.global.t('error.unexpectedHtmlResponse', { status })
 
 // API基础URL
 const BASE_URL = getApiBaseUrl();
@@ -128,6 +130,9 @@ instance.interceptors.response.use(
   (response) => {
     // 根据业务状态码处理逻辑
     const { status, data } = response;
+    if (isSkillBundleUploadUrl(response.config?.url) && isHtmlResponse(data, response.headers['content-type'])) {
+      return Promise.reject(withHttpStatus({ status, success: false, message: htmlErrorMessage(status) }, status));
+    }
     if (status >= 200 && status < 300) {
       return withHttpStatus(data, status);
     } else {
@@ -162,18 +167,14 @@ instance.interceptors.response.use(
     // 公开接口（auto-setup / login / register / oidc）的 401 不走 refresh 逻辑，直接返回错误
     if ((error.response.status === 401 || error.response.status === 403) && isPublicAuthRequest(originalRequest?.url)) {
       const { status, data } = error.response;
-      const msg = typeof data === 'object'
-        ? (typeof data?.error === 'string' ? data.error : (data?.error?.message || data?.message))
-        : data;
+      const msg = httpErrorMessage(data, htmlErrorMessage(status));
       return Promise.reject(withHttpStatus({ status, message: msg || t('error.invalidCredentials') }, status));
     }
 
     // Embed 调试页/挂件：无 JWT 时直接拒绝，勿走 refresh → /login
     if (error.response.status === 401 && isEmbedPage()) {
       const { status, data } = error.response;
-      const msg = typeof data === 'object'
-        ? (typeof data?.error === 'string' ? data.error : (data?.error?.message || data?.message))
-        : data;
+      const msg = httpErrorMessage(data, htmlErrorMessage(status));
       return Promise.reject(withHttpStatus({ status, message: msg || t('error.invalidCredentials') }, status));
     }
 
@@ -212,22 +213,13 @@ instance.interceptors.response.use(
     // 将HTTP状态码一并抛出，方便上层判断401等场景
     // 后端返回格式: { success: false, error: { code, message, details } }
     // 提取 error.message 作为顶层 message，方便前端使用 error?.message 获取
-    let errorMessage: string | undefined;
-    if (typeof data === 'object') {
-      if (typeof data?.error === 'string') {
-        errorMessage = data.error;
-      } else if (data?.error?.message) {
-        errorMessage = data.error.message;
-      } else {
-        errorMessage = data?.message;
-      }
-    } else if (typeof data === 'string') {
-      errorMessage = data;
-    }
+    const errorMessage = isHtmlResponse(data, error.response.headers?.['content-type'])
+      ? htmlErrorMessage(status)
+      : httpErrorMessage(data, htmlErrorMessage(status));
     return Promise.reject(withHttpStatus({
+      ...(typeof data === 'object' ? data : {}),
       status,
       message: errorMessage,
-      ...(typeof data === 'object' ? data : {}) 
     }, status));
   }
 );

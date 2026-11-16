@@ -2057,6 +2057,8 @@ export default {
       skillInstallOr: 'or',
       skillSourceFailed: 'Failed to install the skill from the registry',
       skillUploadFailed: 'Failed to upload the skill',
+      skillBundleInvalidZip: 'Cannot read the ZIP archive. Compress the skill directory again and upload it.',
+      skillBundleMissingManifest: 'The archive is missing SKILL.md. Upload a ZIP of the skill directory containing that file.',
       skillBundleTooLarge: 'The skill bundle cannot exceed {size} MB.',
       skillBundleTooManyFiles: 'The skill directory cannot hold more than {count} files.',
       skillBundleTooManyZipEntries: 'The archive cannot have more than {count} zip entries.',
@@ -5388,6 +5390,7 @@ export default {
   error: {
     networkError: 'Network error, please check your connection',
     requestTimeout: 'Request timed out. Large files or slow connections may need another try.',
+    unexpectedHtmlResponse: 'The server returned an error page (HTTP {status}). Check the input or file format and retry. If it persists, contact your administrator.',
     invalidCredentials: 'Invalid username or password',
     tokenRefreshFailed: 'Token refresh failed',
     pleaseRelogin: 'Please log in again',
