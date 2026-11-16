@@ -7,10 +7,23 @@ export const MCP_TOKEN_PLACEHOLDER = '<YOUR_TOKEN>'
 
 /**
  * Derive the public MCP URL from the displayed API base (".../api/v1") and
- * the endpoint path ("/mcp/<id>") returned by the backend.
+ * the endpoint path ("/mcp/<id>") returned by the backend. Deployments behind
+ * browser-only SSO can supply a separate HTTP(S) origin for token-only clients.
  */
-export function buildMcpEndpointUrl(apiBaseUrl: string, endpointPath: string): string {
-  const base = (apiBaseUrl || '').trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '')
+export function buildMcpEndpointUrl(apiBaseUrl: string, endpointPath: string, mcpBaseUrl = ''): string {
+  let base = (apiBaseUrl || '').trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '')
+  if (mcpBaseUrl.trim()) {
+    try {
+      const configured = new URL(mcpBaseUrl.trim())
+      if (['http:', 'https:'].includes(configured.protocol)
+        && !configured.username && !configured.password
+        && configured.pathname === '/' && !configured.search && !configured.hash) {
+        base = configured.origin
+      }
+    } catch {
+      // Keep the API-derived address when the optional deployment origin is invalid.
+    }
+  }
   const path = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`
   return `${base}${path}`
 }

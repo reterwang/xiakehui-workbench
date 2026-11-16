@@ -25,6 +25,30 @@ test('mcpServerKey slugs the endpoint name', () => {
   assert.notEqual(mcpServerKey('知识库A', 'id-one'), mcpServerKey('知识库B', 'id-two'))
 })
 
+test('dedicated MCP origin supplies the displayed URL and every client snippet', () => {
+  const url = buildMcpEndpointUrl('https://kb.example.com/api/v1', '/mcp/endpoint-1', ' http://192.0.2.143:8081/ ')
+  assert.equal(url, 'http://192.0.2.143:8081/mcp/endpoint-1')
+  const http = JSON.parse(buildHttpClientSnippet('Docs', url, 'mcp_fixture')).mcpServers['weknora-docs']
+  const vscode = JSON.parse(buildVsCodeClientSnippet('Docs', url, 'mcp_fixture')).servers['weknora-docs']
+  const stdio = JSON.parse(buildStdioBridgeSnippet('Docs', url, 'mcp_fixture')).mcpServers['weknora-docs']
+  assert.equal(http.url, url)
+  assert.equal(vscode.url, url)
+  assert.equal(http.headers.Authorization, 'Bearer mcp_fixture')
+  assert.equal(vscode.headers.Authorization, 'Bearer mcp_fixture')
+  assert.ok(buildClaudeCodeCommand('Docs', url, 'mcp_fixture').includes(url))
+  assert.ok(stdio.args.includes(url))
+  assert.equal(stdio.env.WEKNORA_MCP_AUTH, 'Bearer mcp_fixture')
+})
+
+test('missing or invalid dedicated MCP origins preserve the current API address', () => {
+  for (const origin of ['', ' ', '/mcp', 'not-a-url', 'javascript:alert(1)', 'ftp://kb.example.com',
+    'https://user:secret@kb.example.com', 'https://kb.example.com/api',
+    'https://kb.example.com/?token=fixture', 'https://kb.example.com/#fragment']) {
+    assert.equal(buildMcpEndpointUrl('https://kb.example.com/api/v1', '/mcp/abc', origin), 'https://kb.example.com/mcp/abc')
+  }
+  assert.equal(buildMcpEndpointUrl('http://localhost:8080', 'mcp/abc', 'https://mcp.example.com'), 'https://mcp.example.com/mcp/abc')
+})
+
 test('http snippet carries url and bearer header', () => {
   const parsed = JSON.parse(buildHttpClientSnippet('Docs', 'https://h/mcp/1', 'mcp_t'))
   assert.deepEqual(parsed, {

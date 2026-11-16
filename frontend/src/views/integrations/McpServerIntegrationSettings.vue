@@ -354,7 +354,7 @@ const connectSnippets = computed(() => {
 })
 
 function endpointUrl(ep: McpEndpoint): string {
-  return buildMcpEndpointUrl(apiBaseUrlDisplay.value, ep.path)
+  return buildMcpEndpointUrl(apiBaseUrlDisplay.value, ep.path, import.meta.env.VITE_MCP_BASE_URL)
 }
 
 function scopeLabel(ep: McpEndpoint): string {
