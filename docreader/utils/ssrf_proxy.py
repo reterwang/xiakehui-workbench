@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlsplit
 
 from docreader.utils.ssrf import (
     _is_restricted_ip, _is_whitelisted, _resolve_host_ips, is_ssrf_safe_url,
+    network_access_unrestricted,
 )
 
 
@@ -30,7 +31,7 @@ async def checked_address(url: str) -> tuple[str, int]:
     ips, error = await asyncio.to_thread(_resolve_host_ips, host)
     if error or not ips:
         raise ValueError("target DNS lookup failed")
-    if not _is_whitelisted(host):
+    if not network_access_unrestricted() and not _is_whitelisted(host):
         for ip in ips:
             if _is_restricted_ip(ip):
                 raise ValueError("target resolved to a restricted address")

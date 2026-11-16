@@ -322,7 +322,7 @@ func (f *Fetcher) pinnedDialContext() func(context.Context, string, string) (net
 		if err != nil {
 			return nil, fmt.Errorf("invalid address %s: %w", address, err)
 		}
-		if utils.IsSystemProxy(address) || utils.IsSSRFWhitelisted(host) {
+		if utils.IsSystemProxy(address) || utils.NetworkHostAllowed(host) {
 			return (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, address)
 		}
 		// Whitelist-only mode refuses a non-whitelisted name before the
@@ -397,7 +397,7 @@ func (f *Fetcher) resolvePinnedTarget(ctx context.Context, rawURL string) (pinne
 	if len(ips) == 0 {
 		return pinnedTarget{}, newFetchError(ErrorDNS, true, "DNS lookup returned no addresses for %s", parsedURL.Hostname())
 	}
-	if !utils.IsSSRFWhitelisted(parsedURL.Hostname()) {
+	if !utils.NetworkHostAllowed(parsedURL.Hostname()) {
 		for _, ip := range ips {
 			if !utils.IsPublicIP(ip) {
 				return pinnedTarget{}, newFetchError(ErrorSSRFRejected, false, "host resolves to restricted IP %s", ip)
@@ -413,6 +413,9 @@ func lookupPublicDNS(ctx context.Context, host string) ([]net.IP, error) {
 
 func renderWithChromium(ctx context.Context, target pinnedTarget) (string, error) {
 	hostRule := fmt.Sprintf("MAP %s %s, MAP * ~NOTFOUND", target.Host, target.IP.String())
+	if utils.NetworkAccessUnrestricted() {
+		hostRule = ""
+	}
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("host-resolver-rules", hostRule),
 		chromedp.Flag("headless", true),

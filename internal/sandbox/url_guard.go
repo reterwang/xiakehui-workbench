@@ -96,6 +96,9 @@ func (p OutboundURLPolicy) Validate(raw string) error {
 	if host == "" {
 		return fmt.Errorf("%w: missing host", ErrUnsafeOutboundURL)
 	}
+	if utils.NetworkAccessUnrestricted() {
+		return nil
+	}
 	// Whitelist-only mode refuses a host outside the whitelist before any
 	// lookup, IP literals and the loopback opt-in included (#3378).
 	if err := utils.CheckSSRFWhitelistOnly(host); err != nil {
@@ -181,6 +184,9 @@ func (p OutboundURLPolicy) DialControl(_ string, address string, _ syscall.RawCo
 func (p OutboundURLPolicy) checkIP(ip net.IP) error {
 	if ip == nil {
 		return fmt.Errorf("%w: missing address", ErrUnsafeOutboundURL)
+	}
+	if utils.NetworkAccessUnrestricted() {
+		return nil
 	}
 	class, reason := ipclass.Classify(ip)
 	switch class {

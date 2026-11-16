@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"github.com/Tencent/WeKnora/internal/utils"
 )
 
 // NormalizeOrigin accepts an HTTP(S) origin, with an optional trailing slash.
@@ -57,6 +59,9 @@ func Allows(origin string, patterns []string) bool {
 	if err != nil {
 		return false
 	}
+	if utils.NetworkAccessUnrestricted() {
+		return true
+	}
 	u, _ := url.Parse(normalized)
 	for _, raw := range patterns {
 		pattern, err := NormalizePattern(raw)
@@ -88,6 +93,9 @@ func Allows(origin string, patterns []string) bool {
 // FrameAncestors also permits same-origin management previews. Empty or wholly
 // invalid legacy lists fail closed; invalid strings never reach the CSP header.
 func FrameAncestors(patterns []string) string {
+	if utils.NetworkAccessUnrestricted() {
+		return "frame-ancestors *"
+	}
 	sources := []string{}
 	for _, raw := range patterns {
 		pattern, err := NormalizePattern(raw)

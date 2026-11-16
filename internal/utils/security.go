@@ -758,7 +758,7 @@ func newSSRFCheckRedirect(maxRedirects int) func(*http.Request, []*http.Request)
 			return fmt.Errorf("%w: invalid scheme %s", ErrSSRFRedirectBlocked, redirectScheme)
 		}
 		redirectHost := req.URL.Hostname()
-		if redirectHost != "" && IsSSRFWhitelisted(redirectHost) {
+		if redirectHost != "" && NetworkHostAllowed(redirectHost) {
 			return nil
 		}
 		if err := validateURLForSSRFForOutbound(req.URL.String()); err != nil {
@@ -870,7 +870,7 @@ func SSRFSafeDialContext(ctx context.Context, network, addr string) (net.Conn, e
 	// ValidateURLForSSRF which skips isSSRFSafeURL for whitelisted hosts.
 	// NOTE: This intentionally relaxes DNS-rebinding protection for whitelisted
 	// hosts. Admins must ensure whitelisted domains are under their control.
-	if IsSystemProxy(addr) || IsSSRFWhitelisted(host) {
+	if IsSystemProxy(addr) || NetworkHostAllowed(host) {
 		dialer := &net.Dialer{
 			Timeout:   OutboundDialTimeout(),
 			KeepAlive: 30 * time.Second,
@@ -1230,7 +1230,7 @@ var ErrSSRFHostNotWhitelisted = errors.New("host is not in the SSRF whitelist")
 // admits everything and the usual checks apply. An IP literal is judged here
 // too: the URL layer is where "no direct IP" belongs.
 func CheckSSRFWhitelistOnly(host string) error {
-	if !SSRFWhitelistOnlyEnabled() || isSSRFWhitelistedByName(host) {
+	if NetworkAccessUnrestricted() || !SSRFWhitelistOnlyEnabled() || isSSRFWhitelistedByName(host) {
 		return nil
 	}
 	return fmt.Errorf("%w: %s (SSRF_DNS_WHITELIST_ONLY is on; add it to SSRF_WHITELIST to allow it)",
@@ -1358,7 +1358,7 @@ func ValidateURLForSSRF(rawURL string) error {
 	}
 
 	// If the host is whitelisted, skip the heavy checks.
-	if IsSSRFWhitelisted(hostname) {
+	if NetworkHostAllowed(hostname) {
 		return nil
 	}
 

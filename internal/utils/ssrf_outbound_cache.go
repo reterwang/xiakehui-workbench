@@ -36,6 +36,9 @@ func validateURLForSSRFForOutbound(rawURL string) error {
 	if rawURL == "" {
 		return nil
 	}
+	if NetworkAccessUnrestricted() {
+		return ValidateURLForSSRF(rawURL)
+	}
 
 	cacheKey, ok := outboundSSRFCacheKey(rawURL)
 	if !ok {

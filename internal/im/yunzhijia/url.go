@@ -49,6 +49,9 @@ func validateEndpointURL(rawURL, requiredScheme, allowedHostSuffix string) (*url
 	if host == "" {
 		return nil, fmt.Errorf("URL has empty host")
 	}
+	if utils.NetworkAccessUnrestricted() {
+		return u, nil
+	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host) != nil {
 		return nil, fmt.Errorf("URL host must be a DNS name")
 	}
@@ -65,6 +68,9 @@ func validateEndpointURL(rawURL, requiredScheme, allowedHostSuffix string) (*url
 }
 
 func safeDialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if utils.NetworkAccessUnrestricted() {
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("split dial address: %w", err)

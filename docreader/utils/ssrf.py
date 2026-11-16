@@ -141,6 +141,13 @@ def _whitelist_only_enabled() -> bool:
     return raw.lower() not in {"0", "f", "false"}
 
 
+def network_access_unrestricted() -> bool:
+    """Match the Go internal-deployment network switch without changing auth."""
+    return os.environ.get("WEKNORA_NETWORK_UNRESTRICTED", "").strip().lower() in {
+        "1", "t", "true",
+    }
+
+
 def _is_whitelisted(hostname: str) -> bool:
     lowered = hostname.lower()
     exact_hosts, suffix_hosts, cidr_nets = _load_whitelist()
@@ -258,6 +265,12 @@ def is_ssrf_safe_url(raw_url: str) -> Tuple[bool, str]:
         return False, "URL has no hostname"
 
     hostname_lower = hostname.lower()
+    if network_access_unrestricted():
+        try:
+            parsed.port
+        except ValueError as exc:
+            return False, f"invalid port: {exc}"
+        return True, ""
     if _is_whitelisted(hostname_lower):
         return True, ""
 
