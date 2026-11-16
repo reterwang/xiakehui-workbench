@@ -200,6 +200,24 @@ description: Extract text from PDF files
 Use scripts/extract.py to pull text out of a PDF.
 `
 
+func TestParseSkillBundleDescriptionStructuredText(t *testing.T) {
+	manifest := "---\nname: eli5\ndescription: Use /eli5 <topic> to explain a topic.\n---\nReturn an HTML artifact.\n"
+	script := "print('example')\n"
+	for _, prefix := range []string{"", "eli5/"} {
+		t.Run(prefix, func(t *testing.T) {
+			bundle, err := ParseSkillBundle(zipBundle(t, map[string]string{
+				prefix + "SKILL.md":         manifest,
+				prefix + "scripts/fetch.py": script,
+			}))
+			require.NoError(t, err)
+			require.Equal(t, "eli5", bundle.Name)
+			require.Equal(t, "Use /eli5 <topic> to explain a topic.", bundle.Description)
+			require.Equal(t, []byte(manifest), bundle.Files["SKILL.md"])
+			require.Equal(t, []byte(script), bundle.Files["scripts/fetch.py"])
+		})
+	}
+}
+
 func TestParseSkillBundle(t *testing.T) {
 	t.Run("rejects malformed zip input", func(t *testing.T) {
 		_, err := ParseSkillBundle([]byte("not a zip"))

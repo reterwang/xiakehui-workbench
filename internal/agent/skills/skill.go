@@ -106,9 +106,8 @@ func (s *Skill) Validate() error {
 	if n := utf8.RuneCountInString(s.Description); n > MaxDescriptionLength {
 		return fmt.Errorf("skill description is %d characters; maximum is %d", n, MaxDescriptionLength)
 	}
-	if xmlTagPattern.MatchString(s.Description) {
-		return errors.New("skill description cannot contain XML tags")
-	}
+	// Description is text: placeholders and JSON/XML examples are valid content.
+	// Keep identity constraints on Name and the required/length checks above.
 
 	return nil
 }
