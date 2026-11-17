@@ -71,6 +71,9 @@ func (s *WorkspaceOwnershipService) Transfer(ctx context.Context, tenantID uint6
 		if successor.ID == previousID {
 			return ErrWorkspaceOwnershipInvalid
 		}
+		if IsRootCopyUser(&successor) {
+			return ErrWorkspaceRootCopyRequired
+		}
 		repo := repository.NewTenantMemberRepository(tx)
 		member, err := repo.Get(ctx, successor.ID, tenantID)
 		if err != nil {

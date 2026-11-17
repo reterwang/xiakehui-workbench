@@ -22,6 +22,7 @@ type kbTransferGrant struct {
 	source, target, taskID, creatorID string
 	operation                         KBTransferOperation
 	create                            bool
+	rootCopyTarget                    uint64
 }
 
 // WithKBTransfer admits a pair of resources after the entry point has resolved
@@ -111,13 +112,33 @@ func RequireKBTransfer(ctx context.Context, source, target *types.KnowledgeBase,
 	if !ok || grant.caller != types.CallerFromContext(ctx) || grant.operation != operation {
 		return ErrForbidden
 	}
-	if err := validateTransferPair(source, target, grant.tenant, operation, grant.create); err != nil {
+	if grant.rootCopyTarget != 0 {
+		if operation != KBTransferClone || source == nil || target == nil ||
+			source.TenantID != grant.tenant || target.TenantID != grant.rootCopyTarget || source.ID == target.ID {
+			return ErrForbidden
+		}
+	} else if err := validateTransferPair(source, target, grant.tenant, operation, grant.create); err != nil {
 		return err
 	}
 	if grant.source != source.ID || grant.target != target.ID {
 		return ErrForbidden
 	}
 	return transferAPIScope(ctx, source.ID, target.ID, operation, grant.create)
+}
+
+// WithWorkspaceRootCopyTask is exclusively for the platform's persisted root
+// copy job. It grants one clone pair; ordinary clone/move admission stays local.
+func WithWorkspaceRootCopyTask(ctx context.Context, source, target *types.KnowledgeBase, sourceTenant, targetTenant uint64, taskID string) (context.Context, error) {
+	if taskID == "" || source == nil || target == nil || source.ID == "" || target.ID == "" ||
+		sourceTenant == 0 || targetTenant == 0 || sourceTenant == targetTenant ||
+		source.TenantID != sourceTenant || target.TenantID != targetTenant || source.ID == target.ID {
+		return ctx, ErrForbidden
+	}
+	ctx = types.WithExecutionTenant(ctx, targetTenant)
+	ctx = withTransferGrant(ctx, source, target, KBTransferClone, taskID, false, true)
+	g := ctx.Value(types.KBTransferContextKey).(kbTransferGrant)
+	g.rootCopyTarget = targetTenant
+	return context.WithValue(ctx, types.KBTransferContextKey, g), nil
 }
 
 // CloneDestination exposes only the destination already admitted by the

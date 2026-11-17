@@ -20,6 +20,7 @@ import (
 // artifacts.
 var versionedSQLiteTables = []string{
 	"memory_extraction_sessions",
+	"workspace_root_copies",
 	"task_pending_ops",
 	"task_dead_letters",
 	"system_settings",
@@ -89,7 +90,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 65
+const expectedSQLiteMigrationVersion = 66
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

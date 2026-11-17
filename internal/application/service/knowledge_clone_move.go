@@ -55,7 +55,11 @@ func copyOwnedObject(
 		return "", fmt.Errorf("buffer source image %q: %w", srcPath, err)
 	}
 
-	fileName := uuid.New().String() + imageExtForCopy(srcPath, data)
+	ext := imageExtForCopy(srcPath, data)
+	if relation == types.ResourceRelationSourceFile && filepath.Ext(srcPath) != "" {
+		ext = filepath.Ext(srcPath)
+	}
+	fileName := uuid.New().String() + ext
 	newPath, err := dstSvc.SaveBytes(ctx, data, tenantID, fileName, false)
 	if err != nil {
 		return "", fmt.Errorf("save copied image for %q: %w", srcPath, err)
@@ -282,7 +286,8 @@ func (s *knowledgeService) CloneChunk(ctx context.Context, src, dst *types.Knowl
 	// Image vectors exist only in a knowledge base that opted in to them
 	// (indexImageVector). A copy into one that did not leaves them behind, the
 	// index rows with the chunks: CopyIndices copies only mapped chunks' rows.
-	if !targetKB.IsImageVectorEnabled() {
+	rootCopy, _ := ctx.Value(rootCopyChunksKey{}).(*rootCopyChunkState)
+	if !targetKB.IsImageVectorEnabled() && rootCopy == nil {
 		sourceChunks = slices.DeleteFunc(sourceChunks, func(c *types.Chunk) bool {
 			return c.ChunkType == types.ChunkTypeImageVector
 		})
@@ -393,6 +398,9 @@ func (s *knowledgeService) CloneChunk(ctx context.Context, src, dst *types.Knowl
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
+		if rootCopy, _ := ctx.Value(rootCopyChunksKey{}).(*rootCopyChunkState); rootCopy != nil {
+			targetChunk.ID = rootCopyChunkID(dst.ID, sourceChunk.ID)
+		}
 		targetChunks = append(targetChunks, targetChunk)
 		srcTodst[sourceChunk.ID] = targetChunk.ID
 	}
@@ -417,6 +425,11 @@ func (s *knowledgeService) CloneChunk(ctx context.Context, src, dst *types.Knowl
 			targetChunk.ParentChunkID = val
 		} else {
 			targetChunk.ParentChunkID = ""
+		}
+	}
+	if rootCopy, _ := ctx.Value(rootCopyChunksKey{}).(*rootCopyChunkState); rootCopy != nil {
+		for from, to := range urlCache {
+			rootCopy.urls[from] = to
 		}
 	}
 	for chunks := range slices.Chunk(targetChunks, chunkPageSize) {

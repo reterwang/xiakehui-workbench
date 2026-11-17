@@ -10,6 +10,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWorkspaceRootCopyGrantOnlyAllowsTheExactClonePair(t *testing.T) {
+	source, target := &types.KnowledgeBase{ID: "source", TenantID: 7}, &types.KnowledgeBase{ID: "root-copy", TenantID: 8}
+	_, err := WithKBTransferTask(context.Background(), source, target, 7, KBTransferClone, "job", false)
+	require.ErrorIs(t, err, ErrForbidden)
+	ctx, err := WithWorkspaceRootCopyTask(context.Background(), source, target, 7, 8, "job")
+	require.NoError(t, err)
+	require.NoError(t, RequireKBTransfer(ctx, source, target, KBTransferClone))
+	require.ErrorIs(t, RequireKBTransfer(ctx, source, target, KBTransferMove), ErrForbidden)
+	require.ErrorIs(t, RequireKBTransfer(ctx, source, &types.KnowledgeBase{ID: "other", TenantID: 8}, KBTransferClone), ErrForbidden)
+	require.False(t, HasKBGrant(ctx, "other", 8, types.OrgRoleEditor))
+	require.False(t, HasKBGrant(ctx, "source", 7, types.OrgRoleEditor))
+	require.ErrorIs(t, RequireKBTransfer(types.WithCaller(ctx, types.Caller{UserID: "other"}), source, target, KBTransferClone), ErrForbidden)
+}
+
 func TestTransferAdmissionRequiresIndependentGrants(t *testing.T) {
 	source, target := &types.KnowledgeBase{ID: "source", TenantID: 1}, &types.KnowledgeBase{ID: "target", TenantID: 1}
 	ctx := types.WithCaller(

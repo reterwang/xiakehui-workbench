@@ -18,6 +18,13 @@ import (
 type PlatformManagementHandler struct {
 	db        *gorm.DB
 	ownership *service.WorkspaceOwnershipService
+	rootCopy  *service.WorkspaceRootCopyService
+}
+
+func NewPlatformManagementHandlerWithRootCopy(db *gorm.DB, rootCopy *service.WorkspaceRootCopyService) *PlatformManagementHandler {
+	h := NewPlatformManagementHandler(db)
+	h.rootCopy = rootCopy
+	return h
 }
 
 func NewPlatformManagementHandler(db *gorm.DB) *PlatformManagementHandler {

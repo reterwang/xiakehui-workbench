@@ -4,7 +4,7 @@ import { fixture, flush } from '../../test-utils/vueFixture'
 
 const owner = { user_id: 'a', username: '原所有者', email: 'a@example.test', role: 'owner', status: 'active' }
 const viewer = { user_id: 'b', username: '接替人', email: 'b@example.test', role: 'viewer', status: 'active' }
-const account = (id: string, username = id, is_active = true) => ({ id, username, email: `${id}@example.test`, is_active })
+const account = (id: string, username = id, is_active = true) => ({ id, username, email: `${id}@example.test`, is_active, is_system_admin: false })
 
 function setup(t: TestContext, pages = [[owner, viewer]], userPages = [[account('a'), account('b', '接替人'), account('outside', '空间外人员')]]) {
   const f = fixture(t)
@@ -22,6 +22,7 @@ function setup(t: TestContext, pages = [[owner, viewer]], userPages = [[account(
   const { vm, close } = f.component(new URL('./WorkspaceOwnershipDialog.vue', import.meta.url), {
     'tdesign-vue-next': { MessagePlugin: { success: (message: string) => events.push(['message', message]) } },
     '@/api/system': { listAllUsers: (params: any) => { userReads.push(params); return readUsers(params) } },
+    '@/utils/steerId': { makeSteerClientId: () => 'e588d5bb-c2cf-4de5-9767-aef2959cb21f' },
     '@/utils/request': {
       get: (url: string) => read(url),
       post: (url: string, data: any) => { requests.push({ url, data }); return write() },
@@ -61,6 +62,34 @@ test('ownership transfer sends one space-scoped request and succeeds only after 
   await pending
   assert.deepEqual(h.events.map(event => event[0]), ['message', 'visible', 'success'])
   assert.equal(h.vm.submitting, false)
+})
+
+test('root receives a copy and success is reported only after the copy completes', async t => {
+  const root = { ...account('root'), is_system_admin: true }
+  const h = setup(t, [[owner, { ...viewer, user_id: 'root', status: 'suspended' }]], [[account('a'), root]])
+  await flush()
+  h.vm.successorId = 'root'
+  assert.equal(h.vm.copyToRoot, true)
+  assert.equal(h.vm.canSubmit, true)
+  h.write(async () => ({ mode: 'copy_to_root', data: { id: 'job' } }))
+  h.read(async () => ({ data: { completed: 1, status: 'completed' }, total: 1 }))
+  await h.vm.submit()
+  assert.equal(h.requests[0]!.data.request_id, 'e588d5bb-c2cf-4de5-9767-aef2959cb21f')
+  assert.match(h.events[0][1], /已复制到 root.*原用户资料和编辑权限保持原样/)
+})
+
+test('a failed root copy preserves its task identity for retry and never reports a transfer', async t => {
+  const h = setup(t, [[owner]], [[account('a'), { ...account('root'), is_system_admin: true }]])
+  await flush()
+  h.vm.successorId = 'root'
+  h.write(async () => ({ mode: 'copy_to_root', data: { id: 'e588d5bb-c2cf-4de5-9767-aef2959cb21f' } }))
+  h.read(async () => ({ data: { completed: 0, status: 'failed', error: '文件存储不可用' }, total: 1 }))
+  await h.vm.submit()
+  assert.equal(h.vm.submitting, false)
+  assert.match(h.vm.error, /文件存储不可用/)
+  assert.equal(h.events.length, 0)
+  await h.vm.submit()
+  assert.equal(h.requests[0]!.data.request_id, h.requests[1]!.data.request_id)
 })
 
 test('only selected existing eligible accounts can initiate a transfer', async t => {

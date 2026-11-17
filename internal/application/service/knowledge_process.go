@@ -41,6 +41,10 @@ func (s *knowledgeService) cloneKnowledge(
 	src *types.Knowledge,
 	targetKB *types.KnowledgeBase,
 ) (err error) {
+	return s.cloneKnowledgeSnapshot(ctx, src, targetKB, false)
+}
+
+func (s *knowledgeService) cloneKnowledgeSnapshot(ctx context.Context, src *types.Knowledge, targetKB *types.KnowledgeBase, preserveState bool) (err error) {
 	sourceKB, err := knowledgeWriteKB(ctx, s.kbService, src)
 	if err != nil {
 		return err
@@ -48,7 +52,7 @@ func (s *knowledgeService) cloneKnowledge(
 	if err := access.RequireKBTransfer(ctx, sourceKB, targetKB, access.KBTransferClone); err != nil {
 		return err
 	}
-	if src.ParseStatus != types.ParseStatusCompleted {
+	if src.ParseStatus != types.ParseStatusCompleted && !preserveState {
 		return fmt.Errorf("source knowledge %s is not completed", src.ID)
 	}
 	if _, err := s.transferChunks(ctx, src, sourceKB.ID); err != nil {
@@ -85,6 +89,10 @@ func (s *knowledgeService) cloneKnowledge(
 		TargetKB:  targetKB.ID,
 		SourceID:  src.ID,
 		Phase:     "cloning",
+	}
+	if preserveState {
+		dst.SummaryStatus, dst.ProcessedAt = src.SummaryStatus, src.ProcessedAt
+		dst.LastFAQImportResult = src.LastFAQImportResult
 	}
 	if err := setTransferState(dst, state); err != nil {
 		return err
@@ -160,6 +168,13 @@ func (s *knowledgeService) cloneKnowledge(
 	}
 	dst.ParseStatus = types.ParseStatusCompleted
 	dst.EnableStatus = "enabled"
+	if preserveState {
+		dst.ParseStatus, dst.EnableStatus = src.ParseStatus, src.EnableStatus
+		dst.ErrorMessage, dst.SummaryStatus = src.ErrorMessage, src.SummaryStatus
+		if rootCopy, _ := ctx.Value(rootCopyChunksKey{}).(*rootCopyChunkState); rootCopy != nil {
+			dst.Metadata = types.JSON(rewriteContentImageURLs(string(dst.Metadata), rootCopy.urls))
+		}
+	}
 	dst.StorageSize = src.StorageSize
 	return s.repo.UpdateKnowledgeForTransfer(ctx, &before, dst)
 }
