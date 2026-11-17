@@ -30,18 +30,22 @@ func rootCopyChunkID(targetKnowledge, sourceChunk string) string {
 // This entry point is private to the persisted platform job. It deliberately
 // bypasses neither ordinary clone admission nor the source/target grants.
 func (s *knowledgeService) copyWorkspaceKnowledgeBase(ctx context.Context, db *gorm.DB, source, target *types.KnowledgeBase, taskID string) error {
-	var sourceTenant, targetTenant types.Tenant
-	if err := db.WithContext(ctx).First(&sourceTenant, source.TenantID).Error; err != nil {
-		return err
-	}
-	if err := db.WithContext(ctx).First(&targetTenant, target.TenantID).Error; err != nil {
-		return err
-	}
-	ctx, err := access.WithWorkspaceRootCopyTask(ctx, source, target, source.TenantID, target.TenantID, taskID)
+	sourceTenant, err := s.tenantRepo.GetTenantByID(ctx, source.TenantID)
 	if err != nil {
 		return err
 	}
-	ctx = context.WithValue(ctx, types.TenantInfoContextKey, &targetTenant)
+	targetTenant, err := s.tenantRepo.GetTenantByID(ctx, target.TenantID)
+	if err != nil {
+		return err
+	}
+	if sourceTenant == nil || targetTenant == nil || sourceTenant.ID != source.TenantID || targetTenant.ID != target.TenantID {
+		return access.ErrForbidden
+	}
+	ctx, err = access.WithWorkspaceRootCopyTask(ctx, source, target, source.TenantID, target.TenantID, taskID)
+	if err != nil {
+		return err
+	}
+	ctx = context.WithValue(ctx, types.TenantInfoContextKey, targetTenant)
 	copyState := &rootCopyChunkState{urls: map[string]string{}}
 	ctx = context.WithValue(ctx, rootCopyChunksKey{}, copyState)
 	source.EnsureDefaults()
@@ -66,11 +70,11 @@ func (s *knowledgeService) copyWorkspaceKnowledgeBase(ctx context.Context, db *g
 		if source.StorageBackendID != nil {
 			sourceBackendID = *source.StorageBackendID
 		}
-		backend, err := s.storageResolver.ResolveBackend(ctx, &sourceTenant, sourceBackendID, source.GetStorageProvider())
+		backend, err := s.storageResolver.ResolveBackend(ctx, sourceTenant, sourceBackendID, source.GetStorageProvider())
 		if err != nil || backend == nil {
 			return errors.New("无法解析源知识库的文件存储")
 		}
-		if _, err := s.storageResolver.ResolveBackend(ctx, &targetTenant, backend.ID, source.GetStorageProvider()); err != nil {
+		if _, err := s.storageResolver.ResolveBackend(ctx, targetTenant, backend.ID, source.GetStorageProvider()); err != nil {
 			return errors.New("root 无法访问源文件存储，请先配置平台共享存储")
 		}
 		target.StorageBackendID = &backend.ID

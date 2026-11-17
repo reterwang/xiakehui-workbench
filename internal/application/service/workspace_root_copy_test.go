@@ -118,7 +118,10 @@ func TestWorkspaceRootCopyContentIsIndependentAndRetryIsIdempotent(t *testing.T)
 	require.NoError(t, f.db.AutoMigrate(&types.KnowledgeBase{}, &types.WikiPage{}, &types.WikiFolder{}, &types.PlatformModelDefaults{}, &types.Model{}))
 	require.NoError(t, f.db.Create(&types.PlatformModelDefaults{ID: 1}).Error)
 	require.NoError(t, f.db.Create(&types.Model{ID: "model", TenantID: 8, Name: "embedding", Type: types.ModelTypeEmbedding, Enabled: true, Status: types.ModelStatusActive}).Error)
-	require.NoError(t, f.db.Create(&types.Tenant{ID: 8, Name: "root"}).Error)
+	// Raw rows can retain older per-space settings. Runtime tenant resolution
+	// overlays the platform settings (documentTenantSpy here), so admission
+	// must compare effective settings rather than these stale snapshots.
+	require.NoError(t, f.db.Create(&types.Tenant{ID: 8, Name: "root", StorageEngineConfig: &types.StorageEngineConfig{DefaultProvider: "local"}}).Error)
 	source := f.kbs.values["kb"]
 	source.Name, source.EmbeddingModelID = "来源", "model"
 	target := &types.KnowledgeBase{ID: "root-copy-kb", TenantID: 8, CreatorID: "root", Name: "来源（复制）", EmbeddingModelID: "model"}
