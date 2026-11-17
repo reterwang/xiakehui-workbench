@@ -102,14 +102,19 @@
         </article>
         <section class="setting-drawer__section">
           <h4 class="setting-drawer__section-title">{{ t('serverTools.defaultSandbox') }}</h4>
-          <div class="sandbox-pick--status">
-            <SandboxBackendBadge type="default" size="sm" />
+          <t-loading v-if="sandboxLoading" :text="t('settings.sandbox.loading')" />
+          <p v-else-if="sandboxLoadFailed" class="installer-model-hint">{{ t('settings.sandbox.loadFailed') }}</p>
+          <p v-else-if="!sandboxConfigs.length" class="installer-model-hint">{{ t('serverTools.sandboxNotConfigured') }}</p>
+          <div v-for="sandbox in sandboxConfigs" v-else :key="sandbox.id" class="sandbox-pick--status">
+            <SandboxBackendBadge :type="sandbox.sandbox_type" size="sm" />
             <div class="sandbox-pick__text">
-              <span class="sandbox-pick__name">{{ t('serverTools.defaultSandbox') }}</span>
-              <span class="sandbox-pick__meta">{{ t('serverTools.defaultSandboxHint') }}</span>
+              <span class="sandbox-pick__name">{{ sandbox.name }}</span>
+              <span class="sandbox-pick__meta">{{ t(`settings.sandbox.backends.${sandbox.sandbox_type}`) }}</span>
+              <span v-if="sandbox.description" class="sandbox-pick__meta">{{ sandbox.description }}</span>
             </div>
-            <t-tag size="small" variant="light">{{ t('serverTools.existingConfiguration') }}</t-tag>
+            <t-tag size="small" variant="light">{{ t(sandboxScriptsDisabled ? 'serverTools.disabled' : 'serverTools.existingConfiguration') }}</t-tag>
           </div>
+          <p class="installer-model-hint">{{ t('serverTools.defaultSandboxHint') }}</p>
         </section>
       </template>
     </SettingDrawer>
@@ -132,6 +137,7 @@ import { useAssistantDataChange } from '@/utils/assistantDataChange'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import SandboxBackendBadge from '@/components/settings/SandboxBackendBadge.vue'
 import { SKILL_ICON } from '@/types/mention'
+import { isNamedSandboxBackend, listSandboxConfigs, type SandboxConfigRecord } from '@/api/system'
 
 defineProps<{ initialSandboxId?: string }>()
 const emit = defineEmits<{ count: [value: number] }>()
@@ -152,6 +158,27 @@ const fileInput = ref<HTMLInputElement>()
 const filesVisible = ref(false)
 const selected = ref<SkillCatalogItem>()
 const busyIds = ref(new Set<string>())
+const sandboxConfigs = ref<Array<Pick<SandboxConfigRecord, 'id' | 'name' | 'description' | 'sandbox_type'>>>([])
+const sandboxLoading = ref(false)
+const sandboxLoadFailed = ref(false)
+const sandboxScriptsDisabled = ref(false)
+let sandboxLoadId = 0
+
+async function loadSandboxConfigs() {
+  const loadId = ++sandboxLoadId
+  sandboxLoading.value = true; sandboxLoadFailed.value = false; sandboxConfigs.value = []; sandboxScriptsDisabled.value = false
+  try {
+    const response = await listSandboxConfigs()
+    if (loadId !== sandboxLoadId) return
+    sandboxConfigs.value = (response.data || []).filter(row => isNamedSandboxBackend(row.sandbox_type))
+      .map(({ id, name, description, sandbox_type }) => ({ id, name, description, sandbox_type }))
+    sandboxScriptsDisabled.value = !!response.workspace_scripts_disabled
+  } catch {
+    if (loadId === sandboxLoadId) sandboxLoadFailed.value = true
+  } finally {
+    if (loadId === sandboxLoadId) sandboxLoading.value = false
+  }
+}
 
 async function loadCatalog() {
   try { catalog.value = (await listSkillCatalog()).data || []; emit('count', catalog.value.length) }
@@ -161,6 +188,7 @@ async function loadCatalog() {
 function openAdd() {
   if (uploading.value) return
   registeredCatalog.value = null; clearFile(); source.value = ''; addStep.value = 0; adding.value = true
+  void loadSandboxConfigs()
 }
 function skillInitial(name: string): string {
   return (Array.from((name || '').replace(/^[^\p{L}\p{N}]+/u, ''))[0] || '?').toUpperCase()
@@ -346,9 +374,10 @@ defineExpose({ openAdd })
   border-radius: var(--app-radius-lg);
   background: var(--td-bg-color-container);
   :deep(.t-tag) { flex-shrink: 0; }
+  & + & { margin-top: 8px; }
 }
 .sandbox-pick__text { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
-.sandbox-pick__name { font-size: var(--app-text-md); font-weight: 500; color: var(--td-text-color-primary); line-height: 1.3; }
+.sandbox-pick__name { font-size: var(--app-text-md); font-weight: 500; color: var(--td-text-color-primary); line-height: 1.3; overflow-wrap: anywhere; }
 .sandbox-pick__meta { font-size: var(--app-text-sm); color: var(--td-text-color-secondary); line-height: 1.5; overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .sandbox-pick--status { flex-wrap: wrap; }

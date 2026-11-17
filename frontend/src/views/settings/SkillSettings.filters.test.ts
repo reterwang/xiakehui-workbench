@@ -36,6 +36,7 @@ function item(id: string, statuses: string[] = []): SkillCatalogItem {
 async function fixture(initial: SkillCatalogItem[], host = false, options: {
   register?: () => Promise<unknown>
   issue?: string | null
+  sandboxes?: () => Promise<unknown>
 } = {}) {
   let catalog = initial
   const uploads: Array<{ kind: string; value: unknown }> = []
@@ -71,7 +72,10 @@ async function fixture(initial: SkillCatalogItem[], host = false, options: {
         return options.register ? options.register() : result
       },
     },
-    '@/api/system': { listSandboxConfigs: async () => ({ data: [] }) },
+    '@/api/system': {
+      listSandboxConfigs: async () => options.sandboxes ? options.sandboxes() : ({ data: [] }),
+      isNamedSandboxBackend: (type: string) => ['cube', 'e2b', 'docker'].includes(type),
+    },
     '@/utils/resourceListSearch': { matchesResourceQuery },
     '@/utils/toolResourceGroups': { groupToolResources },
     '@/utils/skillBundleValidation': { checkSkillBundle: async () => options.issue || null },
@@ -190,6 +194,45 @@ test('repeated actions while uploading cannot reset inputs or send a second requ
     complete({ data: { id: 'added', name: 'Added skill' } })
     await upload
     assert.equal(f.vm.addStep, 1)
+  } finally { f.close() }
+})
+
+test('confirmation reads platform sandbox metadata without binding or retaining credentials', async () => {
+  let response = { data: [
+    { id: 'platform-docker', name: 'Platform Docker', description: 'Managed runtime', sandbox_type: 'docker', config: { api_key: 'masked' } },
+    { id: 'policy', name: 'Policy', sandbox_type: 'disabled' },
+  ], workspace_scripts_disabled: false }
+  const f = await fixture([], false, { sandboxes: async () => response })
+  try {
+    f.vm.openAdd()
+    await f.vm.loadSandboxConfigs()
+    assert.deepEqual(JSON.parse(JSON.stringify(f.vm.sandboxConfigs)), [
+      { id: 'platform-docker', name: 'Platform Docker', description: 'Managed runtime', sandbox_type: 'docker' },
+    ])
+    assert.equal(f.vm.sandboxLoadFailed, false)
+    assert.equal(f.vm.sandboxScriptsDisabled, false)
+    assert.equal(f.uploads.length, 0)
+    response = { data: [response.data[0]!], workspace_scripts_disabled: true }
+    await f.vm.loadSandboxConfigs()
+    assert.equal(f.vm.sandboxScriptsDisabled, true)
+    response = { data: [], workspace_scripts_disabled: false }
+    await f.vm.loadSandboxConfigs()
+    assert.equal(f.vm.sandboxConfigs.length, 0)
+  } finally { f.close() }
+})
+
+test('sandbox read failure does not block skill upload or claim an administrator configured it', async () => {
+  const f = await fixture([], false, { sandboxes: async () => { throw new Error('Unavailable') } })
+  try {
+    f.vm.openAdd()
+    await f.vm.loadSandboxConfigs()
+    assert.equal(f.vm.sandboxLoadFailed, true)
+    assert.equal(f.vm.sandboxConfigs.length, 0)
+    f.vm.source = 'https://example.com/skill'
+    await f.vm.handleAddPrimary()
+    assert.equal(f.vm.addStep, 1)
+    assert.equal(f.uploads.length, 1)
+    assert.deepEqual(f.errors, [])
   } finally { f.close() }
 })
 
