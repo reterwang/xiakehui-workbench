@@ -5,7 +5,7 @@
       <t-alert theme="warning" :message="copyToRoot ? '将源空间内全部知识库及文档复制到 root 的个人空间，原用户保留资料和编辑权限。' : '本操作交接整个空间，影响其中全部知识库、文档和其他空间资源，并非仅当前一行知识库。'" />
       <t-loading :loading="loading">
         <t-form label-align="top" class="ownership-form" :prevent-submit-default="true">
-          <t-form-item label="原所有者">
+          <t-form-item label="当前所有者">
             <t-select v-model="previousOwner" :options="ownerOptions" placeholder="选择需要交接的所有者" :disabled="loading || submitting" />
           </t-form-item>
           <t-form-item label="接替人">

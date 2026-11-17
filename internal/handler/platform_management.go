@@ -273,6 +273,19 @@ func (h *PlatformManagementHandler) Resources(c *gin.Context) {
 	if c.Param("kind") == "members" {
 		order = "tenant_members.tenant_id ASC, tenant_members.id ASC"
 	}
+	if c.Param("kind") == "knowledge-bases" {
+		var knowledgeBases []platformKnowledgeBaseRow
+		if err := q.Select(columns + ", creator_id").Order(order).Offset((page - 1) * size).Limit(size).Find(&knowledgeBases).Error; err != nil {
+			_ = c.Error(err)
+			return
+		}
+		if err := h.populateKnowledgeBaseOwnership(c.Request.Context(), knowledgeBases); err != nil {
+			_ = c.Error(err)
+			return
+		}
+		c.JSON(200, gin.H{"data": knowledgeBases, "total": total})
+		return
+	}
 	if err := q.Select(columns).Order(order).Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		_ = c.Error(err)
 		return

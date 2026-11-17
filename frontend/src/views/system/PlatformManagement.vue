@@ -31,6 +31,16 @@
           <t-button v-if="tab === 'knowledge-bases'" variant="text" theme="primary" size="small" @click="openOwnershipTransfer(row)">空间交接</t-button>
         </template>
         <template #name="{ row }">{{ row.name || row.title || '未命名会话' }}<div v-if="row.email" class="muted">{{ row.email }}</div></template>
+        <template #ownership="{ row }">
+          <div class="ownership-info">
+            <div><span class="ownership-label">当前所有者：</span><span>{{ workspaceOwnerNames(row) }}</span></div>
+            <div><span class="ownership-label">知识库创建者：</span><span>{{ row.creator === undefined ? '暂无法获取' : ownershipUserName(row.creator) }}</span></div>
+            <t-tooltip v-if="row.last_ownership_transfer" :content="ownershipTransferDescription(row.last_ownership_transfer)">
+              <div class="ownership-transfer"><t-tag theme="primary" variant="light" size="small">已交接</t-tag><span>{{ ownershipUserName(row.last_ownership_transfer.previous_owner) }} → {{ ownershipUserName(row.last_ownership_transfer.successor) }}</span></div>
+            </t-tooltip>
+            <div v-else class="muted">{{ row.last_ownership_transfer === undefined ? '交接记录暂无法获取' : '暂无交接记录' }}</div>
+          </div>
+        </template>
         <template #owner="{ row }">{{ row.user_id || '未知归属' }}<div class="muted">{{ row.kind || '普通／渠道会话' }}{{ row.parent_session_id ? ' · 子会话' : '' }}</div></template>
         <template #role="{ row }">{{ roleNames[row.role] || row.role }}</template>
         <template #updated="{ row }">{{ row.updated_at ? new Date(row.updated_at).toLocaleString() : '—' }}</template>
@@ -106,10 +116,25 @@ const tenantName = (id: unknown) => tenants.value.find(t => String(t.id) === Str
 const columns = computed(() => [
   { colKey: 'tenant', title: '所属空间', width: 170 },
   { colKey: 'name', title: tab.value === 'sessions' ? '会话标题' : '名称', ellipsis: true },
+  ...(tab.value === 'knowledge-bases' ? [{ colKey: 'ownership', title: '归属信息', width: 300 }] : []),
   ...(tab.value === 'sessions' ? [{ colKey: 'owner', title: '所属用户／类型', width: 220 }] : []),
   ...(tab.value === 'members' ? [{ colKey: 'role', title: '角色', width: 100 }] : [{ colKey: 'updated', title: '更新时间', width: 180 }]),
   { colKey: 'operation', title: '操作', width: tab.value === 'knowledge-bases' ? 200 : 150 },
 ])
+type OwnershipUser = { id?: string; username?: string; display_name?: string }
+type OwnershipTransfer = { created_at?: string; previous_owner: OwnershipUser; successor: OwnershipUser }
+function ownershipUserName(user?: OwnershipUser | null) {
+  return user?.display_name || user?.username || user?.id || '未记录'
+}
+function workspaceOwnerNames(row: { workspace_owners?: OwnershipUser[] }) {
+  if (!Array.isArray(row.workspace_owners)) return '暂无法获取'
+  return row.workspace_owners.map(ownershipUserName).join('、') || '暂无有效所有者'
+}
+function ownershipTransferDescription(transfer: OwnershipTransfer) {
+  const date = transfer.created_at ? new Date(transfer.created_at) : null
+  const time = date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '时间未记录'
+  return `最近一次空间交接：${ownershipUserName(transfer.previous_owner)} → ${ownershipUserName(transfer.successor)}；${time}。当前归属以当前所有者为准。`
+}
 let listRequest = 0, messageRequest = 0
 async function load() {
   if (['models', 'defaults', 'builtin-agents'].includes(tab.value)) { ++listRequest; loading.value = false; return }
@@ -242,6 +267,9 @@ onMounted(async () => {
 .section-header { margin-bottom: 24px; h2 { margin: 0 0 12px; font-size: 22px; font-weight: 600; } p { color: var(--td-text-color-secondary); font-size: 14px; line-height: 1.6; } }
 .platform-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 24px 0 20px; :deep(.t-select__wrap), :deep(.t-input__wrap) { width: 220px; } }
 .muted { color: var(--td-text-color-secondary); font-size: 12px; margin-top: 4px; }
+.ownership-info { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.ownership-label { color: var(--td-text-color-secondary); }
+.ownership-transfer { display: flex; align-items: center; gap: 6px; }
 .history-message { padding: 24px 0; border-bottom: 1px solid var(--td-component-border); }
 .message-heading { display: flex; justify-content: space-between; gap: 16px; font-weight: 600; margin-bottom: 12px; span { font-size: 12px; color: var(--td-text-color-secondary); font-weight: 400; } }
 details { margin-top: 16px; summary { cursor: pointer; color: var(--td-brand-color); } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--td-bg-color-secondarycontainer); padding: 12px; border-radius: 6px; } }
