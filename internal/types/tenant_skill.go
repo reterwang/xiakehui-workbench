@@ -48,6 +48,10 @@ const SkillMaintenanceSessionMarker = "skill_maintenance:"
 // single value. The interpreter is derived from the on-image path convention at
 // execution time instead (see skills.Manager).
 type TenantSkillEntity struct {
+	// ServerStored skills read the catalog bundle and stage files per execution;
+	// they do not depend on a per-account sandbox installation.
+	ServerStored bool   `json:"-" gorm:"-"`
+	OriginalName string `json:"-" gorm:"-"`
 	// ID is the row key. It is not the directory name inside the image.
 	ID              string `gorm:"type:varchar(36);primaryKey"`
 	TenantID        uint64
@@ -231,12 +235,15 @@ func (e *TenantSkillSnapshotEntity) TableName() string { return "tenant_skill_sn
 // belong to a sandbox: installations onto a config's image are TenantSkillEntity
 // rows that point back here.
 type TenantSkillCatalogEntity struct {
-	ID           string `gorm:"type:varchar(36);primaryKey"`
-	TenantID     uint64
-	Name         string `gorm:"type:varchar(255);not null"`
-	Version      string `gorm:"type:varchar(64)"`
-	Description  string `gorm:"type:text"`
-	Instructions string `gorm:"type:text"`
+	CreatedBy        string `gorm:"type:varchar(36);not null;default:''" json:"created_by"`
+	PlatformProvided bool   `gorm:"not null;default:false" json:"platform_provided"`
+	Enabled          bool   `gorm:"not null;default:true" json:"enabled"`
+	ID               string `gorm:"type:varchar(36);primaryKey"`
+	TenantID         uint64
+	Name             string `gorm:"type:varchar(255);not null"`
+	Version          string `gorm:"type:varchar(64)"`
+	Description      string `gorm:"type:text"`
+	Instructions     string `gorm:"type:text"`
 	// BundleRef locates the one stored zip for this definition. Install rows
 	// do not own a copy: sandbox uninstall must not delete this object.
 	BundleRef    string `gorm:"type:varchar(1024)"`

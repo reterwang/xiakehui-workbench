@@ -22,6 +22,10 @@ import (
 // only a boolean per credential field so the frontend can render a
 // "configured / not configured" badge without an additional round-trip.
 type MCPServiceResponse struct {
+	ResourceGroup     string                   `json:"resource_group,omitempty"`
+	CreatedBy         string                   `json:"created_by,omitempty"`
+	PlatformProvided  bool                     `json:"platform_provided"`
+	CanManage         bool                     `json:"can_manage"`
 	Shared            bool                     `json:"shared,omitempty"`
 	OrganizationName  string                   `json:"organization_name,omitempty"`
 	UsageInstructions string                   `json:"usage_instructions"`
@@ -88,8 +92,9 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 	if svc == nil {
 		return nil
 	}
-	includeDetail := CanViewIntegrationSecrets(ctx)
+	includeDetail := svc.CanManage || CanViewIntegrationSecrets(ctx)
 	resp := &MCPServiceResponse{
+		ResourceGroup: svc.ResourceGroup, CreatedBy: svc.CreatedBy, PlatformProvided: svc.PlatformProvided, CanManage: svc.CanManage,
 		Shared:            svc.Shared,
 		OrganizationName:  svc.SharedOrganizationName,
 		ID:                svc.ID,
@@ -129,7 +134,7 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 		}
 		resp.AuthConfig = auth
 	}
-	if svc.IsBuiltin || svc.Shared {
+	if svc.IsBuiltin || (svc.Shared && !svc.CanManage) || (svc.PlatformProvided && !svc.CanManage) {
 		// Builtin services are shared across tenants — strip everything that
 		// could leak how this tenant configured the underlying provider.
 		resp.URL = nil

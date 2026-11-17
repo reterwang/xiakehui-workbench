@@ -55,6 +55,9 @@ func (m *Manager) PrepareShellEnvironment(ctx context.Context, sessionID, skillN
 	// keep their original meaning and cannot consume the setup prefix.
 	prefix := sandbox.SkillCommandPath(dir)
 	wrapped := "export PATH=" + sandbox.ShellQuote(prefix) + ":\"$PATH\"; exec /bin/bash --noprofile --norc -c " + sandbox.ShellQuote(command)
+	if _, server := m.resolveSource(skillName).(*ServerSource); server {
+		wrapped = serverDependencySetup(dir) + wrapped
+	}
 	return wrapped, runtimeEnv, nil
 }
 

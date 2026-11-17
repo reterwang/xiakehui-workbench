@@ -1,4 +1,4 @@
-import { del, get, post, postUpload } from "../../utils/request";
+import { del, get, post, patch, postUpload } from "../../utils/request";
 import type { ConfigSkillFileContent, ConfigSkillFileEntry } from "../system";
 
 // Skill信息
@@ -24,6 +24,12 @@ export interface SkillCatalogInstall {
 }
 
 export interface SkillCatalogItem {
+	resource_group?: 'builtin' | 'mine' | 'shared';
+	runtime_name?: string;
+	server_stored?: boolean;
+	enabled?: boolean;
+	created_by?: string;
+	can_manage?: boolean;
   shared?: boolean;
   source_tenant_id?: number;
   organization_name?: string;
@@ -98,6 +104,10 @@ export function installSkillCatalog(catalogId: string, sandboxConfigIds: string[
 
 export function deleteSkillCatalog(catalogId: string) {
   return del(`/api/v1/skills/catalog/${catalogId}`);
+}
+
+export function setSkillCatalogEnabled(catalogId: string, enabled: boolean) {
+  return patch(`/api/v1/skills/catalog/${catalogId}`, { enabled });
 }
 
 export function listCatalogSkillFiles(catalogId: string) {

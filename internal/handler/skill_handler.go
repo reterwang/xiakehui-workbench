@@ -62,9 +62,8 @@ type SkillInfoResponse struct {
 }
 
 // ListSkills godoc
-// @Summary      获取当前沙箱配置上可执行的 Skills
-// @Description  返回指定沙箱配置镜像内、智能体实际能调用的已安装技能（ready 且启用）。
-// @Description  不传 sandbox_config_id 时列表为空。
+// @Summary      获取当前用户可使用的 Skills
+// @Description  按内置、创建者和共享空间授权返回已启用的服务器技能，无需逐账号安装；脚本执行需要可用隔离环境。
 // @Tags         Skills
 // @Accept       json
 // @Produce      json
@@ -76,7 +75,7 @@ type SkillInfoResponse struct {
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"skill.list","risk":"read"}
-// @x-agent-hint "Lists usable skills, chosen by name. Pass sandbox_config_id from agent.get; when the agent has none, pass host (WeKnora Lite runs skills locally). An empty list means there are no usable skills there; if the agent has no sandbox, tell the user to choose one in the agent editor."
+// @x-agent-hint "Lists enabled server skills authorized for the current caller. Use the returned stable name for selection. Reading instructions needs no sandbox; executing scripts needs an available execution environment."
 // @Router       /skills [get]
 func (h *SkillHandler) ListSkills(c *gin.Context) {
 	// A shared agent runs its skills in its OWNER's workspace, on the sandbox
@@ -104,7 +103,7 @@ func (h *SkillHandler) ListSkills(c *gin.Context) {
 		allowed, anyAllowed = sharedAgentSkillScope(agent)
 	}
 
-	if configID == "" || tenantID == 0 || !anyAllowed || h.usableSkills == nil {
+	if tenantID == 0 || !anyAllowed || h.usableSkills == nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success":          true,
 			"data":             []SkillInfoResponse{},
@@ -114,6 +113,19 @@ func (h *SkillHandler) ListSkills(c *gin.Context) {
 	}
 
 	rows := h.usableSkills.ListUsableSkills(c.Request.Context(), tenantID, configID)
+	if allowed != nil {
+		matches := make(map[string]int)
+		for _, row := range rows {
+			if row != nil && row.ServerStored {
+				matches[row.OriginalName]++
+			}
+		}
+		for _, row := range rows {
+			if row != nil && row.ServerStored && allowed[row.OriginalName] && matches[row.OriginalName] == 1 {
+				allowed[row.Name] = true
+			}
+		}
+	}
 	response := make([]SkillInfoResponse, 0, len(rows))
 	for _, row := range rows {
 		if row == nil {

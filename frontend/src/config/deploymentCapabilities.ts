@@ -64,9 +64,7 @@ export const SETTINGS_SECTION_CAPABILITY: Partial<Record<string, DeploymentCapab
   vectorstore: 'settings.vectorstore',
   storage: 'settings.storage',
   sandbox: 'settings.sandbox.remote',
-  // Skills are baked into a sandbox image. Hide the catalog when the
-  // deployment has no sandbox support, same as personal skill credentials.
-  skills: 'settings.sandbox',
+  // Server skill instructions/resources are readable without a sandbox.
   // Skill credentials exist only because sandboxes do: the values are injected
   // into a skill script's process. A deployment without sandbox support has
   // nowhere to inject them, so the page would only ever show its empty state.

@@ -1377,10 +1377,7 @@
                 <t-radio-button value="selected" :disabled="!canEnableSkills">{{ $t('agent.editor.skillsSelected') }}</t-radio-button>
                 <t-radio-button value="none">{{ $t('agent.editor.skillsNone') }}</t-radio-button>
               </t-radio-group>
-              <p v-if="!hasSandboxSelected && sandboxConfigOptions.length > 1" class="desc empty-hint">
-                {{ $t('agent.editor.skillsNeedSandbox') }}
-              </p>
-              <p v-else-if="hasSandboxSelected && skillCatalog.length === 0" class="desc empty-hint">
+              <p v-if="skillCatalog.length === 0" class="desc empty-hint">
                 <span>{{ $t('agent.editor.noSkillsAvailable') }}</span>
                 <a
                   v-if="canInstallSkills"
@@ -1413,7 +1410,7 @@
                   </header>
                   <article
                     v-for="skill in group.skills"
-                    :key="skill.name"
+                    :key="skill.id"
                     class="skill-pick"
                     :class="{
                       'skill-pick--ready': skill.selectable,
@@ -1423,7 +1420,7 @@
                   >
                     <t-checkbox
                       v-if="skillsSelectionMode === 'selected'"
-                      :value="skill.name"
+                      :value="skill.runtime_name || skill.name"
                       :disabled="!skill.selectable"
                       class="skill-pick__check"
                     />
@@ -2180,9 +2177,7 @@ const skillTargetId = computed(() =>
   hostOnly.value ? HOST_SKILL_TARGET_ID : (formData.value.config.sandbox_config_id || ''),
 );
 const hasSandboxSelected = computed(() => !!skillTargetId.value);
-const canEnableSkills = computed(() =>
-  hostOnly.value || hasSandboxSelected.value || namedSandboxConfigs().length === 1,
-);
+const canEnableSkills = computed(() => true);
 const canInstallSkills = computed(() => authStore.hasRole('admin'));
 
 type CatalogSkillRow = SkillCatalogItem & {
@@ -2201,6 +2196,7 @@ type CatalogSkillRow = SkillCatalogItem & {
 const catalogSkillRows = computed<CatalogSkillRow[]>(() => {
   const sandboxId = skillTargetId.value
   return skillCatalog.value.map((item) => {
+    if (item.server_stored) return { ...item, installed: true, selectable: !!item.enabled, installStatus: item.enabled ? 'ready' : 'disabled', installEnabled: !!item.enabled, upgradable: false, installVersion: item.version || '', servedNote: '' }
     const inst = sandboxId
       ? (item.installations || []).find((row) => row.sandbox_config_id === sandboxId)
       : undefined
@@ -2219,20 +2215,10 @@ const catalogSkillRows = computed<CatalogSkillRow[]>(() => {
 
 const showCatalogSkillList = computed(() =>
   skillsSelectionMode.value !== 'none'
-  && hasSandboxSelected.value
   && catalogSkillRows.value.length > 0,
 )
 
-const skillsSelectionHint = computed(() => {
-  if (hostOnly.value) {
-    if (skillsSelectionMode.value === 'all') return t('agent.editor.hostSkillsAllListHint')
-    if (skillsSelectionMode.value === 'selected') return t('agent.editor.hostSelectSkillsDesc')
-    return t('agent.editor.hostSkillsSelectionDesc')
-  }
-  if (skillsSelectionMode.value === 'all') return t('agent.editor.skillsAllListHint')
-  if (skillsSelectionMode.value === 'selected') return t('agent.editor.selectSkillsDesc')
-  return t('agent.editor.skillsSelectionDesc')
-})
+const skillsSelectionHint = computed(() => t('serverTools.selectionHint'))
 
 const catalogSkillGroups = computed(() => {
   const ready = catalogSkillRows.value.filter((skill) => skill.selectable)
@@ -2256,6 +2242,7 @@ const catalogSkillGroups = computed(() => {
 })
 
 function skillStatusHint(skill: CatalogSkillRow): string {
+  if (skill.server_stored) return t('serverTools.disabled')
   if (!skill.installed) return t('agent.editor.skillNotInstalled')
   if (skill.installStatus === 'installing') return t('settings.sandbox.skillStatusInstalling')
   if (skill.installStatus === 'failed') return t('settings.sandbox.skillStatusFailed')
@@ -2278,6 +2265,7 @@ function isSkillBusy(skill: CatalogSkillRow): boolean {
 }
 
 function canInstallSkillRow(skill: CatalogSkillRow): boolean {
+  if (skill.server_stored) return false
   if (skill.shared) return false
   if (!canInstallSkills.value || !hasSandboxSelected.value) return false
   return !skill.installed || skill.installStatus === 'failed'
@@ -2286,7 +2274,7 @@ function canInstallSkillRow(skill: CatalogSkillRow): boolean {
 // Upgrading writes the sandbox image through the same admin-only catalog
 // install, so it is offered, and even mentioned, only to those who can run it.
 function canUpgradeSkillRow(skill: CatalogSkillRow): boolean {
-  return !skill.shared && canInstallSkills.value && hasSandboxSelected.value && skill.upgradable
+  return !skill.server_stored && !skill.shared && canInstallSkills.value && hasSandboxSelected.value && skill.upgradable
 }
 
 // Installing the catalog version over what this sandbox has is an upgrade:

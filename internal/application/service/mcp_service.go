@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"maps"
 	"slices"
 	"time"
@@ -53,6 +55,8 @@ func (s *mcpServiceService) CreateMCPService(ctx context.Context, service *types
 	// Set timestamps
 	service.CreatedAt = time.Now()
 	service.UpdatedAt = time.Now()
+	service.CreatedBy = repository.ToolUserID(ctx)
+	service.PlatformProvided = service.CreatedBy != "" && types.IsSystemAdminFromContext(ctx)
 
 	if err := s.mcpServiceRepo.Create(ctx, service); err != nil {
 		logger.GetLogger(ctx).Errorf("Failed to create MCP service: %v", err)
@@ -154,6 +158,10 @@ func (s *mcpServiceService) UpdateMCPService(
 	if existing == nil {
 		return fmt.Errorf("MCP service not found")
 	}
+	if !repository.CanManageTool(ctx, existing.CreatedBy, existing.PlatformProvided) {
+		return apperrors.NewForbiddenError("无权维护此 MCP 服务")
+	}
+	service.TenantID = existing.TenantID
 
 	// Builtin MCP services cannot be updated
 	if existing.IsBuiltin {
@@ -375,6 +383,10 @@ func (s *mcpServiceService) DeleteMCPService(ctx context.Context, tenantID uint6
 	if existing == nil {
 		return fmt.Errorf("MCP service not found")
 	}
+	if !repository.CanManageTool(ctx, existing.CreatedBy, existing.PlatformProvided) {
+		return apperrors.NewForbiddenError("无权删除此 MCP 服务")
+	}
+	tenantID = existing.TenantID
 
 	// Builtin MCP services cannot be deleted
 	if existing.IsBuiltin {
@@ -550,6 +562,9 @@ func (s *mcpServiceService) UpdateMCPCredentials(
 	if existing == nil {
 		return nil, fmt.Errorf("MCP service not found")
 	}
+	if !repository.CanManageTool(ctx, existing.CreatedBy, existing.PlatformProvided) {
+		return nil, apperrors.NewForbiddenError("无权维护凭据")
+	}
 	if existing.IsBuiltin {
 		return nil, fmt.Errorf("builtin MCP services cannot have credentials modified")
 	}
@@ -599,6 +614,9 @@ func (s *mcpServiceService) ClearMCPCredential(
 	}
 	if existing == nil {
 		return fmt.Errorf("MCP service not found")
+	}
+	if !repository.CanManageTool(ctx, existing.CreatedBy, existing.PlatformProvided) {
+		return apperrors.NewForbiddenError("无权维护凭据")
 	}
 	if existing.IsBuiltin {
 		return fmt.Errorf("builtin MCP services cannot have credentials modified")

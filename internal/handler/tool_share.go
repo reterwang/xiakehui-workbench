@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
-	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -63,7 +62,8 @@ func (h *OrganizationHandler) ListOrgToolShares(c *gin.Context) {
 			if row.OrganizationID != c.Param("id") {
 				continue
 			}
-			view := types.ToolShareView{ToolShare: row, CanRemove: toolShareManager(c) && (row.SourceTenantID == tenant || member.Role == types.OrgRoleAdmin)}
+			actor, _ := types.UserIDFromContext(c.Request.Context())
+			view := types.ToolShareView{ToolShare: row, CanRemove: actor == row.SharedByUserID || toolShareManager(c) && (row.SourceTenantID == tenant || member.Role == types.OrgRoleAdmin)}
 			var source types.Tenant
 			if h.db.First(&source, row.SourceTenantID).Error == nil {
 				view.SourceTenantName = source.Name
@@ -73,32 +73,20 @@ func (h *OrganizationHandler) ListOrgToolShares(c *gin.Context) {
 				if h.db.First(&resource, "id = ? AND tenant_id = ?", row.ResourceID, row.SourceTenantID).Error != nil {
 					continue
 				}
+				if resource.PlatformProvided {
+					continue
+				}
 				view.Name, view.Description, view.Available = resource.Name, resource.EffectiveUsageInstructions(), resource.Enabled
 			} else {
 				var resource types.TenantSkillCatalogEntity
 				if h.db.First(&resource, "id = ? AND tenant_id = ?", row.ResourceID, row.SourceTenantID).Error != nil {
 					continue
 				}
+				if resource.PlatformProvided {
+					continue
+				}
 				view.Name, view.Description = resource.Name, resource.Description
-				var installs []*types.TenantSkillEntity
-				if err := h.db.WithContext(c.Request.Context()).Where("tenant_id = ? AND catalog_id = ?", row.SourceTenantID, row.ResourceID).Find(&installs).Error; err != nil {
-					_ = c.Error(err)
-					return
-				}
-				for _, install := range installs {
-					if !install.Enabled || install.ServedView() == nil {
-						continue
-					}
-					cfg, err := repository.NewTenantSandboxConfigRepository(h.db).GetByID(c.Request.Context(), tenant, install.SandboxConfigID)
-					if err != nil {
-						_ = c.Error(err)
-						return
-					}
-					if cfg != nil && sandbox.SkillImageActive(cfg.Config) {
-						view.Available = true
-						break
-					}
-				}
+				view.Available = resource.Enabled && resource.BundleRef != ""
 			}
 			views = append(views, view)
 		}
@@ -122,8 +110,12 @@ func (h *OrganizationHandler) CreateToolShare(c *gin.Context) {
 		return
 	}
 	if !toolShareManager(c) || !member.Role.HasPermission(types.OrgRoleEditor) {
-		c.AbortWithStatus(http.StatusForbidden)
-		return
+		// Any real member may share their own private tool. Ownership is
+		// verified independently below; membership never grants maintenance.
+		if _, ok := types.UserIDFromContext(c.Request.Context()); !ok {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
 	}
 	user, present := types.UserIDFromContext(c.Request.Context())
 	principal, _ := types.PrincipalFromContext(c.Request.Context())
@@ -142,6 +134,7 @@ func (h *OrganizationHandler) CreateToolShare(c *gin.Context) {
 	tenant := c.GetUint64(types.TenantIDContextKey.String())
 	var count int64
 	query := h.db.WithContext(c.Request.Context()).Where("id = ? AND tenant_id = ?", req.ResourceID, tenant)
+	query = query.Where("created_by = ? AND platform_provided = ?", user, false)
 	switch req.ResourceType {
 	case types.ToolShareMCP:
 		query = query.Model(&types.MCPService{}).Where("is_builtin = ?", false)
@@ -195,7 +188,8 @@ func (h *OrganizationHandler) RemoveToolShare(c *gin.Context) {
 		}
 		return
 	}
-	if !toolShareManager(c) || (row.SourceTenantID != c.GetUint64(types.TenantIDContextKey.String()) && member.Role != types.OrgRoleAdmin) {
+	actor, _ := types.UserIDFromContext(c.Request.Context())
+	if actor != row.SharedByUserID && (!toolShareManager(c) || (row.SourceTenantID != c.GetUint64(types.TenantIDContextKey.String()) && member.Role != types.OrgRoleAdmin)) {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
 	}

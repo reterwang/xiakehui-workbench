@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 
 	"github.com/Tencent/WeKnora/internal/agent/policy"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -30,7 +32,7 @@ func (s *mcpToolApprovalService) ListByService(ctx context.Context, tenantID uin
 	if svc == nil {
 		return nil, fmt.Errorf("mcp service not found")
 	}
-	return s.repo.ListByService(ctx, tenantID, serviceID)
+	return s.repo.ListByService(ctx, svc.TenantID, serviceID)
 }
 
 func (s *mcpToolApprovalService) SetPolicy(
@@ -54,7 +56,10 @@ func (s *mcpToolApprovalService) SetPolicy(
 	if svc == nil {
 		return fmt.Errorf("mcp service not found")
 	}
-	return s.repo.UpsertPolicy(ctx, tenantID, serviceID, toolName, patch)
+	if !repository.CanManageTool(ctx, svc.CreatedBy, svc.PlatformProvided) {
+		return apperrors.NewForbiddenError("无权维护此 MCP 服务")
+	}
+	return s.repo.UpsertPolicy(ctx, svc.TenantID, serviceID, toolName, patch)
 }
 
 func (s *mcpToolApprovalService) SetRequireApproval(

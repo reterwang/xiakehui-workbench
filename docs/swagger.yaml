@@ -240,11 +240,17 @@ definitions:
     properties:
       bundle_sha256:
         type: string
+      can_manage:
+        type: boolean
       created_at:
+        type: string
+      created_by:
         type: string
       description:
         type: string
         x-agent: true
+      enabled:
+        type: boolean
       id:
         type: string
         x-agent: catalog_skill_id
@@ -263,6 +269,12 @@ definitions:
         x-agent: true
       organization_name:
         type: string
+      resource_group:
+        type: string
+      runtime_name:
+        type: string
+      server_stored:
+        type: boolean
       shared:
         type: boolean
       source_tenant_id:
@@ -672,6 +684,8 @@ definitions:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_dto.MCPAuthConfigResponse'
         x-agent: true
+      can_manage:
+        type: boolean
       catalog:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_dto.MCPCatalogSummary'
@@ -679,6 +693,8 @@ definitions:
           Catalog is the persisted tool-directory summary for list cards.
           Omitted when this principal has never synchronized the service.
       created_at:
+        type: string
+      created_by:
         type: string
       credentials:
         additionalProperties:
@@ -710,6 +726,10 @@ definitions:
         type: string
         x-agent: true
       organization_name:
+        type: string
+      platform_provided:
+        type: boolean
+      resource_group:
         type: string
       shared:
         type: boolean
@@ -789,12 +809,19 @@ definitions:
           Per-field "configured?" map. Omitted for builtin models unless the
           caller is a system administrator. See MCPServiceResponse.Credentials.
         type: object
+      default_for:
+        items:
+          type: string
+        type: array
+        x-agent: true
       description:
         type: string
         x-agent: true
       display_name:
         type: string
         x-agent: true
+      enabled:
+        type: boolean
       id:
         type: string
         x-agent: model_id
@@ -1638,6 +1665,7 @@ definitions:
     type: object
   github_com_Tencent_WeKnora_internal_types.AuditAction:
     enum:
+    - workspace.ownership_transferred
     - rbac.member_added
     - rbac.member_removed
     - rbac.member_role_changed
@@ -1702,6 +1730,7 @@ definitions:
     - faq.import_failed
     type: string
     x-enum-varnames:
+    - AuditActionWorkspaceOwnershipTransferred
     - AuditActionMemberAdded
     - AuditActionMemberRemoved
     - AuditActionMemberRoleChanged
@@ -2246,6 +2275,12 @@ definitions:
         type: array
       max_rounds:
         type: integer
+      parent_slot_aggregation:
+        description: |-
+          ParentSlotAggregation collapses hits that share a ParentChunkID into one
+          top-k slot, so sibling children of the same parent cannot crowd out other
+          pages. Set by the knowledge-search API; off by default.
+        type: boolean
       query:
         type: string
       query_understand_model_id:
@@ -3201,6 +3236,30 @@ definitions:
         type: string
       updated_at:
         description: Last update timestamp
+        type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_types.DefaultSettings:
+    properties:
+      asr_model_id:
+        description: ASRModelID is the default ASR model.
+        type: string
+      chat_model_id:
+        description: ChatModelID is the default KnowledgeQA model.
+        type: string
+      embedding_model_id:
+        description: EmbeddingModelID is the default Embedding model.
+        type: string
+      rerank_model_id:
+        description: RerankModelID is the default Rerank model.
+        type: string
+      utility_model_id:
+        description: |-
+          UtilityModelID is the KnowledgeQA model for short generation tasks
+          such as writing MCP usage instructions. Empty follows the chat default.
+        type: string
+      vlm_model_id:
+        description: VLMModelID is the default VLLM or vision-capable KnowledgeQA
+          model.
         type: string
     type: object
   github_com_Tencent_WeKnora_internal_types.DockerSandboxConfig:
@@ -6940,6 +6999,9 @@ definitions:
       mineru_cloud_model:
         description: MinerU 云 API 解析参数
         type: string
+      mineru_effort:
+        description: 'hybrid: medium/high; empty = server default'
+        type: string
       mineru_enable_formula:
         type: boolean
       mineru_enable_ocr:
@@ -8780,6 +8842,11 @@ definitions:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.CredentialsConfig'
         description: 'Credentials config: third-party provider credentials (e.g. WeKnoraCloud
           AppID/AppSecret)'
+      default_settings:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DefaultSettings'
+        description: 'Default settings: the workspace''s default model for each type
+          and purpose'
       default_storage_backend_id:
         description: DefaultStorageBackendID is the workspace default concrete storage
           instance.
@@ -9263,6 +9330,10 @@ definitions:
         allOf:
         - $ref: '#/definitions/gorm.DeletedAt'
         description: Deletion time of the user
+      department_name:
+        type: string
+      display_name:
+        type: string
       email:
         description: Email address of the user
         type: string
@@ -9276,6 +9347,10 @@ definitions:
         description: Whether the user is a system administrator (independent of workspace
           roles)
         type: boolean
+      login_method:
+        description: LoginMethod is server-issued session metadata, never a persisted
+          role.
+        type: string
       preferences:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.UserPreferences'
@@ -9306,6 +9381,10 @@ definitions:
       created_at:
         type: string
         x-agent: true
+      department_name:
+        type: string
+      display_name:
+        type: string
       email:
         type: string
         x-agent: true
@@ -9318,6 +9397,8 @@ definitions:
       is_system_admin:
         type: boolean
         x-agent: true
+      login_method:
+        type: string
       preferences:
         $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.UserPreferences'
       tenant_id:
@@ -9567,6 +9648,16 @@ definitions:
         description: 需要重新初始化的原因
         type: string
     type: object
+  github_com_Tencent_WeKnora_internal_types.WebSearchClients:
+    properties:
+      fetch:
+        description: Fetch is the provider type whose API reads pages, or "local"
+          for WeKnora's own reader.
+        type: string
+      search:
+        description: Search is the provider type whose API runs searches.
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_types.WebSearchConfig:
     properties:
       api_key:
@@ -9732,6 +9823,11 @@ definitions:
     - WebSearchProviderTypeDeepSeek
   github_com_Tencent_WeKnora_internal_types.WebSearchProviderTypeInfo:
     properties:
+      clients:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.WebSearchClients'
+        description: Search and fetch readers registered for this type; nil when the
+          type is not registered.
       config_fields:
         description: Provider-specific non-secret configuration rendered dynamically
           by the frontend.
@@ -11290,6 +11386,12 @@ definitions:
         type: boolean
         x-agent: true
       db_version:
+        type: string
+        x-agent: true
+      docreader_commit_id:
+        type: string
+        x-agent: true
+      docreader_version:
         type: string
         x-agent: true
       edition:
@@ -14433,15 +14535,16 @@ definitions:
         description: Minimum keyword score
         type: number
       knowledge_base_id:
-        description: Single knowledge base ID (for backward compatibility)
+        description: KnowledgeBaseID is a single KB (for backward compatibility).
         type: string
       knowledge_base_ids:
-        description: IDs of knowledge bases to search (multi-KB support)
+        description: KnowledgeBaseIDs lists the KBs to search (multi-KB support).
         items:
           type: string
         type: array
       knowledge_ids:
-        description: IDs of specific knowledge (files) to search
+        description: KnowledgeIDs narrows the search to specific knowledge (file)
+          IDs.
         items:
           type: string
         type: array
@@ -14449,19 +14552,32 @@ definitions:
         description: Number of results to return
         type: integer
       mentioned_items:
-        description: Optional scoped tag mentions
+        description: MentionedItems carries optional scoped tag mentions.
         items:
           $ref: '#/definitions/internal_handler_session.MentionedItemRequest'
         type: array
+      parent_slot_aggregation:
+        description: |-
+          ParentSlotAggregation gives one top-k slot to all hits sharing a parent
+          chunk, returning the parent body with the matched child ids.
+        type: boolean
       query:
-        description: Query text to search for
+        description: |-
+          Query is the text query. It is required unless QueryImage is set: an
+          image-only request searches by visual similarity.
+        type: string
+      query_image:
+        description: |-
+          QueryImage is a base64 (optionally a data URI) image used as the vector
+          query instead of Query text. When both are set the image drives vector
+          recall and the text drives keyword recall and rerank.
         type: string
       rerank:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.RerankOptions'
         description: Rerank override
       tag_ids:
-        description: Tag IDs for filtering within a single KB
+        description: TagIDs filters within a single KB.
         items:
           type: string
         type: array
@@ -14469,8 +14585,6 @@ definitions:
         description: Optional overrides of the tenant retrieval config. Omitted fields
           keep it.
         type: number
-    required:
-    - query
     type: object
   internal_handler_session.SteerMessageRequest:
     properties:
@@ -22512,7 +22626,7 @@ paths:
         id: mcp_service.create
         label_param: name
         risk: write
-        role: admin
+        role: viewer
       x-agent-hint: 'Adds a remote MCP service (SSE or HTTP Streamable) and turns
         it on. Take the URL from the user or the service''s own documentation. It
         never carries a key or token: for a service that needs one, set auth_type
@@ -22553,7 +22667,7 @@ paths:
         id: mcp_service.delete
         label: name
         risk: destructive
-        role: admin
+        role: viewer
         target: mcp_service.get
       x-agent-hint: Deletes an MCP service with its saved credentials; agents that
         used it lose its tools. Cannot be undone; built-in services cannot be deleted.
@@ -22636,7 +22750,7 @@ paths:
         id: mcp_service.update
         label: name
         risk: write
-        role: admin
+        role: viewer
         target: mcp_service.get
       x-agent-hint: Changes the listed settings of an MCP service; a field left out
         is kept. Turning a service off stops every agent from using it. Changing url
@@ -23028,7 +23142,7 @@ paths:
       x-agent:
         id: mcp_service.test
         risk: probe
-        role: admin
+        role: viewer
       x-agent-hint: Connects to an MCP service with its saved settings and reports
         whether it works. success false comes with the reason in message; oauth_required
         means the user must authorize it in the MCP settings. List its tools with
@@ -24052,10 +24166,10 @@ paths:
       - 模型管理
       x-agent:
         id: model.delete
-        system_admin: true
         label: name
         risk: destructive
         role: admin
+        system_admin: true
         target: model.get
       x-agent-hint: Deletes a model with its saved key. Refused while a knowledge
         base, agent or long-term memory still uses it; the error names them, so tell
@@ -24145,10 +24259,10 @@ paths:
       - 模型管理
       x-agent:
         id: model.update
-        system_admin: true
         label: name
         risk: write
         role: admin
+        system_admin: true
         target: model.get
       x-agent-hint: Renames a model for display or changes its description; its endpoint,
         key and settings stay as they are. To change those, give the user open_page
@@ -24237,10 +24351,10 @@ paths:
       - 模型管理
       x-agent:
         id: model.copy
-        system_admin: true
         label: name
         risk: write
         role: admin
+        system_admin: true
         target: model.get
       x-agent-hint: Copies a workspace-owned model configuration under a required
         new display_name. Choose model_id from model.list; builtin models cannot be
@@ -25509,10 +25623,10 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.list_installed
-        system_admin: true
         max_items: 200
         risk: read
         role: admin
+        system_admin: true
       x-agent-hint: Lists every skill installed on a sandbox, including disabled,
         failed and still-installing ones, with the ids that skill.set_enabled and
         skill.uninstall take. status ready means it can run; missing_envs names values
@@ -25585,10 +25699,10 @@ paths:
       x-agent:
         always_confirm: true
         id: skill.install
-        system_admin: true
         label_param: source
         risk: write
         role: admin
+        system_admin: true
       x-agent-hint: 'Installs a public skill onto a sandbox from its source. When
         the user pastes install instructions from a skill hub (a command such as npx
         skills add owner/repo --skill name, a clawhub install line, or a page link),
@@ -25647,10 +25761,10 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.uninstall
-        system_admin: true
         label: name
         risk: destructive
         role: admin
+        system_admin: true
         target: skill.get_installed
       x-agent-hint: Removes a skill from a sandbox image; agents on that sandbox can
         no longer use it. The rebuild takes minutes. To only hide it, use skill.set_enabled
@@ -25699,9 +25813,9 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.get_installed
-        system_admin: true
         risk: read
         role: admin
+        system_admin: true
       x-agent-hint: 'Returns one installed skill. After skill.install, read it to
         follow the install: status moves from installing to ready or failed, and error
         says why it failed.'
@@ -25763,10 +25877,10 @@ paths:
       - SandboxConfig
       x-agent:
         id: skill.set_enabled
-        system_admin: true
         label: name
         risk: write
         role: admin
+        system_admin: true
         target: skill.get_installed
       x-agent-hint: 'Shows or hides an installed skill for every agent on that sandbox;
         the files stay installed. Environment values are not set here: the user enters
@@ -27035,9 +27149,7 @@ paths:
     get:
       consumes:
       - application/json
-      description: |-
-        返回指定沙箱配置镜像内、智能体实际能调用的已安装技能（ready 且启用）。
-        不传 sandbox_config_id 时列表为空。
+      description: 按内置、创建者和共享空间授权返回已启用的服务器技能，无需逐账号安装；脚本执行需要可用隔离环境。
       parameters:
       - description: Sandbox config ID from agent.get; ignored for a shared agent
         in: query
@@ -27067,20 +27179,18 @@ paths:
       security:
       - Bearer: []
       - ApiKeyAuth: []
-      summary: 获取当前沙箱配置上可执行的 Skills
+      summary: 获取当前用户可使用的 Skills
       tags:
       - Skills
       x-agent:
         id: skill.list
         risk: read
-      x-agent-hint: Lists usable skills, chosen by name. Pass sandbox_config_id from
-        agent.get; when the agent has none, pass host (WeKnora Lite runs skills locally).
-        An empty list means there are no usable skills there; if the agent has no
-        sandbox, tell the user to choose one in the agent editor.
+      x-agent-hint: Lists enabled server skills authorized for the current caller.
+        Use the returned stable name for selection. Reading instructions needs no
+        sandbox; executing scripts needs an available execution environment.
   /skills/catalog:
     get:
-      description: Returns every skill definition in this workspace and which sandbox
-        configs it is installed on.
+      description: 返回当前用户可见的服务器技能及内置／我创建的／共享资源分组，无需逐账号安装。
       produces:
       - application/json
       responses:
@@ -27105,10 +27215,11 @@ paths:
         id: skill.list_catalog
         max_items: 200
         risk: read
-      x-agent-hint: Lists the skills already added to this workspace, with the sandbox
-        config ids each is installed_on. skill.install_catalog puts one onto more
-        sandboxes without fetching it again; for a skill not listed here, use skill.install
-        with its source.
+      x-agent-hint: Lists authorized server skills. Enabled entries are ready for
+        use without per-account installation. Select by runtime_name to distinguish
+        resources with identical display names; instructions need no sandbox, scripts
+        require an execution environment. To upload a new resource, open the Skill
+        toolbox.
     post:
       consumes:
       - application/json
@@ -27178,6 +27289,36 @@ paths:
       x-agent:
         id: skill.get_catalog
         risk: read
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: 技能 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: enabled
+        in: body
+        name: request
+        required: true
+        schema:
+          additionalProperties:
+            type: boolean
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - Bearer: []
+      summary: 启用或停用服务器技能
+      tags:
+      - Skills
   /skills/catalog/{id}/files:
     get:
       description: Lists the stored catalog bundle. Files belong to the skill definition,
@@ -27267,11 +27408,11 @@ paths:
       x-agent:
         always_confirm: true
         id: skill.install_catalog
-        system_admin: true
         label: name
         risk: write
         role: admin
         root: ""
+        system_admin: true
         target: skill.get_catalog
       x-agent-hint: Installs a workspace skill from skill.list_catalog onto sandboxes,
         reusing its stored bundle. Like skill.install it runs as root in each image
@@ -28499,10 +28640,12 @@ paths:
         id: system.get_info
         risk: read
       x-agent-hint: Reads the backend version, edition, build, runtime, database migration
-        status and configured engines. Empty or unknown means unavailable information.
-        Engine configuration does not prove connectivity. Raw migration errors are
-        omitted. Frontend build/version is separate and is not reported by this API;
-        do not infer frontend/backend version agreement or available upgrades.
+        status and configured engines. Docreader build information is omitted when
+        its service is unavailable or does not support GetInfo. Empty or unknown means
+        unavailable information. Engine configuration does not prove connectivity.
+        Raw migration errors are omitted. Frontend build/version is separate and is
+        not reported by this API; do not infer frontend/backend version agreement
+        or available upgrades.
   /system/parser-engines:
     get:
       produces:
@@ -29331,7 +29474,10 @@ paths:
     get:
       consumes:
       - application/json
-      description: 获取空间级别的KV配置（支持web-search-config、prompt-templates、parser-engine-config、storage-engine-config、chat-history-config、retrieval-config）
+      description: |-
+        获取空间级别的KV配置。支持 web-search-config、prompt-templates、parser-engine-config、
+        storage-engine-config、chat-history-config、retrieval-config、memory-config、
+        assistant-config、default-settings。
       parameters:
       - description: 配置键名
         in: path
@@ -29359,7 +29505,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: 更新空间级别的KV配置（支持web-search-config、parser-engine-config、storage-engine-config、chat-history-config、retrieval-config）
+      description: |-
+        更新空间级别的KV配置。支持 web-search-config、parser-engine-config、storage-engine-config、
+        chat-history-config、retrieval-config、memory-config、assistant-config、default-settings。
       parameters:
       - description: 配置键名
         in: path
@@ -29893,10 +30041,10 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.delete
-        system_admin: true
         label: name
         risk: destructive
         role: admin
+        system_admin: true
         target: web_search_provider.get
       x-agent-hint: Deletes a saved search service and its credential. Agents referring
         to it may lose search access. Cannot be undone.
@@ -29934,8 +30082,8 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.get
-        system_admin: true
         risk: read
+        system_admin: true
     patch:
       consumes:
       - application/json
@@ -29972,10 +30120,10 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.update
-        system_admin: true
         label: name
         risk: write
         role: admin
+        system_admin: true
         target: web_search_provider.get
       x-agent-hint: 'Changes name, description or workspace default only; omitted
         fields and all saved connection parameters and credentials are preserved.
@@ -30052,9 +30200,9 @@ paths:
       - 网络搜索
       x-agent:
         id: web_search_provider.test
-        system_admin: true
         risk: probe
         role: admin
+        system_admin: true
       x-agent-hint: Performs a sample search using saved credentials; success false
         means connection/configuration failed. No configuration is changed. Credentials
         are entered on the settings page.

@@ -12256,7 +12256,7 @@ const docTemplate = `{
                     "id": "mcp_service.create",
                     "label_param": "name",
                     "risk": "write",
-                    "role": "admin"
+                    "role": "viewer"
                 },
                 "x-agent-hint": "Adds a remote MCP service (SSE or HTTP Streamable) and turns it on. Take the URL from the user or the service's own documentation. It never carries a key or token: for a service that needs one, set auth_type (api_key, bearer or oauth) and afterwards give the user open_page with mcp_service_id so they enter the credential or authorize. Every agent set to use all MCP services starts calling the new URL, so this always asks the user. Then check it with mcp_service.test."
             }
@@ -12426,7 +12426,7 @@ const docTemplate = `{
                     "id": "mcp_service.update",
                     "label": "name",
                     "risk": "write",
-                    "role": "admin",
+                    "role": "viewer",
                     "target": "mcp_service.get"
                 },
                 "x-agent-hint": "Changes the listed settings of an MCP service; a field left out is kept. Turning a service off stops every agent from using it. Changing url or transport_type drops the API key, token and custom headers saved for the old address, so give the user open_page with mcp_service_id to enter them again; a service that uses OAuth cannot be moved here. Built-in services cannot be changed."
@@ -12479,7 +12479,7 @@ const docTemplate = `{
                     "id": "mcp_service.delete",
                     "label": "name",
                     "risk": "destructive",
-                    "role": "admin",
+                    "role": "viewer",
                     "target": "mcp_service.get"
                 },
                 "x-agent-hint": "Deletes an MCP service with its saved credentials; agents that used it lose its tools. Cannot be undone; built-in services cannot be deleted."
@@ -13079,7 +13079,7 @@ const docTemplate = `{
                 "x-agent": {
                     "id": "mcp_service.test",
                     "risk": "probe",
-                    "role": "admin"
+                    "role": "viewer"
                 },
                 "x-agent-hint": "Connects to an MCP service with its saved settings and reports whether it works. success false comes with the reason in message; oauth_required means the user must authorize it in the MCP settings. List its tools with mcp_service.list_tools."
             }
@@ -15066,10 +15066,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "model.delete",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "destructive",
                     "role": "admin",
+                    "system_admin": true,
                     "target": "model.get"
                 },
                 "x-agent-hint": "Deletes a model with its saved key. Refused while a knowledge base, agent or long-term memory still uses it; the error names them, so tell the user what to switch first. Cannot be undone."
@@ -15153,10 +15153,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "model.update",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
+                    "system_admin": true,
                     "target": "model.get"
                 },
                 "x-agent-hint": "Renames a model for display or changes its description; its endpoint, key and settings stay as they are. To change those, give the user open_page with model_id."
@@ -15236,10 +15236,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "model.copy",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
+                    "system_admin": true,
                     "target": "model.get"
                 },
                 "x-agent-hint": "Copies a workspace-owned model configuration under a required new display_name. Choose model_id from model.list; builtin models cannot be copied. The upstream model name, connection parameters and saved credentials are copied on the backend; never request or resend credentials. The copy is not the default and does not change agent or knowledge base bindings. Active local models are reused without downloading again; copying an unfinished or failed local model starts a background download, so read the returned model_id with model.get until its status is active or download_failed."
@@ -15427,126 +15427,6 @@ const docTemplate = `{
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/organizations/{id}/tool-shares": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    },
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "组织管理"
-                ],
-                "summary": "查看共享空间中的技能和 MCP",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "共享空间 ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            },
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "组织管理"
-                ],
-                "summary": "共享技能或 MCP",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "共享空间 ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "resource_type: skill/mcp, resource_id",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            }
-        },
-        "/organizations/{id}/tool-shares/{share_id}": {
-            "delete": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "tags": [
-                    "组织管理"
-                ],
-                "summary": "取消技能或 MCP 共享",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "共享空间 ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "共享记录 ID",
-                        "name": "share_id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
                         }
                     }
                 }
@@ -16606,6 +16486,126 @@ const docTemplate = `{
                 }
             }
         },
+        "/organizations/{id}/tool-shares": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织管理"
+                ],
+                "summary": "查看共享空间中的技能和 MCP",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "共享空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织管理"
+                ],
+                "summary": "共享技能或 MCP",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "共享空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "resource_type: skill/mcp, resource_id",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/organizations/{id}/tool-shares/{share_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "tags": [
+                    "组织管理"
+                ],
+                "summary": "取消技能或 MCP 共享",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "共享空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "共享记录 ID",
+                        "name": "share_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/sandbox-configs": {
             "get": {
                 "security": [
@@ -17038,10 +17038,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.list_installed",
-                    "system_admin": true,
                     "max_items": 200,
                     "risk": "read",
-                    "role": "admin"
+                    "role": "admin",
+                    "system_admin": true
                 },
                 "x-agent-hint": "Lists every skill installed on a sandbox, including disabled, failed and still-installing ones, with the ids that skill.set_enabled and skill.uninstall take. status ready means it can run; missing_envs names values the user must set in the skill settings before it works. Use skill.list for what an agent can pick."
             },
@@ -17132,10 +17132,10 @@ const docTemplate = `{
                 "x-agent": {
                     "always_confirm": true,
                     "id": "skill.install",
-                    "system_admin": true,
                     "label_param": "source",
                     "risk": "write",
-                    "role": "admin"
+                    "role": "admin",
+                    "system_admin": true
                 },
                 "x-agent-hint": "Installs a public skill onto a sandbox from its source. When the user pastes install instructions from a skill hub (a command such as npx skills add owner/repo --skill name, a clawhub install line, or a page link), turn them into one source: a github.com / gitlab.com / skills.sh / clawhub / skillhub page URL, @owner/slug or a bare slug for ClawHub, skills-sh:owner/repo/slug, or a direct zip or SKILL.md URL. Bare owner/slug is ambiguous and rejected; ask which hub it is from. Never run their commands or ask for keys. The install runs fetched code as root in the sandbox image, so it always asks the user. It takes minutes: tell the user it started, then check it with skill.get_installed. Enable it for an agent with agent.update selected_skills once it is ready."
             }
@@ -17211,9 +17211,9 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.get_installed",
-                    "system_admin": true,
                     "risk": "read",
-                    "role": "admin"
+                    "role": "admin",
+                    "system_admin": true
                 },
                 "x-agent-hint": "Returns one installed skill. After skill.install, read it to follow the install: status moves from installing to ready or failed, and error says why it failed."
             },
@@ -17287,10 +17287,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.uninstall",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "destructive",
                     "role": "admin",
+                    "system_admin": true,
                     "target": "skill.get_installed"
                 },
                 "x-agent-hint": "Removes a skill from a sandbox image; agents on that sandbox can no longer use it. The rebuild takes minutes. To only hide it, use skill.set_enabled instead."
@@ -17383,10 +17383,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "skill.set_enabled",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
+                    "system_admin": true,
                     "target": "skill.get_installed"
                 },
                 "x-agent-hint": "Shows or hides an installed skill for every agent on that sandbox; the files stay installed. Environment values are not set here: the user enters them in the skill settings."
@@ -19387,7 +19387,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "返回指定沙箱配置镜像内、智能体实际能调用的已安装技能（ready 且启用）。\n不传 sandbox_config_id 时列表为空。",
+                "description": "按内置、创建者和共享空间授权返回已启用的服务器技能，无需逐账号安装；脚本执行需要可用隔离环境。",
                 "consumes": [
                     "application/json"
                 ],
@@ -19397,7 +19397,7 @@ const docTemplate = `{
                 "tags": [
                     "Skills"
                 ],
-                "summary": "获取当前沙箱配置上可执行的 Skills",
+                "summary": "获取当前用户可使用的 Skills",
                 "parameters": [
                     {
                         "type": "string",
@@ -19438,7 +19438,7 @@ const docTemplate = `{
                     "id": "skill.list",
                     "risk": "read"
                 },
-                "x-agent-hint": "Lists usable skills, chosen by name. Pass sandbox_config_id from agent.get; when the agent has none, pass host (WeKnora Lite runs skills locally). An empty list means there are no usable skills there; if the agent has no sandbox, tell the user to choose one in the agent editor."
+                "x-agent-hint": "Lists enabled server skills authorized for the current caller. Use the returned stable name for selection. Reading instructions needs no sandbox; executing scripts needs an available execution environment."
             }
         },
         "/skills/catalog": {
@@ -19451,7 +19451,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "Returns every skill definition in this workspace and which sandbox configs it is installed on.",
+                "description": "返回当前用户可见的服务器技能及内置／我创建的／共享资源分组，无需逐账号安装。",
                 "produces": [
                     "application/json"
                 ],
@@ -19487,7 +19487,7 @@ const docTemplate = `{
                     "max_items": 200,
                     "risk": "read"
                 },
-                "x-agent-hint": "Lists the skills already added to this workspace, with the sandbox config ids each is installed_on. skill.install_catalog puts one onto more sandboxes without fetching it again; for a skill not listed here, use skill.install with its source."
+                "x-agent-hint": "Lists authorized server skills. Enabled entries are ready for use without per-account installation. Select by runtime_name to distinguish resources with identical display names; instructions need no sandbox, scripts require an execution environment. To upload a new resource, open the Skill toolbox."
             },
             "post": {
                 "description": "Records a skill without installing it. Send a zip as multipart field \"file\", or JSON {\"source\":\"...\"}.",
@@ -19592,6 +19592,53 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Skills"
+                ],
+                "summary": "启用或停用服务器技能",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "技能 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "enabled",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
@@ -19739,11 +19786,11 @@ const docTemplate = `{
                 "x-agent": {
                     "always_confirm": true,
                     "id": "skill.install_catalog",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
                     "root": "",
+                    "system_admin": true,
                     "target": "skill.get_catalog"
                 },
                 "x-agent-hint": "Installs a workspace skill from skill.list_catalog onto sandboxes, reusing its stored bundle. Like skill.install it runs as root in each image and always asks the user, and each install takes minutes; check them with skill.list_installed."
@@ -21493,7 +21540,7 @@ const docTemplate = `{
                     "id": "system.get_info",
                     "risk": "read"
                 },
-                "x-agent-hint": "Reads the backend version, edition, build, runtime, database migration status and configured engines. Empty or unknown means unavailable information. Engine configuration does not prove connectivity. Raw migration errors are omitted. Frontend build/version is separate and is not reported by this API; do not infer frontend/backend version agreement or available upgrades."
+                "x-agent-hint": "Reads the backend version, edition, build, runtime, database migration status and configured engines. Docreader build information is omitted when its service is unavailable or does not support GetInfo. Empty or unknown means unavailable information. Engine configuration does not prove connectivity. Raw migration errors are omitted. Frontend build/version is separate and is not reported by this API; do not infer frontend/backend version agreement or available upgrades."
             }
         },
         "/system/parser-engines": {
@@ -22028,7 +22075,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "获取空间级别的KV配置（支持web-search-config、prompt-templates、parser-engine-config、storage-engine-config、chat-history-config、retrieval-config）",
+                "description": "获取空间级别的KV配置。支持 web-search-config、prompt-templates、parser-engine-config、\nstorage-engine-config、chat-history-config、retrieval-config、memory-config、\nassistant-config、default-settings。",
                 "consumes": [
                     "application/json"
                 ],
@@ -22073,7 +22120,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "更新空间级别的KV配置（支持web-search-config、parser-engine-config、storage-engine-config、chat-history-config、retrieval-config）",
+                "description": "更新空间级别的KV配置。支持 web-search-config、parser-engine-config、storage-engine-config、\nchat-history-config、retrieval-config、memory-config、assistant-config、default-settings。",
                 "consumes": [
                     "application/json"
                 ],
@@ -23821,8 +23868,8 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.get",
-                    "system_admin": true,
-                    "risk": "read"
+                    "risk": "read",
+                    "system_admin": true
                 }
             },
             "put": {
@@ -23931,10 +23978,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.delete",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "destructive",
                     "role": "admin",
+                    "system_admin": true,
                     "target": "web_search_provider.get"
                 },
                 "x-agent-hint": "Deletes a saved search service and its credential. Agents referring to it may lose search access. Cannot be undone."
@@ -23999,10 +24046,10 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.update",
-                    "system_admin": true,
                     "label": "name",
                     "risk": "write",
                     "role": "admin",
+                    "system_admin": true,
                     "target": "web_search_provider.get"
                 },
                 "x-agent-hint": "Changes name, description or workspace default only; omitted fields and all saved connection parameters and credentials are preserved. Making this the default affects agents that follow the workspace default, not agents with an explicit provider. Providers have no enabled flag: toggle web_search_enabled on the agent instead."
@@ -24053,9 +24100,9 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "web_search_provider.test",
-                    "system_admin": true,
                     "risk": "probe",
-                    "role": "admin"
+                    "role": "admin",
+                    "system_admin": true
                 },
                 "x-agent-hint": "Performs a sample search using saved credentials; success false means connection/configuration failed. No configuration is changed. Credentials are entered on the settings page."
             }
@@ -24645,12 +24692,21 @@ const docTemplate = `{
                 "bundle_sha256": {
                     "type": "string"
                 },
+                "can_manage": {
+                    "type": "boolean"
+                },
                 "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
                     "type": "string"
                 },
                 "description": {
                     "type": "string",
                     "x-agent": true
+                },
+                "enabled": {
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "string",
@@ -24676,6 +24732,15 @@ const docTemplate = `{
                 },
                 "organization_name": {
                     "type": "string"
+                },
+                "resource_group": {
+                    "type": "string"
+                },
+                "runtime_name": {
+                    "type": "string"
+                },
+                "server_stored": {
+                    "type": "boolean"
                 },
                 "shared": {
                     "type": "boolean"
@@ -25253,6 +25318,9 @@ const docTemplate = `{
                     ],
                     "x-agent": true
                 },
+                "can_manage": {
+                    "type": "boolean"
+                },
                 "catalog": {
                     "description": "Catalog is the persisted tool-directory summary for list cards.\nOmitted when this principal has never synchronized the service.",
                     "allOf": [
@@ -25262,6 +25330,9 @@ const docTemplate = `{
                     ]
                 },
                 "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
                     "type": "string"
                 },
                 "credentials": {
@@ -25298,6 +25369,12 @@ const docTemplate = `{
                     "x-agent": true
                 },
                 "organization_name": {
+                    "type": "string"
+                },
+                "platform_provided": {
+                    "type": "boolean"
+                },
+                "resource_group": {
                     "type": "string"
                 },
                 "shared": {
@@ -25407,6 +25484,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_dto.CredentialFieldMetadata"
                     }
                 },
+                "default_for": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "x-agent": true
+                },
                 "description": {
                     "type": "string",
                     "x-agent": true
@@ -25414,6 +25498,9 @@ const docTemplate = `{
                 "display_name": {
                     "type": "string",
                     "x-agent": true
+                },
+                "enabled": {
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "string",
@@ -26556,6 +26643,7 @@ const docTemplate = `{
         "github_com_Tencent_WeKnora_internal_types.AuditAction": {
             "type": "string",
             "enum": [
+                "workspace.ownership_transferred",
                 "rbac.member_added",
                 "rbac.member_removed",
                 "rbac.member_role_changed",
@@ -26620,6 +26708,7 @@ const docTemplate = `{
                 "faq.import_failed"
             ],
             "x-enum-varnames": [
+                "AuditActionWorkspaceOwnershipTransferred",
                 "AuditActionMemberAdded",
                 "AuditActionMemberRemoved",
                 "AuditActionMemberRoleChanged",
@@ -27298,6 +27387,10 @@ const docTemplate = `{
                 },
                 "max_rounds": {
                     "type": "integer"
+                },
+                "parent_slot_aggregation": {
+                    "description": "ParentSlotAggregation collapses hits that share a ParentChunkID into one\ntop-k slot, so sibling children of the same parent cannot crowd out other\npages. Set by the knowledge-search API; off by default.",
+                    "type": "boolean"
                 },
                 "query": {
                     "type": "string"
@@ -28366,6 +28459,35 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "description": "Last update timestamp",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_types.DefaultSettings": {
+            "type": "object",
+            "properties": {
+                "asr_model_id": {
+                    "description": "ASRModelID is the default ASR model.",
+                    "type": "string"
+                },
+                "chat_model_id": {
+                    "description": "ChatModelID is the default KnowledgeQA model.",
+                    "type": "string"
+                },
+                "embedding_model_id": {
+                    "description": "EmbeddingModelID is the default Embedding model.",
+                    "type": "string"
+                },
+                "rerank_model_id": {
+                    "description": "RerankModelID is the default Rerank model.",
+                    "type": "string"
+                },
+                "utility_model_id": {
+                    "description": "UtilityModelID is the KnowledgeQA model for short generation tasks\nsuch as writing MCP usage instructions. Empty follows the chat default.",
+                    "type": "string"
+                },
+                "vlm_model_id": {
+                    "description": "VLMModelID is the default VLLM or vision-capable KnowledgeQA model.",
                     "type": "string"
                 }
             }
@@ -33162,6 +33284,10 @@ const docTemplate = `{
                     "description": "MinerU 云 API 解析参数",
                     "type": "string"
                 },
+                "mineru_effort": {
+                    "description": "hybrid: medium/high; empty = server default",
+                    "type": "string"
+                },
                 "mineru_enable_formula": {
                     "type": "boolean"
                 },
@@ -35458,6 +35584,14 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "default_settings": {
+                    "description": "Default settings: the workspace's default model for each type and purpose",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.DefaultSettings"
+                        }
+                    ]
+                },
                 "default_storage_backend_id": {
                     "description": "DefaultStorageBackendID is the workspace default concrete storage instance.",
                     "type": "string"
@@ -36084,6 +36218,12 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "department_name": {
+                    "type": "string"
+                },
+                "display_name": {
+                    "type": "string"
+                },
                 "email": {
                     "description": "Email address of the user",
                     "type": "string"
@@ -36099,6 +36239,10 @@ const docTemplate = `{
                 "is_system_admin": {
                     "description": "Whether the user is a system administrator (independent of workspace roles)",
                     "type": "boolean"
+                },
+                "login_method": {
+                    "description": "LoginMethod is server-issued session metadata, never a persisted role.",
+                    "type": "string"
                 },
                 "preferences": {
                     "description": "Per-user UI/feature preferences.\nStored as JSON (jsonb on Postgres, TEXT on SQLite) via the\ndriver.Valuer / sql.Scanner methods on UserPreferences.",
@@ -36143,6 +36287,12 @@ const docTemplate = `{
                     "type": "string",
                     "x-agent": true
                 },
+                "department_name": {
+                    "type": "string"
+                },
+                "display_name": {
+                    "type": "string"
+                },
                 "email": {
                     "type": "string",
                     "x-agent": true
@@ -36158,6 +36308,9 @@ const docTemplate = `{
                 "is_system_admin": {
                     "type": "boolean",
                     "x-agent": true
+                },
+                "login_method": {
+                    "type": "string"
                 },
                 "preferences": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.UserPreferences"
@@ -36442,6 +36595,19 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Tencent_WeKnora_internal_types.WebSearchClients": {
+            "type": "object",
+            "properties": {
+                "fetch": {
+                    "description": "Fetch is the provider type whose API reads pages, or \"local\" for WeKnora's own reader.",
+                    "type": "string"
+                },
+                "search": {
+                    "description": "Search is the provider type whose API runs searches.",
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_types.WebSearchConfig": {
             "type": "object",
             "properties": {
@@ -36662,6 +36828,14 @@ const docTemplate = `{
         "github_com_Tencent_WeKnora_internal_types.WebSearchProviderTypeInfo": {
             "type": "object",
             "properties": {
+                "clients": {
+                    "description": "Search and fetch readers registered for this type; nil when the type is not registered.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.WebSearchClients"
+                        }
+                    ]
+                },
                 "config_fields": {
                     "description": "Provider-specific non-secret configuration rendered dynamically by the frontend.",
                     "type": "array",
@@ -38660,6 +38834,14 @@ const docTemplate = `{
                     "x-agent": true
                 },
                 "db_version": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "docreader_commit_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "docreader_version": {
                     "type": "string",
                     "x-agent": true
                 },
@@ -43006,9 +43188,6 @@ const docTemplate = `{
         },
         "internal_handler_session.SearchKnowledgeRequest": {
             "type": "object",
-            "required": [
-                "query"
-            ],
             "properties": {
                 "disable_keywords_match": {
                     "description": "Vector recall only",
@@ -43023,18 +43202,18 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "knowledge_base_id": {
-                    "description": "Single knowledge base ID (for backward compatibility)",
+                    "description": "KnowledgeBaseID is a single KB (for backward compatibility).",
                     "type": "string"
                 },
                 "knowledge_base_ids": {
-                    "description": "IDs of knowledge bases to search (multi-KB support)",
+                    "description": "KnowledgeBaseIDs lists the KBs to search (multi-KB support).",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
                 "knowledge_ids": {
-                    "description": "IDs of specific knowledge (files) to search",
+                    "description": "KnowledgeIDs narrows the search to specific knowledge (file) IDs.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -43045,14 +43224,22 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "mentioned_items": {
-                    "description": "Optional scoped tag mentions",
+                    "description": "MentionedItems carries optional scoped tag mentions.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/internal_handler_session.MentionedItemRequest"
                     }
                 },
+                "parent_slot_aggregation": {
+                    "description": "ParentSlotAggregation gives one top-k slot to all hits sharing a parent\nchunk, returning the parent body with the matched child ids.",
+                    "type": "boolean"
+                },
                 "query": {
-                    "description": "Query text to search for",
+                    "description": "Query is the text query. It is required unless QueryImage is set: an\nimage-only request searches by visual similarity.",
+                    "type": "string"
+                },
+                "query_image": {
+                    "description": "QueryImage is a base64 (optionally a data URI) image used as the vector\nquery instead of Query text. When both are set the image drives vector\nrecall and the text drives keyword recall and rerank.",
                     "type": "string"
                 },
                 "rerank": {
@@ -43064,7 +43251,7 @@ const docTemplate = `{
                     ]
                 },
                 "tag_ids": {
-                    "description": "Tag IDs for filtering within a single KB",
+                    "description": "TagIDs filters within a single KB.",
                     "type": "array",
                     "items": {
                         "type": "string"

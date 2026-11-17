@@ -11,6 +11,13 @@ import (
 // Named skill operations recheck grants before using captured rows. The image
 // itself remains a platform image; this is not filesystem isolation.
 func (s *agentService) authorizeSharedSkill(ctx context.Context, tenant uint64, row *types.TenantSkillEntity) error {
+	if row.ServerStored && s.db != nil {
+		var cat types.TenantSkillCatalogEntity
+		if err := repository.ToolReadScope(ctx, s.db, tenant, "tenant_skill_catalog", types.ToolShareSkill).Where("id = ? AND enabled = ?", row.CatalogID, true).First(&cat).Error; err != nil {
+			return fmt.Errorf("技能已停用、删除或取消授权")
+		}
+		return nil
+	}
 	if row.TenantID == tenant || tenant == 0 || s.db == nil {
 		return nil
 	}

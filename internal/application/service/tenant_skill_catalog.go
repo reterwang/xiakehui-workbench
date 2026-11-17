@@ -55,6 +55,12 @@ func ServedInfoOf(row *types.TenantSkillEntity) *SkillServedInfo {
 
 // SkillCatalogView is a tenant skill definition plus its sandbox installations.
 type SkillCatalogView struct {
+	RuntimeName      string                    `json:"runtime_name,omitempty"`
+	ResourceGroup    string                    `json:"resource_group,omitempty"`
+	ServerStored     bool                      `json:"server_stored,omitempty"`
+	Enabled          bool                      `json:"enabled"`
+	CreatedBy        string                    `json:"created_by,omitempty"`
+	CanManage        bool                      `json:"can_manage"`
 	Shared           bool                      `json:"shared,omitempty"`
 	SourceTenantID   uint64                    `json:"source_tenant_id,omitempty"`
 	OrganizationName string                    `json:"organization_name,omitempty"`
@@ -75,6 +81,9 @@ type SkillCatalogView struct {
 func (s *TenantSkillService) ListCatalog(
 	ctx context.Context, tenantID uint64,
 ) ([]SkillCatalogView, error) {
+	if repository.ToolAccessActive(ctx) && repository.GormDB(s.skills) != nil {
+		return s.serverCatalog(ctx, tenantID)
+	}
 	catalogs, err := s.skills.ListCatalogsByTenant(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -303,6 +312,9 @@ func (s *TenantSkillService) InstallCatalogToConfigs(
 	if err != nil {
 		return nil, err
 	}
+	if !repository.CanManageTool(ctx, catalog.CreatedBy, catalog.PlatformProvided) {
+		return nil, apperrors.NewForbiddenError("无权安装他人技能")
+	}
 	archive, err := s.catalogBundleArchive(ctx, tenantID, catalog)
 	if err != nil {
 		return nil, err
@@ -345,6 +357,13 @@ func (s *TenantSkillService) InstallCatalogToConfigs(
 func (s *TenantSkillService) DeleteCatalog(
 	ctx context.Context, tenantID uint64, catalogID string,
 ) error {
+	if repository.ToolAccessActive(ctx) && repository.GormDB(s.skills) != nil {
+		cat, err := s.resolveServerCatalog(ctx, tenantID, catalogID, true)
+		if err != nil {
+			return err
+		}
+		return s.skills.DeleteCatalog(ctx, cat.TenantID, cat.ID)
+	}
 	catalog, err := s.skills.GetCatalog(ctx, tenantID, catalogID)
 	if err != nil {
 		return err
@@ -382,6 +401,9 @@ func (s *TenantSkillService) upsertCatalogFromBundle(
 	}
 	now := s.now()
 	if existing != nil {
+		if !repository.CanManageTool(ctx, existing.CreatedBy, existing.PlatformProvided) {
+			return nil, apperrors.NewConflictError("同名技能属于其他创建者，请修改技能名称后上传")
+		}
 		stored, replaced, err := s.storeCatalogBundle(ctx, tenantID, existing, archive, requireStore)
 		if err != nil {
 			return nil, err
@@ -406,7 +428,7 @@ func (s *TenantSkillService) upsertCatalogFromBundle(
 			// is also what the uncommitted definition names.
 			return nil, err
 		}
-		if replaced.oldRef != "" && !replaced.sameDigest && !keepOld {
+		if replaced.oldRef != "" && !replaced.sameDigest && !keepOld && !repository.ToolAccessActive(ctx) {
 			s.deleteBundleBestEffort(ctx, tenantID, replaced.oldRef)
 		}
 		return existing, nil
@@ -418,6 +440,9 @@ func (s *TenantSkillService) upsertCatalogFromBundle(
 		Instructions: bundle.Instructions,
 		CreatedAt:    now, UpdatedAt: now,
 	}
+	row.CreatedBy = repository.ToolUserID(ctx)
+	row.PlatformProvided = row.CreatedBy != "" && types.IsSystemAdminFromContext(ctx)
+	row.Enabled = true
 	stored, _, err := s.storeCatalogBundle(ctx, tenantID, row, archive, requireStore)
 	if err != nil {
 		return nil, err
@@ -486,7 +511,7 @@ func (s *TenantSkillService) storeCatalogBundle(
 		return false, none, nil
 	}
 	ref, err := fs.SaveBytes(ctx, archive, tenantID,
-		fmt.Sprintf("tenant-skills/catalog/%s.zip", catalog.ID), false)
+		fmt.Sprintf("tenant-skills/catalog/%s/%s.zip", catalog.ID, digest), false)
 	if err != nil {
 		if requireStore {
 			return false, none, fmt.Errorf("store catalog bundle: %w", err)
@@ -629,6 +654,9 @@ func skillUserErrorMessage(err error) string {
 func (s *TenantSkillService) resolveCatalog(
 	ctx context.Context, tenantID uint64, id string,
 ) (*types.TenantSkillCatalogEntity, error) {
+	if repository.ToolAccessActive(ctx) && repository.GormDB(s.skills) != nil {
+		return s.resolveServerCatalog(ctx, tenantID, id, false)
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, apperrors.NewNotFoundError("skill not found")
@@ -716,7 +744,7 @@ func (s *TenantSkillService) loadCatalogArchive(
 	if err != nil {
 		return nil, err
 	}
-	return s.catalogBundleArchive(ctx, tenantID, catalog)
+	return s.catalogBundleArchive(ctx, catalog.TenantID, catalog)
 }
 
 func (s *TenantSkillService) catalogBundleArchive(

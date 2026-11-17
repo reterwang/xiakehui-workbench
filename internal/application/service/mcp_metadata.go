@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -212,15 +214,16 @@ func (s *mcpServiceService) RefreshMCPMetadata(
 	if err != nil {
 		return nil, err
 	}
-	if service.Shared {
-		return nil, fmt.Errorf("共享 MCP 的连接和工具目录由来源管理者维护")
+	if !repository.CanManageTool(ctx, service.CreatedBy, service.PlatformProvided) {
+		return nil, apperrors.NewForbiddenError("MCP 的连接和工具目录由创建者或内置工具管理员维护")
 	}
 	started := time.Now().UTC()
 	config := &mcp.ClientConfig{Service: service}
 	if service.AuthConfig.IsOAuth() {
-		config.OAuthRepo, config.TenantID, config.Principal = s.oauthRepo, tenant, types.MCPOAuthPrincipalFromContext(
-			ctx,
-		)
+		config.OAuthRepo, config.TenantID, config.Principal = s.oauthRepo, service.TenantID, types.MCPOAuthPrincipalFromContext(ctx)
+		if service.SharedOAuthUserID != "" {
+			config.Principal = types.Principal{Type: types.PrincipalWebUser, ID: service.SharedOAuthUserID}
+		}
 	}
 	client, err := mcp.NewMCPClient(config)
 	if err != nil {

@@ -870,7 +870,15 @@ func (s *agentService) initializeSkillsManager(
 		s.resolveOpts(config)...,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("resolve sandbox config for session %s: %w", sessionID, err)
+		// Server instructions/resources remain readable when execution is unavailable.
+		serverStored := len(config.TenantSkills) > 0
+		for _, row := range config.TenantSkills {
+			serverStored = serverStored && row.ServerStored
+		}
+		if !serverStored {
+			return nil, fmt.Errorf("resolve sandbox config for session %s: %w", sessionID, err)
+		}
+		sandboxMgr = sandbox.NewDisabledManager()
 	}
 	if sandboxMgr == nil {
 		sandboxMgr = sandbox.NewDisabledManager()
@@ -885,6 +893,9 @@ func (s *agentService) initializeSkillsManager(
 		AllowedSkills: config.AllowedSkills,
 		Enabled:       config.SkillsEnabled,
 	}
+	// Old agents stored plain names. Resolve only a unique authorized match;
+	// new selections persist the stable resource name.
+	skillsConfig.AllowedSkills = resolveServerSkillSelections(config.AllowedSkills, config.TenantSkills)
 
 	skillsManager := skills.NewManager(skillsConfig, sandboxMgr)
 	if s.hostDesktop && s.hostSkillsRoot != "" {
@@ -962,6 +973,11 @@ func (s *agentService) tenantSkillSource(
 	})
 	tenant, _ := types.TenantIDFromContext(ctx)
 	source.Authorize = func(row *types.TenantSkillEntity) error { return s.authorizeSharedSkill(ctx, tenant, row) }
+	for _, row := range rows {
+		if row.ServerStored {
+			return &skills.ServerSource{SkillSource: source}
+		}
+	}
 	return source
 }
 
@@ -2224,7 +2240,7 @@ func (s *agentService) resolvePinnedSkillInfos(config *types.AgentConfig) []*age
 	}
 
 	result := make([]*agent.PinnedSkillInfo, 0, len(config.PinnedSkillNames))
-	for _, name := range config.PinnedSkillNames {
+	for _, name := range resolveServerSkillSelections(config.PinnedSkillNames, config.TenantSkills) {
 		if name == "" {
 			continue
 		}

@@ -8,6 +8,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { createRenderer, nextTick, ref } from 'vue'
 import { matchesResourceQuery } from '../../utils/resourceListSearch'
+import { groupToolResources } from '../../utils/toolResourceGroups'
 import * as skillTarget from '../../utils/skillTarget'
 import * as skillUpgrade from '../../utils/skillUpgrade'
 import type { SkillCatalogItem } from '../../api/skill'
@@ -56,6 +57,8 @@ async function fixture(initial: SkillCatalogItem[], host = false) {
     '@/api/skill': { listSkillCatalog: async () => ({ data: catalog }) },
     '@/api/system': { listSandboxConfigs: async () => ({ data: [] }) },
     '@/utils/resourceListSearch': { matchesResourceQuery },
+    '@/utils/toolResourceGroups': { groupToolResources },
+    '@/utils/skillBundleValidation': { checkSkillBundle: async () => null },
     '@/utils/skillTarget': skillTarget,
     '@/utils/skillUpgrade': skillUpgrade,
     '@/utils': {},
@@ -89,7 +92,8 @@ async function fixture(initial: SkillCatalogItem[], host = false) {
   }
 }
 
-const ids = (vm: any) => Array.from(vm.filteredCatalog, (row: any) => row.id)
+const rows = (vm: any) => Array.from(vm.groups).flatMap((group: any) => Array.from(group.rows)) as any[]
+const ids = (vm: any) => rows(vm).map(row => row.id)
 
 test('skill search matches names and descriptions without changing order or row identity', async () => {
   const data = [item('财务 Report', ['ready']), item('未安装'), item('mixed', ['ready', 'failed'])]
@@ -98,9 +102,9 @@ test('skill search matches names and descriptions without changing order or row 
   try {
     f.vm.query = ' 财务 report '
     assert.deepEqual(ids(f.vm), ['财务 Report', 'mixed'])
-    assert.equal(f.vm.filteredCatalog[1], f.vm.catalog[2])
-    f.vm.openCatalogFiles(f.vm.filteredCatalog[1])
-    assert.equal(f.vm.filesCatalogId, 'mixed')
+    assert.equal(rows(f.vm)[1], f.vm.catalog[2])
+    f.vm.viewFiles(rows(f.vm)[1])
+    assert.equal(f.vm.selected.id, 'mixed')
     assert.equal(f.vm.catalog.length, 3)
     f.vm.query = 'missing'
     assert.deepEqual(ids(f.vm), [])

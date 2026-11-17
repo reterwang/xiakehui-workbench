@@ -98,6 +98,7 @@ func TestAssistantMCPDirectoryEndToEnd(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
 	savedService := &types.MCPService{
 		ID:            "svc",
+		CreatedBy:     "user-a",
 		TenantID:      1,
 		Name:          "Docs server",
 		Enabled:       true,
@@ -233,12 +234,16 @@ func TestAssistantMCPDirectoryEndToEnd(t *testing.T) {
 	require.Equal(t, before, requests.Load())
 	runtime.Access.Level = types.AssistantAccessAutoWrite
 	role = types.TenantRoleViewer
+	updated = run("mcp_service.refresh_metadata")
+	require.True(t, updated.Success, "a creator may maintain their own MCP as viewer")
+	before = requests.Load()
+	runtime.Identity.UserID = "user-b"
 	denied := run("mcp_service.refresh_metadata")
 	require.False(t, denied.Success)
-	require.Contains(t, denied.Error, "administrator")
 	require.Empty(t, denied.Data)
-	require.Equal(t, before, requests.Load(), "shared refresh must fail before connecting")
-	require.True(t, run("mcp_service.get_metadata").Success)
+	require.Equal(t, before, requests.Load(), "a different user cannot refresh the creator's private service")
+	require.False(t, run("mcp_service.get_metadata").Success)
+	runtime.Identity.UserID = "user-a"
 	role = types.TenantRoleAdmin
 	runtime.Identity.TenantID = 2
 	require.False(t, run("mcp_service.get_metadata").Success)
@@ -291,5 +296,5 @@ func TestAssistantMCPDirectoryEndToEnd(t *testing.T) {
 	require.NoError(t, db.Create(personal).Error)
 	require.Contains(t, run("mcp_service.get_metadata").Output, "personal_tool")
 	runtime.Identity.UserID = "user-b"
-	require.Contains(t, run("mcp_service.get_metadata").Output, `"synced":false`)
+	require.False(t, run("mcp_service.get_metadata").Success, "private OAuth service remains creator-only")
 }

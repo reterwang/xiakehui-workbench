@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	stderrors "errors"
 	"io"
 	"maps"
@@ -16,16 +17,48 @@ import (
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
 
+// UpdateCatalog changes availability of the single server resource.
+// @Summary 启用或停用服务器技能
+// @Tags Skills
+// @Accept json
+// @Produce json
+// @Param id path string true "技能 ID"
+// @Param request body map[string]bool true "enabled"
+// @Success 200 {object} map[string]interface{}
+// @Security Bearer
+// @Router /skills/catalog/{id} [patch]
+func (h *SkillHandler) UpdateCatalog(c *gin.Context) {
+	svc, ok := h.catalog.(interface {
+		SetCatalogEnabled(context.Context, uint64, string, bool) error
+	})
+	if !ok {
+		_ = c.Error(apperrors.NewServiceUnavailableError("技能目录暂不可维护"))
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
+		_ = c.Error(apperrors.NewBadRequestError("enabled is required"))
+		return
+	}
+	if err := svc.SetCatalogEnabled(c.Request.Context(), sandboxConfigTenantID(c), c.Param("id"), *req.Enabled); err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
 // ListCatalog godoc
 // @Summary      List workspace skills
-// @Description  Returns every skill definition in this workspace and which sandbox configs it is installed on.
+// @Description  返回当前用户可见的服务器技能及内置／我创建的／共享资源分组，无需逐账号安装。
 // @Tags         Skills
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=[]service.SkillCatalogView}
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"skill.list_catalog","risk":"read","max_items":200}
-// @x-agent-hint "Lists the skills already added to this workspace, with the sandbox config ids each is installed_on. skill.install_catalog puts one onto more sandboxes without fetching it again; for a skill not listed here, use skill.install with its source."
+// @x-agent-hint "Lists authorized server skills. Enabled entries are ready for use without per-account installation. Select by runtime_name to distinguish resources with identical display names; instructions need no sandbox, scripts require an execution environment. To upload a new resource, open the Skill toolbox."
 // @Router       /skills/catalog [get]
 func (h *SkillHandler) ListCatalog(c *gin.Context) {
 	if h.catalog == nil {

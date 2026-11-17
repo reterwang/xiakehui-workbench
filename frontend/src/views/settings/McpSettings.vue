@@ -18,19 +18,18 @@
           <template #prefix-icon><t-icon name="search" size="16px" /></template>
         </t-input>
       </Teleport>
-      <div v-if="services.length === 0 && !authStore.hasRole('admin')" class="empty-state">
-        <t-empty :description="$t('mcpSettings.empty')" />
-      </div>
-
-      <div v-else-if="services.length > 0 && filteredServices.length === 0" class="empty-state">
+      <div v-if="services.length > 0 && filteredServices.length === 0" class="empty-state">
         <t-empty :description="$t('common.noResult')" />
         <t-button variant="outline" @click="query = ''">{{ $t('common.clear') }}</t-button>
-        <t-button v-if="authStore.hasRole('admin')" variant="text" @click="handleAdd">
+        <t-button  variant="text" @click="handleAdd">
           {{ $t('mcpSettings.addService') }}
         </t-button>
       </div>
-      <div v-else class="services-grid">
-        <article v-for="service in filteredServices" :key="service.id" class="service-card">
+      <div v-else>
+        <section v-for="group in serviceGroups" :key="group.key" class="tool-section">
+        <h3>{{ t(`serverTools.${group.key}`) }} <span>{{ group.rows.length }}</span></h3>
+        <div class="services-grid">
+        <article v-for="service in group.rows" :key="service.id" class="service-card">
           <div class="service-card__main">
             <div class="service-card__body">
               <div class="service-card__header">
@@ -38,10 +37,10 @@
                   <t-icon name="tools" size="14px" />
                 </div>
                 <h3 class="service-card__title" :title="service.name">{{ service.name }}</h3>
-                <span v-if="service.is_builtin" class="service-card__builtin">{{ $t('mcpSettings.builtin') }}</span>
-                <span v-if="service.shared" class="service-card__builtin">{{ $t('toolShare.source') }}：{{ service.organization_name }}</span>
-                <div v-if="authStore.hasRole('admin') && !service.shared" class="service-card__actions">
-                  <ToolShareButton v-if="!service.is_builtin" kind="mcp" :resource-id="service.id" :name="service.name" />
+                <span v-if="service.is_builtin || service.platform_provided" class="service-card__builtin">{{ $t('mcpSettings.builtin') }}</span>
+                <span v-if="service.shared && service.organization_name && !service.platform_provided" class="service-card__builtin">{{ $t('toolShare.source') }}：{{ service.organization_name }}</span>
+                <div v-if="canManage(service)" class="service-card__actions">
+                  <ToolShareButton v-if="!service.platform_provided && !service.is_builtin" kind="mcp" :resource-id="service.id" :name="service.name" @changed="loadServices" />
                   <button type="button" class="service-card__icon-btn" :title="$t('common.edit')"
                     :aria-label="`${service.name} · ${$t('common.edit')}`" @click="handleEdit(service)">
                     <t-icon name="edit" size="14px" />
@@ -57,7 +56,7 @@
                 {{ serviceUsage(service).replace(/\s+/g, ' ') }}
               </p>
               <div v-else class="service-card__empty-usage">
-                <button v-if="authStore.hasRole('admin') && !service.is_builtin && !service.shared" type="button"
+                <button v-if="canManage(service)" type="button"
                   class="service-card__add-usage" @click="handleEdit(service, 1)">
                   <t-icon name="add" size="14px" />
                   {{ $t('mcpSettings.addUsageInstructions') }}
@@ -66,28 +65,28 @@
               </div>
               <div class="service-card__footer">
                 <div class="service-card__metadata">
-                  <component :is="authStore.hasRole('admin') && !service.shared ? 'button' : 'span'" class="service-card__tools"
-                    :type="authStore.hasRole('admin') && !service.shared ? 'button' : undefined"
+                  <component :is="canManage(service) ? 'button' : 'span'" class="service-card__tools"
+                    :type="canManage(service) ? 'button' : undefined"
                     :class="{ 'is-stale': service.catalog?.stale, 'is-missing': !service.catalog }"
                     :title="$t('mcpMetadata.toolsAndUsage')"
-                    @click="authStore.hasRole('admin') && !service.shared && handleEdit(service, 1)">
+                    @click="canManage(service) && handleEdit(service, 1)">
                     <t-icon v-if="service.catalog?.stale" name="error-circle" size="14px" />
                     <span class="service-card__tools-label">
                       {{ service.catalog ? $t('mcpSettings.toolCount', { count: service.catalog.tool_count }) : $t('mcpSettings.toolsNotSynced') }}
                       <template v-if="service.catalog?.stale"> · {{ $t('mcpSettings.toolsStale') }}</template>
                     </span>
-                    <t-icon v-if="authStore.hasRole('admin') && !service.shared" name="chevron-right" size="14px" />
+                    <t-icon v-if="canManage(service)" name="chevron-right" size="14px" />
                   </component>
                   <span class="service-card__type">{{ getTransportTypeLabel(service.transport_type) }}</span>
                 </div>
-                <component :is="authStore.hasRole('admin') && !service.is_builtin && !service.shared ? 'button' : 'span'"
+                <component :is="canManage(service) ? 'button' : 'span'"
                   class="service-card__status" :class="{ 'is-enabled': service.enabled || service.is_builtin }"
-                  :type="authStore.hasRole('admin') && !service.is_builtin && !service.shared ? 'button' : undefined"
-                  :role="authStore.hasRole('admin') && !service.is_builtin && !service.shared ? 'switch' : undefined"
-                  :aria-checked="authStore.hasRole('admin') && !service.is_builtin && !service.shared ? service.enabled : undefined"
+                  :type="canManage(service) ? 'button' : undefined"
+                  :role="canManage(service) ? 'switch' : undefined"
+                  :aria-checked="canManage(service) ? service.enabled : undefined"
                   :aria-label="`${service.name} · ${$t('mcpServiceDialog.enableService')}`"
                   :disabled="togglingIds.has(service.id)"
-                  :title="!service.is_builtin && !service.shared && authStore.hasRole('admin') ? $t(service.enabled ? 'common.off' : 'common.on') : undefined"
+                  :title="canManage(service) ? $t(service.enabled ? 'common.off' : 'common.on') : undefined"
                   @click="handleToggleEnabled(service)">
                   <t-loading v-if="togglingIds.has(service.id)" size="12px" />
                   <span v-else class="service-card__status-dot" aria-hidden="true" />
@@ -98,9 +97,9 @@
           </div>
         </article>
         <button
-          v-if="authStore.hasRole('admin')"
+
           type="button"
-          class="service-card service-card--add"
+          v-if="group.key === 'mine'" class="service-card service-card--add"
           @click="handleAdd"
         >
           <span class="service-card--add__icon" aria-hidden="true">
@@ -108,6 +107,8 @@
           </span>
           <span class="service-card--add__label">{{ $t('mcpSettings.addService') }}</span>
         </button>
+        </div>
+        </section>
       </div>
     </template>
 
@@ -139,6 +140,7 @@ import McpServiceDialog from './components/McpServiceDialog.vue'
 import ToolShareButton from '@/components/ToolShareButton.vue'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
 import { useAuthStore } from '@/stores/auth'
+import { groupToolResources } from '@/utils/toolResourceGroups'
 import { matchesResourceQuery } from '@/utils/resourceListSearch'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import { useAssistantStore, type AssistantMcpServiceDraft } from '@/stores/assistant'
@@ -164,6 +166,9 @@ const query = ref('')
 const filteredServices = computed(() => services.value.filter((service) =>
   matchesResourceQuery({ name: service.name, description: serviceUsage(service) }, query.value),
 ))
+
+const serviceGroups = computed(() => groupToolResources(filteredServices.value))
+const canManage = (service: MCPService) => !!service.can_manage && !service.is_builtin
 
 useAssistantPageContext(() => {
   const service = dialogVisible.value && dialogMode.value === 'edit' ? currentService.value : null
@@ -197,8 +202,7 @@ const handleAdd = () => {
 
 // Explicit buttons keep selecting card text separate from editing a service.
 const handleEdit = (service: MCPService, initialStep: 0 | 1 = 0) => {
-  if (service.shared) return
-  if (!authStore.hasRole('admin')) return
+  if (!canManage(service)) return
   currentService.value = { ...service }
   dialogMode.value = 'edit'
   dialogInitialStep.value = initialStep
@@ -225,7 +229,7 @@ const handleDialogCreated = async (created: MCPService) => {
 
 // Commit the visible state only after saving; reject duplicate toggles while pending.
 const handleToggleEnabled = async (service: MCPService) => {
-  if (!authStore.hasRole('admin') || service.shared || service.is_builtin || !service.id || togglingIds.value.has(service.id)) return
+  if (!canManage(service) || !service.id || togglingIds.value.has(service.id)) return
   const enabled = !service.enabled
   togglingIds.value.add(service.id)
   try {
@@ -242,7 +246,7 @@ const handleToggleEnabled = async (service: MCPService) => {
 
 // Handle delete button click
 const handleDelete = (service: MCPService) => {
-  if (!authStore.hasRole('admin') || service.shared || service.is_builtin || !service.id || togglingIds.value.has(service.id)) return
+  if (!canManage(service) || !service.id || togglingIds.value.has(service.id)) return
 
   confirmDelete({
     body: t('mcpSettings.deleteConfirmBody', { name: service.name || t('mcpSettings.unnamed') }),
@@ -286,7 +290,6 @@ const openRequestedService = () => {
 }
 
 const openServiceDraft = (draft: AssistantMcpServiceDraft) => {
-  if (!authStore.hasRole('admin')) return
   currentService.value = {
     id: '',
     name: draft.name,
@@ -321,6 +324,7 @@ defineExpose({ openAdd: handleAdd })
 </script>
 
 <style scoped lang="less">
+.tool-section { margin-bottom:28px; h3 { display:flex; gap:10px; font-size:16px; } h3 span { color:var(--td-text-color-secondary); } }
 @import (reference) '@/components/css/provider-card.less';
 
 @import (reference) '@/components/css/settings-section.less';

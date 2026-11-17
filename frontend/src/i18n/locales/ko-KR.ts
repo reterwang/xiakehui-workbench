@@ -1,4 +1,20 @@
 export default {
+  serverTools: {
+    "builtin": "Built-in",
+    "mine": "Created by me",
+    "shared": "Shared resources",
+    "description": "Skills are stored on the server. Upload once and use within their private or shared scope. Scripts require an available sandbox.",
+    "shareHint": "Members use the same server skill without downloading or installing it. Removing a share revokes access.",
+    "files": "View files",
+    "ready": "Available",
+    "disabled": "Disabled",
+    "enabled": "Enable skill",
+    "upload": "Upload and save",
+    "source": "Or enter a skill source URL",
+    "uploaded": "Saved on the server and ready to use",
+    "deleteConfirm": "Deleting “{name}” will stop all references from using it. Delete?",
+    "selectionHint": "Select server skills available to your account. Shared members do not install them. The platform loads scripts into the selected sandbox."
+},
   modelCatalog: {
     "title": "모델 카탈로그",
     "description": "모델 카탈로그는 모델 추가 시 선택할 수 있는 모델 목록과 컨텍스트 창, 추론 지원 여부 같은 기본값을 정의합니다. 여기서 변경하면 모든 워크스페이스에 즉시 적용됩니다.",

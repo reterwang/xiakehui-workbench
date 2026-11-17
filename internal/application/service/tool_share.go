@@ -10,6 +10,9 @@ import (
 )
 
 func (s *mcpServiceService) sharedMCPServices(ctx context.Context, tenant uint64) ([]*types.MCPService, error) {
+	if repository.ToolAccessActive(ctx) {
+		return nil, nil
+	}
 	db := repository.GormDB(s.mcpServiceRepo)
 	if db == nil {
 		return nil, nil

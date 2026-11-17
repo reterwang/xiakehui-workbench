@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	stderrors "errors"
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"net/http"
 
 	"github.com/Tencent/WeKnora/internal/errors"
@@ -86,7 +87,7 @@ func (h *MCPServiceHandler) mcpMetadata(c *gin.Context, refresh bool) {
 			_ = c.Error(mcpMetadataAppError(types.ErrMCPServiceNotFound, true))
 			return
 		}
-		if !service.AuthConfig.IsOAuth() && !mayWriteSharedMCPMetadata(ctx) {
+		if !service.AuthConfig.IsOAuth() && !repository.CanManageTool(ctx, service.CreatedBy, service.PlatformProvided) {
 			_ = c.Error(errors.NewForbiddenError("Refreshing a shared MCP directory requires an administrator"))
 			return
 		}
@@ -123,6 +124,10 @@ func mayWriteSharedMCPMetadata(ctx context.Context) bool {
 }
 
 func mcpMetadataAppError(err error, refresh bool) *errors.AppError {
+	var app *errors.AppError
+	if stderrors.As(err, &app) {
+		return app
+	}
 	switch {
 	case stderrors.Is(err, types.ErrMCPServiceNotFound):
 		return errors.NewNotFoundError("MCP service not found")

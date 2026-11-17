@@ -3,7 +3,7 @@
   <t-dialog v-model:visible="visible" :header="`${$t('toolShare.share')} · ${name}`"
     :confirm-btn="null" :cancel-btn="null" :z-index="3100" destroy-on-close>
     <p>{{ $t('toolShare.hint') }}</p>
-    <p>{{ $t(kind === 'mcp' ? 'toolShare.mcpHint' : 'toolShare.skillHint') }}</p>
+    <p>{{ $t(kind === 'mcp' ? 'toolShare.mcpHint' : 'serverTools.shareHint') }}</p>
     <t-loading :loading="loading">
       <p v-if="organizations.length === 0">{{ $t('toolShare.noOrgs') }}</p>
       <div v-for="org in organizations" :key="org.id" class="tool-share-row">
@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import { listMyOrganizations, type Organization } from '@/api/organization'
 import { listToolShares, shareTool, removeToolShare, type SharedToolKind } from '@/api/tool-share'
 const props = defineProps<{ kind: SharedToolKind; resourceId: string; name: string }>()
+const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const visible = ref(false)
 const loading = ref(false)
@@ -32,7 +33,7 @@ const organizations = ref<Organization[]>([])
 const shared = ref(new Map<string, string>())
 async function load() {
   const response = await listMyOrganizations()
-  organizations.value = (response.data?.organizations || []).filter(org => org.is_owner || org.my_role === 'admin' || org.my_role === 'editor')
+  organizations.value = response.data?.organizations || []
   const entries = await Promise.all(organizations.value.map(async org => {
     const res = await listToolShares(org.id)
     const row = res.data.find(item => item.resource_type === props.kind && item.resource_id === props.resourceId)
@@ -50,6 +51,7 @@ async function change(orgId: string, shareId?: string) {
     if (shareId) await removeToolShare(orgId, shareId)
     else await shareTool(orgId, props.kind, props.resourceId)
     await load(); MessagePlugin.success(t('toolShare.saved'))
+    emit('changed')
   } catch { MessagePlugin.error(t('toolShare.failed')) } finally { busy.value = false }
 }
 </script>

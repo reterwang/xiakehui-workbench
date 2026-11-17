@@ -409,6 +409,9 @@ func (r *tenantSkillRepository) DeleteUserEnvVarsByConfig(
 }
 
 func (r *tenantSkillRepository) CreateCatalog(ctx context.Context, e *types.TenantSkillCatalogEntity) error {
+	if ToolAccessActive(ctx) {
+		return r.db.WithContext(ctx).Create(e).Error
+	}
 	return createWithPlatformToolShares(ctx, r.db, e.TenantID, func(tx *gorm.DB, source uint64) error {
 		if err := tx.Create(e).Error; err != nil {
 			return err
@@ -440,9 +443,11 @@ func (r *tenantSkillRepository) GetCatalogByName(
 	ctx context.Context, tenantID uint64, name string,
 ) (*types.TenantSkillCatalogEntity, error) {
 	var e types.TenantSkillCatalogEntity
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND name = ?", tenantID, name).
-		First(&e).Error
+	q := r.db.WithContext(ctx).Where("tenant_id = ? AND name = ?", tenantID, name)
+	if ToolAccessActive(ctx) {
+		q = q.Where("created_by = ?", ToolUserID(ctx))
+	}
+	err := q.First(&e).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

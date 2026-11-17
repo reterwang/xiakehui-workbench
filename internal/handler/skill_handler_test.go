@@ -25,9 +25,6 @@ func (f *fakeUsableSkillLister) ListUsableSkills(
 ) []*types.TenantSkillEntity {
 	f.tenantID = tenantID
 	f.configID = configID
-	if configID == "" {
-		return nil
-	}
 	return f.skills
 }
 
@@ -43,7 +40,7 @@ func newChatSkillRouter(h *SkillHandler) *gin.Engine {
 	return r
 }
 
-func TestListSkillsHidesThePickerWhenNoSandboxConfigIsSelected(t *testing.T) {
+func TestListSkillsReadsServerCatalogWithoutSandboxConfig(t *testing.T) {
 	lister := &fakeUsableSkillLister{
 		skills: []*types.TenantSkillEntity{{Name: "ppt-generator", Description: "make ppt"}},
 	}
@@ -60,8 +57,8 @@ func TestListSkillsHidesThePickerWhenNoSandboxConfigIsSelected(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	require.True(t, body.Success)
-	require.Empty(t, body.Data, "unscoped skills must not appear in @")
-	require.False(t, body.SkillsAvailable)
+	require.Len(t, body.Data, 1, "authorized server instructions do not require a sandbox")
+	require.True(t, body.SkillsAvailable)
 	require.Empty(t, lister.configID)
 }
 

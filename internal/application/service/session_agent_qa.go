@@ -748,7 +748,9 @@ func applyPerRequestSkillScope(
 	// allowed, so the <must_use> hint never directs the model at a skill it
 	// cannot load. An empty AllowedSkills means all skills are allowed,
 	// matching Manager.isSkillAllowed, so every mention is pinned in that case.
-	agentConfig.PinnedSkillNames = pinPreservingRequestOrder(requested, agentConfig.AllowedSkills)
+	allowed := resolveServerSkillSelections(agentConfig.AllowedSkills, agentConfig.TenantSkills)
+	requested = resolveServerSkillSelections(requested, agentConfig.TenantSkills)
+	agentConfig.PinnedSkillNames = pinPreservingRequestOrder(requested, allowed)
 	logger.Infof(ctx, "Applied per-request @skill scope: requested=%v effective=%v pinned=%v",
 		requested, agentConfig.AllowedSkills, agentConfig.PinnedSkillNames)
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/Tencent/WeKnora/internal/application/repository"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/sandbox"
@@ -42,6 +43,13 @@ func skillsForRun(
 	agentConfigID string,
 ) (string, []*types.TenantSkillEntity) {
 	configID := agentConfigID
+	if repository.ToolAccessActive(ctx) {
+		if _, ok := skills.(interface {
+			ListServerSkills(context.Context, uint64) ([]*types.TenantSkillEntity, error)
+		}); ok {
+			return configID, effectiveTenantSkills(ctx, configs, skills, tenantID, configID)
+		}
+	}
 	pinned, err := sandboxConfigForExistingSandbox(ctx, pinner, sessionID)
 	if err != nil {
 		logger.Warnf(ctx, "[skill] read the pinned sandbox config of session %s failed: %v",
@@ -86,6 +94,18 @@ func effectiveTenantSkills(
 	tenantID uint64,
 	configID string,
 ) []*types.TenantSkillEntity {
+	if repository.ToolAccessActive(ctx) {
+		if server, ok := skills.(interface {
+			ListServerSkills(context.Context, uint64) ([]*types.TenantSkillEntity, error)
+		}); ok {
+			rows, err := server.ListServerSkills(ctx, tenantID)
+			if err != nil {
+				logger.Warnf(ctx, "[skill] server catalog unavailable: %v", err)
+				return nil
+			}
+			return rows
+		}
+	}
 	if configs == nil || skills == nil || configID == "" || tenantID == 0 {
 		return nil
 	}
@@ -139,6 +159,13 @@ func effectiveTenantSkills(
 func hostSkillsForRun(
 	ctx context.Context, skills installedSkillLister, tree HostSkillTree, tenantID uint64,
 ) (string, []*types.TenantSkillEntity) {
+	if repository.ToolAccessActive(ctx) {
+		if _, ok := skills.(interface {
+			ListServerSkills(context.Context, uint64) ([]*types.TenantSkillEntity, error)
+		}); ok {
+			return sandbox.HostSkillTargetID, effectiveTenantSkills(ctx, nil, skills, tenantID, "")
+		}
+	}
 	if skills == nil || tree == nil || tenantID == 0 {
 		return sandbox.HostSkillTargetID, nil
 	}

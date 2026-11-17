@@ -28,6 +28,10 @@ const MCPUpdateDropSecrets = "drop_secrets"
 
 // MCPService represents an MCP (Model Context Protocol) service configuration
 type MCPService struct {
+	CreatedBy        string `json:"created_by" gorm:"type:varchar(36);not null;default:''"`
+	PlatformProvided bool   `json:"platform_provided" gorm:"not null;default:false"`
+	ResourceGroup    string `json:"-" gorm:"-"`
+	CanManage        bool   `json:"-" gorm:"-"`
 	// Shared fields are resolved server-side, never accepted from a request.
 	Shared                 bool   `json:"-" gorm:"-"`
 	SharedOAuthUserID      string `json:"-" gorm:"-"`

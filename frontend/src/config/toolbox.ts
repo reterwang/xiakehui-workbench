@@ -7,8 +7,8 @@ export const TOOLBOX_ITEMS = [
     key: 'skills',
     icon: SKILL_ICON,
     title: 'settings.skills.title',
-    description: 'settings.skills.description',
-    help: 'settings.skills.helpTooltip',
+    description: 'serverTools.description',
+    help: 'serverTools.description',
     action: 'settings.skills.addSkill',
   },
   {

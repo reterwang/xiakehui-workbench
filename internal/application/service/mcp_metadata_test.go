@@ -214,6 +214,8 @@ func TestMCPMetadataRefreshAndOfflineEditing(t *testing.T) {
 	require.NoError(t, err)
 	stored.AuthConfig = &types.MCPAuthConfig{AuthType: types.MCPAuthOAuth}
 	require.NoError(t, repo.Update(ctx, stored))
+	// Upstream builtins retain per-principal OAuth catalogs.
+	require.NoError(t, db.Model(stored).Update("is_builtin", true).Error)
 	userA := types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalWebUser, ID: "a"})
 	userB := types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalWebUser, ID: "b"})
 	personal := *saved

@@ -88,7 +88,7 @@ func (h *MCPCredentialsHandler) Put(c *gin.Context) {
 			c.Error(errors.NewNotFoundError("MCP service not found"))
 			return
 		}
-		if svc.Shared {
+		if svc.Shared && !svc.CanManage {
 			c.Error(errors.NewForbiddenError("共享 MCP 的凭据由来源管理者维护"))
 			return
 		}
@@ -107,7 +107,7 @@ func (h *MCPCredentialsHandler) Put(c *gin.Context) {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"service_id": secutils.SanitizeForLog(serviceID),
 		})
-		c.Error(errors.NewInternalServerError("failed to update credentials: " + err.Error()))
+		c.Error(mcpMutationError(err, "failed to update credentials: "))
 		return
 	}
 
@@ -157,7 +157,7 @@ func (h *MCPCredentialsHandler) DeleteField(c *gin.Context) {
 			"service_id": secutils.SanitizeForLog(serviceID),
 			"field":      field,
 		})
-		c.Error(errors.NewInternalServerError("failed to clear credential: " + err.Error()))
+		c.Error(mcpMutationError(err, "failed to clear credential: "))
 		return
 	}
 	c.Status(http.StatusNoContent)

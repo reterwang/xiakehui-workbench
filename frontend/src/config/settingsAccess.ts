@@ -18,10 +18,9 @@ export const SETTINGS_SECTION_MIN_ROLE: Record<string, SettingsRoleKey> = {
   parser: 'admin',
   storage: 'admin',
   sandbox: 'admin',
-  // Install writes a root shell into the sandbox image every session of
-  // that config boots. Same Admin+ bar as the sandbox editor itself.
-  skills: 'admin',
-  mcp: 'admin',
+  // Server resources are readable by members; each write checks its creator.
+  skills: 'viewer',
+  mcp: 'viewer',
   system: 'viewer',
   userprofile: 'viewer',
   browserconnection: 'viewer',

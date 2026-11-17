@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	maxStagedSkillFiles = 1000
-	maxStagedSkillBytes = 32 * 1024 * 1024
+	maxStagedSkillFiles = maxBundleEntries
+	maxStagedSkillBytes = maxBundleBytes
 )
 
 // stageShellSkill copies an explicitly configured host skill's resources into
@@ -62,7 +62,7 @@ func (m *Manager) stageShellSkill(ctx context.Context, sessionID, name string) (
 	}
 	sort.Strings(files)
 	if len(files) > maxStagedSkillFiles {
-		return "", fmt.Errorf("skill %q exceeds the %d-file staging limit; install it into the sandbox image", name, maxStagedSkillFiles)
+		return "", fmt.Errorf("skill %q exceeds the %d-file execution limit", name, maxStagedSkillFiles)
 	}
 	type resource struct {
 		name string
@@ -88,7 +88,7 @@ func (m *Manager) stageShellSkill(ctx context.Context, sessionID, name string) (
 		}
 		total += len(file.Content)
 		if total > maxStagedSkillBytes {
-			return "", fmt.Errorf("skill %q exceeds the %d-byte staging limit; install it into the sandbox image", name, maxStagedSkillBytes)
+			return "", fmt.Errorf("skill %q exceeds the %d-byte execution limit", name, maxStagedSkillBytes)
 		}
 		fmt.Fprintf(digest, "%d:%s:%d:", len(rel), rel, len(file.Content))
 		digest.Write([]byte(file.Content))

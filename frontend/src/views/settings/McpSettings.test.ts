@@ -8,6 +8,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { createRenderer, nextTick, reactive } from 'vue'
 import { matchesResourceQuery } from '../../utils/resourceListSearch'
+import { groupToolResources } from '../../utils/toolResourceGroups'
 
 const require = createRequire(import.meta.url)
 const filename = fileURLToPath(new URL('./McpSettings.vue', import.meta.url))
@@ -24,7 +25,7 @@ async function fixture(
   const calls: Array<{ id: string; data: unknown }> = []
   const errors: string[] = []
   const deletes: unknown[] = []
-  const service = reactive({ id: 'one', name: 'Logs', enabled: true, is_builtin: false, shared: false })
+  const service = reactive({ id: 'one', name: 'Logs', enabled: true, is_builtin: false, shared: false, can_manage: admin })
   let pageContext: () => unknown = () => null
   const route = reactive({ path: '/platform/toolbox/mcp', query: { ...(options.query || {}) } as Record<string, string> })
   const replaced: unknown[] = []
@@ -45,6 +46,7 @@ async function fixture(
     exports, console: { error() {} },
     require(name: string) {
       if (name === '@/utils/resourceListSearch') return { matchesResourceQuery }
+      if (name === '@/utils/toolResourceGroups') return { groupToolResources }
       if (name === 'vue-router') return {
         useRoute: () => route,
         useRouter: () => ({ replace: (to: any) => { replaced.push(to); route.query = { ...to.query } } }),
@@ -164,10 +166,11 @@ test('viewer controls and builtin mutations cannot update services', async () =>
   } finally { viewer.close(); builtin.close() }
 })
 
-test('shared service cannot open management, toggle or delete', async () => {
+test('receiving a shared service does not grant management rights', async () => {
   const f = await fixture()
   try {
     f.service.shared = true
+    f.service.can_manage = false
     f.vm.handleEdit(f.service, 1)
     await f.vm.handleToggleEnabled(f.service)
     f.vm.handleDelete(f.service)
@@ -179,7 +182,7 @@ test('shared service cannot open management, toggle or delete', async () => {
 
 const rows = () => [
   { id: 'builtin', name: 'Knowledge', description: 'Search docs', enabled: false, is_builtin: true, transport_type: 'http-streamable' },
-  { id: 'logs', name: '日志 Logs', description: 'hidden legacy text', usage_instructions: 'Audit REPORT', enabled: true, transport_type: 'sse', headers: { Authorization: 'secret-fixture' } },
+  { id: 'logs', name: '日志 Logs', description: 'hidden legacy text', usage_instructions: 'Audit REPORT', enabled: true, can_manage: true, transport_type: 'sse', headers: { Authorization: 'secret-fixture' } },
   { id: 'local', name: 'Local', description: '', enabled: false, transport_type: 'stdio' },
 ]
 const ids = (vm: any) => Array.from(vm.filteredServices, (row: any) => row.id)
@@ -264,7 +267,7 @@ test('an assistant draft opens a filled-in new service without credentials', asy
   } finally { f.close() }
   const viewer = await fixture(undefined, false, { draft })
   try {
-    assert.equal(viewer.vm.dialogVisible, false, 'viewers cannot add services')
+    assert.equal(viewer.vm.dialogVisible, true, 'members can create their own private services')
   } finally { viewer.close() }
 })
 

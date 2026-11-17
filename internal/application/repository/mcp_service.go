@@ -23,6 +23,9 @@ func NewMCPServiceRepository(db *gorm.DB) interfaces.MCPServiceRepository {
 
 // Create creates a new MCP service
 func (r *mcpServiceRepository) Create(ctx context.Context, service *types.MCPService) error {
+	if ToolAccessActive(ctx) {
+		return r.db.WithContext(ctx).Create(service).Error
+	}
 	return createWithPlatformToolShares(ctx, r.db, service.TenantID, func(tx *gorm.DB, source uint64) error {
 		if err := tx.Create(service).Error; err != nil {
 			return err
@@ -37,6 +40,18 @@ func (r *mcpServiceRepository) Create(ctx context.Context, service *types.MCPSer
 // GetByID retrieves an MCP service by ID and tenant ID
 // Builtin MCP services are visible to all tenants
 func (r *mcpServiceRepository) GetByID(ctx context.Context, tenantID uint64, id string) (*types.MCPService, error) {
+	if ToolAccessActive(ctx) {
+		var row types.MCPService
+		err := ToolReadScope(ctx, r.db, tenantID, "mcp_services", types.ToolShareMCP).Where("id = ?", id).First(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		r.projectTool(ctx, tenantID, &row)
+		return &row, nil
+	}
 	var service types.MCPService
 	err := r.db.WithContext(ctx).
 		Where("id = ?", id).
@@ -55,6 +70,9 @@ func (r *mcpServiceRepository) GetByID(ctx context.Context, tenantID uint64, id 
 // List retrieves all MCP services for a tenant
 // Includes builtin MCP services visible to all tenants
 func (r *mcpServiceRepository) List(ctx context.Context, tenantID uint64) ([]*types.MCPService, error) {
+	if ToolAccessActive(ctx) {
+		return r.listTools(ctx, tenantID, nil, false)
+	}
 	var services []*types.MCPService
 	err := r.db.WithContext(ctx).
 		Where("tenant_id = ? OR is_builtin = true", tenantID).
@@ -70,6 +88,9 @@ func (r *mcpServiceRepository) List(ctx context.Context, tenantID uint64) ([]*ty
 // ListEnabled retrieves all enabled MCP services for a tenant
 // Includes enabled builtin MCP services visible to all tenants
 func (r *mcpServiceRepository) ListEnabled(ctx context.Context, tenantID uint64) ([]*types.MCPService, error) {
+	if ToolAccessActive(ctx) {
+		return r.listTools(ctx, tenantID, nil, true)
+	}
 	var services []*types.MCPService
 	err := r.db.WithContext(ctx).
 		Where("(tenant_id = ? OR is_builtin = true) AND enabled = ?", tenantID, true).
@@ -91,6 +112,9 @@ func (r *mcpServiceRepository) ListByIDs(
 ) ([]*types.MCPService, error) {
 	if len(ids) == 0 {
 		return []*types.MCPService{}, nil
+	}
+	if ToolAccessActive(ctx) {
+		return r.listTools(ctx, tenantID, ids, false)
 	}
 
 	var services []*types.MCPService

@@ -29,7 +29,7 @@ func TestToolShareManagementPermissions(t *testing.T) {
 	for _, id := range []uint64{1, 2} {
 		require.NoError(t, db.Create(&types.OrganizationTenantMember{ID: uuid.NewString(), OrganizationID: "space", TenantID: id, Role: types.OrgRoleEditor}).Error)
 	}
-	require.NoError(t, db.Create(&types.MCPService{ID: "own", TenantID: 1, Name: "own"}).Error)
+	require.NoError(t, db.Create(&types.MCPService{ID: "own", TenantID: 1, Name: "own", CreatedBy: "manager"}).Error)
 	require.NoError(t, db.Create(&types.MCPService{ID: "foreign", TenantID: 2, Name: "foreign"}).Error)
 	require.NoError(t, db.Create(&types.MCPService{ID: "builtin", TenantID: 1, Name: "builtin", IsBuiltin: true}).Error)
 	h := &OrganizationHandler{db: db, orgService: service.NewOrganizationService(repository.NewOrganizationRepository(db), nil, nil, nil)}
@@ -46,7 +46,7 @@ func TestToolShareManagementPermissions(t *testing.T) {
 		require.Empty(t, c.Errors)
 		return w.Code
 	}
-	require.Equal(t, http.StatusForbidden, request(1, types.TenantRoleViewer, types.PrincipalWebUser, "own"))
+	require.Equal(t, http.StatusOK, request(1, types.TenantRoleViewer, types.PrincipalWebUser, "own"))
 	require.Equal(t, http.StatusForbidden, request(1, types.TenantRoleAdmin, types.PrincipalAPITenant, "own"))
 	require.Equal(t, http.StatusForbidden, request(3, types.TenantRoleAdmin, types.PrincipalWebUser, "own"))
 	require.Equal(t, http.StatusNotFound, request(1, types.TenantRoleAdmin, types.PrincipalWebUser, "foreign"))

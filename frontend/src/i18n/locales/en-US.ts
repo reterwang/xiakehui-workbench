@@ -1,4 +1,20 @@
 export default {
+  serverTools: {
+    "builtin": "Built-in",
+    "mine": "Created by me",
+    "shared": "Shared resources",
+    "description": "Skills are stored on the server. Upload once and use within their private or shared scope. Scripts require an available sandbox.",
+    "shareHint": "Members use the same server skill without downloading or installing it. Removing a share revokes access.",
+    "files": "View files",
+    "ready": "Available",
+    "disabled": "Disabled",
+    "enabled": "Enable skill",
+    "upload": "Upload and save",
+    "source": "Or enter a skill source URL",
+    "uploaded": "Saved on the server and ready to use",
+    "deleteConfirm": "Deleting “{name}” will stop all references from using it. Delete?",
+    "selectionHint": "Select server skills available to your account. Shared members do not install them. The platform loads scripts into the selected sandbox."
+},
   modelCatalog: {
     "title": "Model catalog",
     "description": "The model catalog defines which models are offered when adding a model, along with defaults such as context window and reasoning support. Changes here apply to all workspaces immediately.",
