@@ -110,7 +110,7 @@ type CustomAgentRepository interface {
 	//   - Possible errors such as record not existing, database errors, etc.
 	GetAgentByID(ctx context.Context, id string, tenantID uint64) (*types.CustomAgent, error)
 
-	// ListAgentsByTenantID lists all agents for a specific tenant
+	// ListAgentsByTenantID lists tenant agents and globally available platform agents.
 	// Parameters:
 	//   - ctx: Context information
 	//   - tenantID: Tenant ID

@@ -28039,6 +28039,10 @@ const docTemplate = `{
                     "type": "string",
                     "x-agent": true
                 },
+                "platform_provided": {
+                    "description": "PlatformProvided marks administrator-created agents shared with all users.\nIsBuiltin is projected on reads; the original ID, tenant and creator stay intact.",
+                    "type": "boolean"
+                },
                 "tenant_id": {
                     "description": "Tenant ID (composite primary key with ID)",
                     "type": "integer"

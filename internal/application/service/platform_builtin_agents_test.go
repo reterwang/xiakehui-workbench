@@ -147,4 +147,50 @@ func TestPlatformBuiltinModelIgnoresStaleClientOverride(t *testing.T) {
 	id, _, err = svc.resolveChatModelID(platformBuiltinContext(false, types.PrincipalWebUser), req, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, "old", id, "复制品保留原有独立模型选择规则")
+	req.CustomAgent.PlatformProvided = true
+	id, _, err = svc.resolveChatModelID(platformBuiltinContext(false, types.PrincipalWebUser), req, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "global", id, "管理员创建的内置智能体同样固定统一模型")
+}
+
+func TestPlatformProvidedAgentsCreateUpdateCopyAndKnowledge(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		admin     bool
+		principal string
+		platform  bool
+	}{
+		{"普通用户", false, types.PrincipalWebUser, false},
+		{"系统管理员", true, types.PrincipalWebUser, true},
+		{"机器主体", true, types.PrincipalAPIPlatform, false},
+		{"旧身份回退", true, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := platformBuiltinContext(tc.admin, tc.principal)
+			repo := &platformBuiltinRepo{global: &types.CustomAgent{ID: "global", Name: "原智能体", IsBuiltin: true, PlatformProvided: true, Config: types.CustomAgentConfig{KBSelectionMode: "selected", KnowledgeBases: []string{"private"}, ModelID: "model"}}}
+			svc := &customAgentService{repo: repo}
+			created, err := svc.CreateAgent(ctx, &types.CustomAgent{Name: "新建", PlatformProvided: true, IsBuiltin: true})
+			require.NoError(t, err)
+			require.Equal(t, tc.platform, created.PlatformProvided)
+			require.Equal(t, tc.platform, created.IsBuiltin)
+			copy, err := svc.CopyAgent(ctx, "global")
+			require.NoError(t, err)
+			require.Equal(t, tc.platform, copy.PlatformProvided)
+			require.Equal(t, tc.platform, copy.IsBuiltin)
+			require.NotEqual(t, "global", copy.ID)
+			require.Equal(t, "user", copy.CreatedBy)
+			if !tc.platform {
+				require.Empty(t, copy.Config.KnowledgeBases)
+				require.Equal(t, "selected", copy.Config.KBSelectionMode)
+			}
+			_, err = svc.UpdateAgent(ctx, &types.CustomAgent{ID: "global", Name: "改名"}, nil)
+			if tc.platform {
+				require.NoError(t, err)
+				require.Equal(t, "改名", repo.global.Name)
+			} else {
+				require.ErrorIs(t, err, ErrCannotModifyBuiltin)
+			}
+			require.ErrorIs(t, svc.DeleteAgent(ctx, "global"), ErrCannotDeleteBuiltin)
+		})
+	}
 }

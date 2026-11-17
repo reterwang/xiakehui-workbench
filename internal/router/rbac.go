@@ -123,8 +123,9 @@ type rbacGuards struct {
 	// Lookup closures resolve a request's :id into the resource's creator
 	// user ID. Captured up front so the handler-level methods don't have
 	// to be exported into every Register* function as well.
-	kbCreator    middleware.CreatorLookup
-	agentCreator middleware.CreatorLookup
+	kbCreator            middleware.CreatorLookup
+	agentCreator         middleware.CreatorLookup
+	agentManagementCheck func(*gin.Context) (bool, bool)
 	// kbCreatorFromKbIDParam reads :kbId (not :id) for the
 	// /initialization/* routes whose KB is addressed by :kbId.
 	kbCreatorFromKbIDParam middleware.CreatorLookup
@@ -177,6 +178,7 @@ func newRBACGuards(
 	}
 	if agentHandler != nil {
 		g.agentCreator = agentHandler.AgentCreatorLookup
+		g.agentManagementCheck = agentHandler.CheckAgentManagement
 	}
 	if knowledgeHandler != nil {
 		g.knowledgeKBCreator = knowledgeHandler.KBCreatorLookupFromKnowledgeID
@@ -529,11 +531,23 @@ func (g *rbacGuards) OwnedKBOrAdminFromKbIDParam() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.kbCreatorFromKbIDParam, g.cfg)
 }
 
-// OwnedAgentOrAdmin: same shape as OwnedKBOrAdmin but for CustomAgent.
-// Built-in agents (IsBuiltin=true) are tenant-owned; their creator
-// lookup returns "" and only Admin+ may mutate them.
+// OwnedAgentOrAdmin keeps the tenant ownership policy for ordinary agents.
+// Platform agents require a human system administrator regardless of tenant role.
 func (g *rbacGuards) OwnedAgentOrAdmin() gin.HandlerFunc {
-	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.agentCreator, g.cfg)
+	owned := middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.agentCreator, g.cfg)
+	return func(c *gin.Context) {
+		if g.agentManagementCheck != nil {
+			platform, allowed := g.agentManagementCheck(c)
+			if !allowed {
+				return
+			}
+			if platform {
+				c.Next() // The platform check already verified the human administrator.
+				return
+			}
+		}
+		owned(c)
+	}
 }
 
 // OwnedKnowledgeKBOrAdmin: per-knowledge mutations (update / delete /

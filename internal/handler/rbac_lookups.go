@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"net/http"
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -10,6 +11,25 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
+
+// CheckAgentManagement enforces platform ownership even for workspace owners,
+// machine principals and installations with tenant RBAC enforcement disabled.
+func (h *CustomAgentHandler) CheckAgentManagement(c *gin.Context) (platform, allowed bool) {
+	agent, err := h.service.GetAgentByID(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		if errors.Is(err, service.ErrAgentNotFound) || errors.Is(err, apprepo.ErrCustomAgentNotFound) {
+			return false, true // The handler supplies the normal not-found response.
+		}
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Agent lookup unavailable"})
+		return false, false
+	}
+	if agent != nil && (agent.PlatformProvided || types.IsPlatformBuiltinAgent(agent.ID)) &&
+		!types.CanManagePlatformBuiltinAgents(c.Request.Context()) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "仅系统管理员可维护平台内置智能体"})
+		return true, false
+	}
+	return agent != nil && (agent.PlatformProvided || types.IsPlatformBuiltinAgent(agent.ID)), true
+}
 
 // Per-resource creator-id resolvers used by middleware.RequireOwnershipOrRole.
 // The route registration wires these as closures so they capture the handler's

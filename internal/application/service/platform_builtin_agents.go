@@ -14,7 +14,7 @@ func canEditPlatformBuiltin(ctx context.Context) bool {
 // Never treat an administrator's configured scope as a resource grant. Keep
 // the selection mode even when no IDs survive, so empty never means "all".
 func (s *customAgentService) filterPlatformBuiltinKnowledge(ctx context.Context, agent *types.CustomAgent) {
-	if !types.IsPlatformBuiltinAgent(agent.ID) || canEditPlatformBuiltin(ctx) || len(agent.Config.KnowledgeBases) == 0 {
+	if (!types.IsPlatformBuiltinAgent(agent.ID) && !agent.PlatformProvided) || canEditPlatformBuiltin(ctx) || len(agent.Config.KnowledgeBases) == 0 {
 		return
 	}
 	selected := agent.Config.KnowledgeBases

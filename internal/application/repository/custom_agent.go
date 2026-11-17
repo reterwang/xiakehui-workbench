@@ -47,7 +47,7 @@ func (r *customAgentRepository) GetAgentByID(ctx context.Context, id string, ten
 		}
 	}
 	var agent types.CustomAgent
-	if err := r.db.WithContext(ctx).Where("id = ? AND tenant_id = ?", id, tenantID).First(&agent).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("id = ? AND (tenant_id = ? OR platform_provided = ?)", id, tenantID, true).First(&agent).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if types.IsPlatformBuiltinAgent(id) && r.db.Migrator().HasTable(&PlatformInfrastructure{}) {
 				defaults := types.GetBuiltinAgent(id, callerTenantID)
@@ -66,26 +66,44 @@ func (r *customAgentRepository) GetAgentByID(ctx context.Context, id string, ten
 	}
 	// Configuration ownership never becomes execution authority. A global
 	// agent executes as its actual caller, not as the administrator's tenant.
-	if types.IsPlatformBuiltinAgent(id) {
+	if types.IsPlatformBuiltinAgent(id) || agent.PlatformProvided {
 		agent.TenantID = callerTenantID
+	}
+	if agent.PlatformProvided {
+		agent.IsBuiltin = true
 	}
 	return &agent, nil
 }
 
-// ListAgentsByTenantID lists all agents for a specific tenant
+// ListAgentsByTenantID includes platform agents projected into the caller's tenant.
 func (r *customAgentRepository) ListAgentsByTenantID(ctx context.Context, tenantID uint64) ([]*types.CustomAgent, error) {
 	var agents []*types.CustomAgent
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ?", tenantID).
+		Where("tenant_id = ? OR platform_provided = ?", tenantID, true).
 		Order("created_at DESC").
 		Find(&agents).Error; err != nil {
 		return nil, err
+	}
+	for _, agent := range agents {
+		if agent.PlatformProvided {
+			agent.TenantID = tenantID
+			agent.IsBuiltin = true
+		}
 	}
 	return agents, nil
 }
 
 // UpdateAgent updates an agent
 func (r *customAgentRepository) UpdateAgent(ctx context.Context, agent *types.CustomAgent) error {
+	if agent.PlatformProvided {
+		var source types.CustomAgent
+		if err := r.db.WithContext(ctx).Where("id = ? AND platform_provided = ?", agent.ID, true).First(&source).Error; err != nil {
+			return err
+		}
+		stored := *agent
+		stored.TenantID, stored.CreatedBy, stored.IsBuiltin = source.TenantID, source.CreatedBy, source.IsBuiltin
+		agent = &stored
+	}
 	if types.IsPlatformBuiltinAgent(agent.ID) {
 		stored := *agent
 		var err error

@@ -786,6 +786,20 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 		return
 	}
 
+	existing, err := h.service.GetAgentByID(ctx, id)
+	if err != nil {
+		if err == service.ErrAgentNotFound {
+			c.Error(errors.NewNotFoundError("Agent not found"))
+		} else {
+			c.Error(errors.NewInternalServerError("Failed to load agent"))
+		}
+		return
+	}
+	if existing.IsBuiltin || existing.PlatformProvided {
+		c.Error(errors.NewForbiddenError("Cannot delete built-in agent"))
+		return
+	}
+
 	if err := h.imService.DeleteChannelsByAgent(id, tenantID); err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"agent_id": id,
@@ -795,7 +809,7 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 	}
 
 	// Delete the agent
-	err := h.service.DeleteAgent(ctx, id)
+	err = h.service.DeleteAgent(ctx, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"agent_id": id,

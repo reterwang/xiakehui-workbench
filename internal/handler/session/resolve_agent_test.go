@@ -116,6 +116,17 @@ func newResolveAgentTestContext(tenantID uint64) (*gin.Context, context.Context)
 	return c, ctx
 }
 
+func TestPlatformProvidedAgentsResolveFormerSharedSelectorAsCaller(t *testing.T) {
+	c, ctx := newResolveAgentTestContext(7)
+	own := &types.CustomAgent{ID: "global", TenantID: 7, IsBuiltin: true, PlatformProvided: true}
+	h := &Handler{customAgentService: &resolveOwnAgentStub{agent: own}, agentShareService: &resolveAgentShareStub{err: service.ErrAgentShareNotFound}}
+	agent, tenant, shared := h.resolveAgent(ctx, c, "global", 84)
+	require.Same(t, own, agent)
+	require.Zero(t, tenant)
+	require.False(t, shared)
+	require.EqualValues(t, 7, agent.TenantID)
+}
+
 func TestResolveAgent_RejectsInvalidSharedSelectorWithoutLocalFallback(t *testing.T) {
 	c, ctx := newResolveAgentTestContext(7)
 	localAgent := &types.CustomAgent{ID: "builtin-smart-reasoning", TenantID: 7, Name: "Local"}

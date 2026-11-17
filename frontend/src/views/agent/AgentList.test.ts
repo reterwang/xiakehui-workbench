@@ -47,6 +47,15 @@ test('system administrators retain editing access to platform builtins', async t
   assert.equal(f.vm.canManageAgent({ id: 'builtin-quick-answer', is_builtin: true }), true)
 })
 
+test('administrator-created agents reuse the builtin section and system-only management', async t => {
+  const f = setup(t)
+  await flush()
+  const agent = { id: 'admin-created-uuid', is_builtin: true, platform_provided: true, created_by: 'administrator' }
+  assert.equal(f.vm.agentSectionOf(agent), 'builtin')
+  assert.equal(f.vm.canManageAgent(agent), false)
+  assert.equal(f.vm.agentSectionOf({ ...agent, id: 'copy', is_builtin: false, platform_provided: false }), 'tenantOthers')
+})
+
 test('refreshes the mounted agent list once per burst, ignoring other areas and unmounted pages', async t => {
   const f = setup(t)
   await flush()

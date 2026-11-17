@@ -684,6 +684,15 @@ func (h *Handler) resolveAgent(
 	// A rejected shared selector (sourceTenantID != 0) must likewise never
 	// fall back to a same-ID local agent.
 	var ownErr error
+	// Formerly shared administrator agents are now platform agents. Resolve
+	// those selectors in the caller's workspace as well, never borrowing the
+	// old source workspace's execution identity or resource grants.
+	if sourceTenantID != 0 {
+		agent, err := h.customAgentService.GetAgentByID(ctx, agentID)
+		if err == nil && agent != nil && agent.PlatformProvided {
+			return agent, 0, false
+		}
+	}
 	if sourceTenantID == 0 {
 		agent, err := h.customAgentService.GetAgentByID(ctx, agentID)
 		if err == nil && agent != nil {

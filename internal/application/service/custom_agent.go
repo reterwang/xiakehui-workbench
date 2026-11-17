@@ -104,8 +104,9 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 	agent.CreatedAt = time.Now()
 	agent.UpdatedAt = time.Now()
 
-	// Cannot create built-in agents
+	// Only an authenticated system administrator creates platform agents.
 	agent.IsBuiltin = false
+	agent.PlatformProvided = types.CanManagePlatformBuiltinAgents(ctx)
 
 	// Set defaults
 	agent.EnsureCreationDefaults()
@@ -125,6 +126,9 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 	}
 
 	logger.Infof(ctx, "Custom agent created successfully, ID: %s, name: %s", agent.ID, agent.Name)
+	if agent.PlatformProvided {
+		agent.IsBuiltin = true
+	}
 	return agent, nil
 }
 
@@ -174,6 +178,7 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 	}
 
 	agent.EnsureDefaults()
+	s.filterPlatformBuiltinKnowledge(ctx, agent)
 	return agent, nil
 }
 
@@ -191,6 +196,7 @@ func (s *customAgentService) GetAgentByIDAndTenant(ctx context.Context, id strin
 		return nil, err
 	}
 	agent.EnsureDefaults()
+	s.filterPlatformBuiltinKnowledge(ctx, agent)
 	return agent, nil
 }
 
@@ -256,6 +262,7 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 	// Add custom agents
 	for _, agent := range allAgents {
 		if !types.IsBuiltinAgentID(agent.ID) {
+			s.filterPlatformBuiltinKnowledge(ctx, agent)
 			result = append(result, agent)
 		}
 	}
@@ -301,7 +308,10 @@ func (s *customAgentService) UpdateAgent(
 	}
 
 	// Cannot modify built-in status
-	if existingAgent.IsBuiltin {
+	if existingAgent.PlatformProvided && !canEditPlatformBuiltin(ctx) {
+		return nil, ErrCannotModifyBuiltin
+	}
+	if existingAgent.IsBuiltin && !existingAgent.PlatformProvided {
 		return nil, ErrCannotModifyBuiltin
 	}
 
@@ -475,7 +485,7 @@ func (s *customAgentService) DeleteAgent(ctx context.Context, id string) error {
 	}
 
 	// Cannot delete built-in agents
-	if existingAgent.IsBuiltin {
+	if existingAgent.IsBuiltin || existingAgent.PlatformProvided {
 		return ErrCannotDeleteBuiltin
 	}
 
@@ -513,15 +523,16 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 
 	// Create a new agent with copied data
 	newAgent := &types.CustomAgent{
-		ID:          uuid.New().String(),
-		Name:        sourceAgent.Name + " (副本)",
-		Description: sourceAgent.Description,
-		Avatar:      sourceAgent.Avatar,
-		IsBuiltin:   false, // Copied agents are never built-in
-		TenantID:    tenantID,
-		Config:      sourceAgent.Config,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		ID:               uuid.New().String(),
+		Name:             sourceAgent.Name + " (副本)",
+		Description:      sourceAgent.Description,
+		Avatar:           sourceAgent.Avatar,
+		IsBuiltin:        false, // The presentation flag is set after persistence.
+		PlatformProvided: types.CanManagePlatformBuiltinAgents(ctx),
+		TenantID:         tenantID,
+		Config:           sourceAgent.Config,
+		CreatedAt:        time.Now(),
+		UpdatedAt:        time.Now(),
 	}
 	// The clone is owned by whoever ran the copy, not the original
 	// creator — same reasoning as CopyKnowledgeBase. Skip synthetic
@@ -544,6 +555,9 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 	}
 
 	logger.Infof(ctx, "Agent copied successfully, source ID: %s, new ID: %s", id, newAgent.ID)
+	if newAgent.PlatformProvided {
+		newAgent.IsBuiltin = true
+	}
 	return newAgent, nil
 }
 

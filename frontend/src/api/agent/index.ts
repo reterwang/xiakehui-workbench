@@ -153,6 +153,7 @@ export interface CustomAgent {
   description?: string;
   avatar?: string;
   is_builtin: boolean;
+  platform_provided?: boolean;
   tenant_id?: number;
   created_by?: string;
   // creator_name 由后端 list 接口批量回填，仅用于列表卡片来源徽章。

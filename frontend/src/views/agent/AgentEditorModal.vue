@@ -3574,7 +3574,7 @@ watch(
 
 // 是否为内置智能体
 const isBuiltinAgent = computed(() => {
-  return formData.value.is_builtin === true;
+  return formData.value.is_builtin === true && !formData.value.platform_provided;
 });
 
 // 系统提示词的 placeholder

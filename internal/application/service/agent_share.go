@@ -74,7 +74,7 @@ func pickWorkspaceRerankModelID(models []*types.Model) string {
 // since the ID collides with the receiver's own built-in agent; the source
 // tenant still lists its row so it can remove it.
 func isBuiltinAgent(agent *types.CustomAgent) bool {
-	return agent != nil && (agent.IsBuiltin || types.IsBuiltinAgentID(agent.ID))
+	return agent != nil && (agent.IsBuiltin || agent.PlatformProvided || types.IsBuiltinAgentID(agent.ID))
 }
 
 // receiverAgentView is the copy of a shared agent that other workspaces see.
