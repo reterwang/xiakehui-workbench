@@ -1,5 +1,10 @@
 export default {
   serverTools: {
+    "addDescription": "소스를 붙여넣거나 ZIP을 업로드하여 서버에 스킬을 추가하세요.",
+    "confirmDescription": "스킬이 추가되었습니다. 스킬 정보와 기본 샌드박스를 확인하세요.",
+    "defaultSandbox": "기본 샌드박스",
+    "defaultSandboxHint": "실행 시 기존 샌드박스 설정을 사용합니다. 여기서 선택하거나 설정할 필요가 없습니다.",
+    "existingConfiguration": "기존 설정 사용",
     "builtin": "Built-in",
     "mine": "Created by me",
     "shared": "Shared resources",

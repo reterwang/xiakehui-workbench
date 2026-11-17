@@ -33,13 +33,19 @@ function item(id: string, statuses: string[] = []): SkillCatalogItem {
   }
 }
 
-async function fixture(initial: SkillCatalogItem[], host = false) {
+async function fixture(initial: SkillCatalogItem[], host = false, options: {
+  register?: () => Promise<unknown>
+  issue?: string | null
+} = {}) {
   let catalog = initial
+  const uploads: Array<{ kind: string; value: unknown }> = []
+  const errors: string[] = []
+  const result = { data: { id: 'added', name: 'Added skill', version: '1.0', description: 'Parsed description' } }
   const exports: any = {}
   const mocks: Record<string, unknown> = {
     'vue': require('vue'),
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: () => false }) },
-    'tdesign-vue-next': { MessagePlugin: { error: assert.fail } },
+    'tdesign-vue-next': { MessagePlugin: { error: (message: string) => errors.push(message), success() {} } },
     '@/stores/ui': { useUIStore: () => ({}) },
     '@/stores/deploymentCapabilities': {
       useDeploymentCapabilitiesStore: () => ({
@@ -54,14 +60,24 @@ async function fixture(initial: SkillCatalogItem[], host = false) {
     '@/composables/useConfigSkillInstallProgress': {
       useConfigSkillInstallProgress: () => ({ percentOf: () => null, sync() {}, stopAll() {} }),
     },
-    '@/api/skill': { listSkillCatalog: async () => ({ data: catalog }) },
+    '@/api/skill': {
+      listSkillCatalog: async () => ({ data: catalog }),
+      registerSkillCatalogFromSource: async (value: string) => {
+        uploads.push({ kind: 'source', value })
+        return options.register ? options.register() : result
+      },
+      registerSkillCatalogFromFile: async (value: File, progress: (value: number) => void) => {
+        uploads.push({ kind: 'file', value }); progress(100)
+        return options.register ? options.register() : result
+      },
+    },
     '@/api/system': { listSandboxConfigs: async () => ({ data: [] }) },
     '@/utils/resourceListSearch': { matchesResourceQuery },
     '@/utils/toolResourceGroups': { groupToolResources },
-    '@/utils/skillBundleValidation': { checkSkillBundle: async () => null },
+    '@/utils/skillBundleValidation': { checkSkillBundle: async () => options.issue || null },
     '@/utils/skillTarget': skillTarget,
     '@/utils/skillUpgrade': skillUpgrade,
-    '@/utils': {},
+    '@/utils': { MAX_SKILL_BUNDLE_SIZE_BYTES: 256 * 1024 * 1024, MAX_SKILL_BUNDLE_SIZE_MB: 256 },
     '@/types/mention': { SKILL_ICON: 'tools' },
     '@/utils/assistantDataChange': { useAssistantDataChange() {} },
     'tdesign-icons-vue-next': {},
@@ -87,10 +103,95 @@ async function fixture(initial: SkillCatalogItem[], host = false) {
   await new Promise<void>(resolve => setImmediate(resolve))
   await nextTick()
   return {
-    vm, close: () => app.unmount(),
+    vm, uploads, errors, close: () => app.unmount(),
     reload: async (rows: SkillCatalogItem[]) => { catalog = rows; await vm.loadCatalog(true) },
   }
 }
+
+test('source submission preserves the existing API and confirms once across back, next and finish', async () => {
+  const f = await fixture([])
+  try {
+    f.vm.openAdd(); f.vm.source = '  https://example.com/skill  '
+    await f.vm.handleAddPrimary()
+    assert.deepEqual(f.uploads, [{ kind: 'source', value: 'https://example.com/skill' }])
+    assert.equal(f.vm.addStep, 1)
+    assert.equal(f.vm.adding, true)
+    assert.equal(f.vm.registeredCatalog.name, 'Added skill')
+    f.vm.addStep = 0
+    await f.vm.handleAddPrimary()
+    await f.vm.handleAddPrimary()
+    assert.equal(f.uploads.length, 1)
+    assert.equal(f.vm.adding, false)
+    f.vm.openAdd()
+    assert.equal(f.vm.registeredCatalog, null)
+    assert.equal(f.vm.addStep, 0)
+    assert.equal(f.vm.source, '')
+    assert.deepEqual(f.errors, [])
+  } finally { f.close() }
+})
+
+test('dropped ZIP uses the existing file API and clears the previous file on reopen', async () => {
+  const f = await fixture([])
+  try {
+    const file = { name: 'skill.zip', size: 4096 }
+    f.vm.openAdd(); f.vm.dropFile({ dataTransfer: { files: [file] } })
+    await f.vm.handleAddPrimary()
+    assert.equal(f.uploads.length, 1)
+    assert.equal(f.uploads[0]!.kind, 'file')
+    assert.equal((f.uploads[0]!.value as File).name, 'skill.zip')
+    assert.equal(f.vm.progress, 100)
+    assert.equal(f.vm.addStep, 1)
+    f.vm.openAdd()
+    assert.equal(f.vm.pendingFile, null)
+  } finally { f.close() }
+})
+
+test('archive size and manifest errors keep the add step and never submit a bundle', async () => {
+  const f = await fixture([], false, { issue: 'missingManifest' })
+  try {
+    f.vm.openAdd()
+    f.vm.dropFile({ dataTransfer: { files: [{ name: 'large.zip', size: 257 * 1024 * 1024 }] } })
+    assert.equal(f.vm.pendingFile, null)
+    f.vm.chooseFile({ target: { files: [{ name: 'missing.zip', size: 32 }] } })
+    await f.vm.handleAddPrimary()
+    assert.equal(f.uploads.length, 0)
+    assert.equal(f.vm.addStep, 0)
+    assert.equal(f.vm.adding, true)
+    assert.equal(f.vm.uploading, false)
+    assert.deepEqual(f.errors, ['settings.sandbox.skillBundleTooLarge', 'settings.sandbox.skillBundleMissingManifest'])
+  } finally { f.close() }
+})
+
+test('failed upload preserves the selected source for retry and shows no confirmation', async () => {
+  const f = await fixture([], false, { register: async () => { throw new Error('Upload failed') } })
+  try {
+    f.vm.openAdd(); f.vm.source = 'https://example.com/skill'
+    await f.vm.handleAddPrimary()
+    assert.equal(f.vm.addStep, 0)
+    assert.equal(f.vm.registeredCatalog, null)
+    assert.equal(f.vm.source, 'https://example.com/skill')
+    assert.equal(f.vm.uploading, false)
+    assert.deepEqual(f.errors, ['Upload failed'])
+  } finally { f.close() }
+})
+
+test('repeated actions while uploading cannot reset inputs or send a second request', async () => {
+  let complete!: (value: unknown) => void
+  const pending = new Promise(resolve => { complete = resolve })
+  const f = await fixture([], false, { register: () => pending })
+  try {
+    f.vm.openAdd(); f.vm.source = 'https://example.com/skill'
+    const upload = f.vm.handleAddPrimary()
+    await f.vm.handleAddPrimary(); f.vm.openAdd()
+    f.vm.dropFile({ dataTransfer: { files: [{ name: 'other.zip', size: 1 }] } })
+    assert.equal(f.uploads.length, 1)
+    assert.equal(f.vm.pendingFile, null)
+    assert.equal(f.vm.source, 'https://example.com/skill')
+    complete({ data: { id: 'added', name: 'Added skill' } })
+    await upload
+    assert.equal(f.vm.addStep, 1)
+  } finally { f.close() }
+})
 
 const rows = (vm: any) => Array.from(vm.groups).flatMap((group: any) => Array.from(group.rows)) as any[]
 const ids = (vm: any) => rows(vm).map(row => row.id)

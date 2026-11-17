@@ -1,5 +1,10 @@
 export default {
   serverTools: {
+    "addDescription": "粘贴来源或上传 zip，将技能添加到服务器。",
+    "confirmDescription": "技能已添加，请确认技能信息和默认沙箱。",
+    "defaultSandbox": "默认沙箱",
+    "defaultSandboxHint": "执行时沿用现有沙箱配置，无需在此选择或配置。",
+    "existingConfiguration": "沿用现有配置",
     "builtin": "内置",
     "mine": "我创建的",
     "shared": "共享资源",

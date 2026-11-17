@@ -1,5 +1,10 @@
 export default {
   serverTools: {
+    "addDescription": "Paste a source or upload a ZIP to add the skill to the server.",
+    "confirmDescription": "Skill added. Review its details and the default sandbox.",
+    "defaultSandbox": "Default sandbox",
+    "defaultSandboxHint": "Uses the existing sandbox configuration when run. No selection or setup is needed here.",
+    "existingConfiguration": "Existing configuration",
     "builtin": "Built-in",
     "mine": "Created by me",
     "shared": "Shared resources",

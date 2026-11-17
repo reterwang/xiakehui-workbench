@@ -1,5 +1,10 @@
 export default {
   serverTools: {
+    "addDescription": "Вставьте источник или загрузите ZIP, чтобы добавить навык на сервер.",
+    "confirmDescription": "Навык добавлен. Проверьте сведения и песочницу по умолчанию.",
+    "defaultSandbox": "Песочница по умолчанию",
+    "defaultSandboxHint": "При запуске используется существующая конфигурация песочницы. Здесь ничего выбирать или настраивать не нужно.",
+    "existingConfiguration": "Текущая конфигурация",
     "builtin": "Built-in",
     "mine": "Created by me",
     "shared": "Shared resources",

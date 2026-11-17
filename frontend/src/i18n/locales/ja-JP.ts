@@ -1,5 +1,10 @@
 export default {
   serverTools: {
+    "addDescription": "ソースを貼り付けるか ZIP をアップロードして、スキルをサーバーに追加します。",
+    "confirmDescription": "スキルを追加しました。スキル情報とデフォルトのサンドボックスを確認してください。",
+    "defaultSandbox": "デフォルトのサンドボックス",
+    "defaultSandboxHint": "実行時は既存のサンドボックス設定を使用します。ここでの選択や設定は不要です。",
+    "existingConfiguration": "既存の設定を使用",
     "builtin": "Built-in",
     "mine": "Created by me",
     "shared": "Shared resources",
