@@ -8,19 +8,19 @@
         <span v-else class="avatar-placeholder">{{ userInitial }}</span>
       </div>
       <div v-if="!uiStore.sidebarCollapsed" class="user-info">
-          <!-- 多空间 / superuser：首行空间名，次行 username · 角色。单空间：昵称 + 邮箱。 -->
+          <!-- 多空间 / superuser：首行空间名，次行姓名 · 角色。单空间：姓名 + 邮箱。 -->
           <template v-if="showTenantIdentityLine">
             <div class="user-tenant-name" :title="activeTenantName">{{ activeTenantName }}</div>
             <div class="user-tenant-meta">
-              <span v-if="userName && userName !== activeTenantName" class="user-tenant-meta-name">{{ userName }}</span>
-              <span v-if="(userName && userName !== activeTenantName) && currentRoleLabel"
+              <span v-if="userCardName && userCardName !== activeTenantName" class="user-tenant-meta-name">{{ userCardName }}</span>
+              <span v-if="(userCardName && userCardName !== activeTenantName) && currentRoleLabel"
                 class="user-tenant-meta-sep">·</span>
               <t-icon v-if="currentRoleIcon" :name="currentRoleIcon" size="12px" class="user-tenant-meta-icon" />
               <span v-if="currentRoleLabel" class="user-tenant-meta-role">{{ currentRoleLabel }}</span>
             </div>
           </template>
           <template v-else>
-            <div class="user-name">{{ userName }}</div>
+            <div class="user-name">{{ userCardName }}</div>
             <div class="user-email">{{ userEmail }}</div>
           </template>
         </div>
@@ -269,6 +269,8 @@ const userInfo = computed(() => ({
 }))
 
 const userName = computed(() => userInfo.value.username)
+// 卡片优先展示身份服务同步的姓名，未提供姓名时保留登录用户名。
+const userCardName = computed(() => authStore.user?.display_name?.trim() || userName.value)
 const userEmail = computed(() => userInfo.value.email)
 const userAvatar = computed(() => userInfo.value.avatar)
 
