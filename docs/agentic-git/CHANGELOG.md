@@ -5,7 +5,7 @@
 ## 0115 第115批－工具箱分组统一图标标题与折叠交互（界面，2026-11-18）
 
 - Plan：用户确认技能管理与 MCP 服务的「内置／我创建的／共享资源」沿用智能体页面的图标、文字、数量及箭头样式，支持点击标题展开／收起，默认全部展开；验证通过后更新云端。
-- Do：新增共用 ToolResourceSection.vue，复用 resource-section-header 样式和现有分类图标，使用原生按钮支持鼠标、Enter 与 Space；每组独立维护状态和唯一 aria-controls，折叠仅隐藏内容，保留已挂载卡片状态。SkillSettings.vue 与 McpSettings.vue 接入同一组件，保留分组、搜索、数量及资源操作。
+- Do：新增共用 ToolResourceSection.vue，复用 resource-section-header 样式和现有分类图标，使用原生按钮支持鼠标、Enter 与 Space；每组独立维护状态和唯一 aria-controls，折叠仅隐藏内容，保留已挂载卡片状态。SkillSettings.vue 与 McpSettings.vue 接入同一组件，保留分组、搜索、数量及资源操作。发布前对照线上确认 MCP 卡片标题仍为 16px，保留其原有分组容器样式，避免标题改造连带改变卡片。
 - Check：从 HEAD 提取前端，仅叠加本批三个实现文件，23 项技能／MCP 回归、vue-tsc 与 Vite 生产构建通过，保留既有大包提示。ego-browser 核对三组默认展开、独立折叠、空组、键盘操作、隐藏时数量更新与内容状态保留，完成桌面、390px 窄屏和暗色检查；初次预览缺少离线图标脚本，补齐预览资源后确认全部五个图标并复核截图。尚未发布云端。
 - Act：仅提交本批实现及记录，保留既有登录、翻译、方案和历史记录改动。证据位于忽略目录 .standard-runtime/tool-sections-0115；后续从本批提交构建前端，单列发布与真实页面验收结果。
 

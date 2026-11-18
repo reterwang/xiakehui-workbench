@@ -26,7 +26,7 @@
         </t-button>
       </div>
       <div v-else>
-        <ToolResourceSection v-for="group in serviceGroups" :key="group.key" :group="group.key"
+        <ToolResourceSection v-for="group in serviceGroups" :key="group.key" class="tool-section" :group="group.key"
           :title="t(`serverTools.${group.key}`)" :count="group.rows.length">
         <div class="services-grid">
         <article v-for="service in group.rows" :key="service.id" class="service-card">
@@ -325,6 +325,7 @@ defineExpose({ openAdd: handleAdd })
 </script>
 
 <style scoped lang="less">
+.tool-section { margin-bottom:28px; h3 { display:flex; gap:10px; font-size:16px; } h3 span { color:var(--td-text-color-secondary); } }
 @import (reference) '@/components/css/provider-card.less';
 
 @import (reference) '@/components/css/settings-section.less';
