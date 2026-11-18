@@ -5,8 +5,8 @@
     </Teleport>
     <t-loading v-if="loading" :text="t('common.loading')" />
     <template v-else>
-      <section v-for="group in groups" :key="group.key" class="tool-section">
-        <h3>{{ t(`serverTools.${group.key}`) }} <span>{{ group.rows.length }}</span></h3>
+      <ToolResourceSection v-for="group in groups" :key="group.key" :group="group.key"
+        :title="t(`serverTools.${group.key}`)" :count="group.rows.length">
         <p v-if="!group.rows.length" class="empty">{{ t('common.noResult') }}</p>
         <div v-else class="skill-grid">
           <article v-for="skill in group.rows" :key="skill.id" class="skill-card">
@@ -23,7 +23,7 @@
             </div>
           </article>
         </div>
-      </section>
+      </ToolResourceSection>
     </template>
     <SettingDrawer v-model:visible="adding" :title="t('settings.skills.addSkill')"
       :description="t(addStep === 0 ? 'serverTools.addDescription' : 'serverTools.confirmDescription')"
@@ -127,6 +127,7 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { listSkillCatalog, registerSkillCatalogFromFile, registerSkillCatalogFromSource, deleteSkillCatalog, setSkillCatalogEnabled, type SkillCatalogItem, type SkillCatalogRegisterResult } from '@/api/skill'
 import ToolShareButton from '@/components/ToolShareButton.vue'
+import ToolResourceSection from '@/components/ToolResourceSection.vue'
 import SkillFilesDrawer from '@/components/SkillFilesDrawer.vue'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
 import { checkSkillBundle } from '@/utils/skillBundleValidation'
@@ -258,7 +259,7 @@ defineExpose({ openAdd })
 </script>
 <style scoped lang="less">
 .skill-settings { width: 100%; }
-.tool-section { margin-bottom: 28px; h3 { display:flex; gap:10px; align-items:center; font-size:16px; } h3 span,.empty { color:var(--td-text-color-secondary); font-size:13px; } }
+.empty { color:var(--td-text-color-secondary); font-size:13px; }
 .skill-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:14px; }
 .skill-card { display:flex; flex-direction:column; padding:18px; border:1px solid var(--td-component-border); border-radius:10px; background:var(--td-bg-color-container); }
 .card-title,.card-footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }

@@ -26,8 +26,8 @@
         </t-button>
       </div>
       <div v-else>
-        <section v-for="group in serviceGroups" :key="group.key" class="tool-section">
-        <h3>{{ t(`serverTools.${group.key}`) }} <span>{{ group.rows.length }}</span></h3>
+        <ToolResourceSection v-for="group in serviceGroups" :key="group.key" :group="group.key"
+          :title="t(`serverTools.${group.key}`)" :count="group.rows.length">
         <div class="services-grid">
         <article v-for="service in group.rows" :key="service.id" class="service-card">
           <div class="service-card__main">
@@ -108,7 +108,7 @@
           <span class="service-card--add__label">{{ $t('mcpSettings.addService') }}</span>
         </button>
         </div>
-        </section>
+        </ToolResourceSection>
       </div>
     </template>
 
@@ -138,6 +138,7 @@ import {
 } from '@/api/mcp-service'
 import McpServiceDialog from './components/McpServiceDialog.vue'
 import ToolShareButton from '@/components/ToolShareButton.vue'
+import ToolResourceSection from '@/components/ToolResourceSection.vue'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
 import { useAuthStore } from '@/stores/auth'
 import { groupToolResources } from '@/utils/toolResourceGroups'
@@ -324,7 +325,6 @@ defineExpose({ openAdd: handleAdd })
 </script>
 
 <style scoped lang="less">
-.tool-section { margin-bottom:28px; h3 { display:flex; gap:10px; font-size:16px; } h3 span { color:var(--td-text-color-secondary); } }
 @import (reference) '@/components/css/provider-card.less';
 
 @import (reference) '@/components/css/settings-section.less';
