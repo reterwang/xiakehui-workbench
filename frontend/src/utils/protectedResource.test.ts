@@ -30,7 +30,7 @@ test('download filenames preserve Unicode and remove path components', () => {
 // Minimal DOM adapter exercises the actual hydration/fetch pipeline without
 // adding a browser-emulation dependency to the application.
 function imageRoot(source: string) {
-  const root: any = { replacement: null, removed: false, querySelectorAll: () => root.replacement || root.removed ? [] : [img] }
+  const root: any = { replacement: null, removed: false, failureHint: null, querySelectorAll: () => root.replacement || root.removed ? [] : [img] }
   const attrs: Record<string, string> = { src: source }
   const img: any = {
     alt: '比赛 PPT', dataset: {}, style: { display: '' },
@@ -40,8 +40,12 @@ function imageRoot(source: string) {
     setAttribute: (key: string, value: string) => { attrs[key] = value },
     removeAttribute: (key: string) => { delete attrs[key] },
     replaceWith: (link: any) => { root.replacement = link },
+    after: (hint: any) => { root.failureHint = hint; hint.isConnected = true },
     remove: () => { root.removed = true },
-    ownerDocument: { createElement: (tag: string) => ({ tag, dataset: {}, addEventListener() {} }) },
+    ownerDocument: { createElement: (tag: string) => ({
+      tag, dataset: {}, isConnected: false, addEventListener() {}, setAttribute() {},
+      remove() { this.isConnected = false; root.failureHint = null },
+    }) },
   }
   return { root, img }
 }
@@ -165,7 +169,8 @@ test('a settled 404 recovers on the same DOM node without a Markdown change', as
   await hydrateProtectedFileImages(image.root, messageAccess)
   assert.equal(image.root.removed, false)
   assert.equal(image.img.style.display, 'none')
-  assert.equal(paragraph.style.display, 'none', 'no empty image paragraph is left visible')
+  assert.equal(paragraph.style.display, '', 'the paragraph keeps the failure explanation visible')
+  assert.match(image.root.failureHint?.textContent || '', /图片/)
   await hydrateProtectedFileImages(image.root, messageAccess)
   assert.equal(calls, 1, 'known-missing requests remain cached')
   clearProtectedFileFailureCache()
@@ -174,7 +179,29 @@ test('a settled 404 recovers on the same DOM node without a Markdown change', as
   assert.match(image.img.src, /^blob:/)
   assert.equal(image.img.style.display, '')
   assert.equal(paragraph.style.display, '')
+  assert.equal(image.root.failureHint, null, 'recovery removes the failure explanation')
 })
+
+for (const status of [403, 404, 500]) {
+  test(`HTTP ${status} shows a failure explanation instead of an empty image, then recovers`, async (t) => {
+    hydrationEnvironment(t)
+    const image = imageRoot(`local://2/exports/failure-hint-${status}.png`)
+    let calls = 0
+    globalThis.fetch = async () => ++calls === 1 ? new Response(null, { status }) : pngResponse()
+    await hydrateProtectedFileImages(image.root, messageAccess)
+    assert.equal(image.img.style.display, 'none')
+    assert.equal(image.root.failureHint?.className, 'protected-image-error')
+    assert.match(image.root.failureHint?.textContent || '', /图片/)
+    await hydrateProtectedFileImages(image.root, messageAccess)
+    assert.equal(calls, 1, 'a visible error does not cause an automatic retry loop')
+    clearProtectedFileFailureCache()
+    await hydrateProtectedFileImages(image.root, messageAccess)
+    assert.equal(calls, 2)
+    assert.match(image.img.src, /^blob:/)
+    assert.equal(image.img.style.display, '')
+    assert.equal(image.root.failureHint, null)
+  })
+}
 
 test('a stale message 404 cannot remove an image loaded with the corrected message ID', async (t) => {
   hydrationEnvironment(t)

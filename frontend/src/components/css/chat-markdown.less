@@ -627,6 +627,18 @@
     100% { background-position: -100% 0; }
   }
 
+  :deep(.protected-image-error) {
+    display: inline-block;
+    margin: 8px 0;
+    padding: 10px 14px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--app-radius-md);
+    background: var(--td-bg-color-secondarycontainer);
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-sm);
+    line-height: 1.6;
+  }
+
   :deep(p:has(> img:only-child)) {
     margin: 1.25em 0;
     line-height: 0;

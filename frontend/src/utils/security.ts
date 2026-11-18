@@ -3,6 +3,7 @@
  */
 
 import DOMPurify from 'dompurify';
+import { protectedImageFailureText } from './protectedImageFailure.ts';
 import { applyProtectedFile, responseFileName, RESOURCE_PREVIEW_EVENT, type LoadedProtectedFile } from './protectedResource.ts';
 import type { Config, NodeHook } from 'dompurify';
 import {
@@ -435,19 +436,20 @@ export function createSafeImage(src: string, alt: string = '', title: string = '
 type ProtectedFileLoadResult =
   | ({ status: 'loaded' } & LoadedProtectedFile)
   | { status: 'missing' }
-  | { status: 'failed' };
+  | { status: 'failed'; httpStatus?: number };
 
 type HiddenProtectedImage = {
   display: string;
   parent: HTMLElement | null;
   parentDisplay: string;
+  hint: HTMLElement;
 };
 
 type ProtectedFileCacheState = {
   blobByRequest: Map<string, LoadedProtectedFile>;
   fileBySource: Map<string, LoadedProtectedFile>;
   missingRequests: Set<string>;
-  failures: Map<string, number>;
+  failures: Map<string, { time: number; httpStatus?: number }>;
   inflight: Map<string, Promise<ProtectedFileLoadResult>>;
   retryGeneration: number;
   imageRequests: WeakMap<HTMLImageElement, string>;
@@ -470,10 +472,10 @@ const protectedFileCacheState = (() => {
   });
   if (typeof window === 'undefined') return fresh();
   const scope = window as typeof window & {
-    __weknoraProtectedFileCacheV4__?: ProtectedFileCacheState;
+    __weknoraProtectedFileCacheV5__?: ProtectedFileCacheState;
   };
-  scope.__weknoraProtectedFileCacheV4__ ||= fresh();
-  return scope.__weknoraProtectedFileCacheV4__;
+  scope.__weknoraProtectedFileCacheV5__ ||= fresh();
+  return scope.__weknoraProtectedFileCacheV5__;
 })();
 
 const protectedFileBlobCache = protectedFileCacheState.blobByRequest;
@@ -529,26 +531,28 @@ function forEachProtectedImageWithSource(
   });
 }
 
-function hideMissingProtectedImages(root: ParentNode, sourceURL: string, requestKey: string): void {
+function showProtectedImageFailure(root: ParentNode, sourceURL: string, requestKey: string, status?: number): void {
   forEachProtectedImageWithSource(root, sourceURL, requestKey, (img) => {
     // Keep the node addressable for completion/scope retries. v-stable-html
-    // skips unchanged HTML, so removing it would make a settled 404 permanent
-    // even after failure state is cleared and the resource becomes readable.
+    // skips unchanged HTML, so removing it would prevent later recovery.
     if (!hiddenProtectedImages.has(img)) {
       const parent = img.parentElement;
       const standalone = parent?.tagName === 'P' && !parent.textContent?.trim() && parent.children.length === 1
         ? parent : null;
       hiddenProtectedImages.set(img, {
         display: img.style.display, parent: standalone, parentDisplay: standalone?.style.display || '',
+        hint: img.ownerDocument.createElement('span'),
       });
     }
     img.style.display = 'none';
     img.setAttribute('data-protected-hidden', '1');
-    const parent = hiddenProtectedImages.get(img)?.parent;
-    if (parent) {
-      parent.style.display = 'none';
-      parent.setAttribute('data-protected-hidden', '1');
-    }
+    const hint = hiddenProtectedImages.get(img)!.hint;
+    hint.className = 'protected-image-error';
+    hint.setAttribute('role', 'status');
+    hint.textContent = protectedImageFailureText(status);
+    // Streaming patches may remove this sibling while preserving the image.
+    // Reattach the same hint on the next pass, including cached failures.
+    if (!hint.isConnected) img.after(hint);
     img.dataset.authHydrated = '0';
   });
 }
@@ -557,6 +561,7 @@ function applyHydratedProtectedImage(root: ParentNode, sourceURL: string, file: 
   forEachProtectedImageWithSource(root, sourceURL, requestKey, (img) => {
     const hidden = hiddenProtectedImages.get(img);
     if (hidden) {
+      hidden.hint.remove();
       img.style.display = hidden.display;
       img.removeAttribute('data-protected-hidden');
       if (hidden.parent) {
@@ -647,7 +652,7 @@ export async function hydrateProtectedFileImages(
     }
     protectedImageRequests.set(img, requestKey);
     if (protectedFileMissingRequests.has(requestKey)) {
-      hideMissingProtectedImages(root, sourceURL, requestKey);
+      showProtectedImageFailure(root, sourceURL, requestKey, 404);
       return;
     }
     img.dataset.authHydrated = '1';
@@ -659,7 +664,8 @@ export async function hydrateProtectedFileImages(
     }
 
     const lastFailure = protectedFileFailureCache.get(requestKey);
-    if (lastFailure !== undefined && Date.now() - lastFailure < PROTECTED_FILE_RETRY_COOLDOWN_MS) {
+    if (lastFailure !== undefined && Date.now() - lastFailure.time < PROTECTED_FILE_RETRY_COOLDOWN_MS) {
+      showProtectedImageFailure(root, sourceURL, requestKey, lastFailure.httpStatus);
       img.dataset.authHydrated = '0';
       return;
     }
@@ -682,10 +688,11 @@ export async function hydrateProtectedFileImages(
             if (!resp.ok) {
               if (attempt === 0 && generation !== protectedFileCacheState.retryGeneration) continue;
               if (resp.status === 404) {
-                protectedFileFailureCache.set(requestKey, Date.now());
+                protectedFileFailureCache.set(requestKey, { time: Date.now(), httpStatus: 404 });
                 return { status: 'missing' };
               }
-              throw new Error(`HTTP ${resp.status}`);
+              protectedFileFailureCache.set(requestKey, { time: Date.now(), httpStatus: resp.status });
+              return { status: 'failed', httpStatus: resp.status };
             }
             const blob = await resp.blob();
             const blobURL = URL.createObjectURL(blob);
@@ -696,7 +703,7 @@ export async function hydrateProtectedFileImages(
           } catch (error) {
             if (attempt === 0 && generation !== protectedFileCacheState.retryGeneration) continue;
             console.warn('[security] hydrateProtectedFileImages failed:', error);
-            protectedFileFailureCache.set(requestKey, Date.now());
+            protectedFileFailureCache.set(requestKey, { time: Date.now() });
             return { status: 'failed' };
           }
         }
@@ -716,10 +723,11 @@ export async function hydrateProtectedFileImages(
     }
     if (result.status === 'missing') {
       protectedFileMissingRequests.add(requestKey);
-      hideMissingProtectedImages(root, sourceURL, requestKey);
+      showProtectedImageFailure(root, sourceURL, requestKey, 404);
       return;
     }
     if (result.status === 'failed') {
+      showProtectedImageFailure(root, sourceURL, requestKey, result.httpStatus);
       img.dataset.authHydrated = '0';
     }
   }));

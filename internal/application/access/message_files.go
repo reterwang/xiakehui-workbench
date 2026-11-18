@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -207,6 +208,9 @@ func collectKBEvidenceFromValue(
 		}
 	case types.ToolCall:
 		if val.Result != nil {
+			if val.Result.Success {
+				collectWikiFileEvidence(val.Name, val.Result.Output, handle, addKB)
+			}
 			collectKBEvidenceFromValue(val.Result.Output, handle, kbID, knowledgeID, addKB, addKnowledge)
 			collectKBEvidenceFromValue(val.Result.Data, handle, kbID, knowledgeID, addKB, addKnowledge)
 		}
@@ -227,6 +231,43 @@ func collectKBEvidenceFromValue(
 	case []map[string]interface{}:
 		for _, item := range val {
 			collectKBEvidenceFromValue(item, handle, kbID, knowledgeID, addKB, addKnowledge)
+		}
+	}
+}
+
+// Wiki tools persist Markdown inside XML-like page envelopes, rather than the
+// JSON records used by knowledge search. Keep each exact handle paired with
+// that page's header: a neighbouring page (or found_kbs for the whole call)
+// cannot provide the KB identity for an image it did not contain. Page bodies
+// are not escaped XML, so an XML decoder would reject ordinary Markdown.
+var (
+	wikiReadFilePages    = regexp.MustCompile(`(?s)<wiki_page>(.*?)</wiki_page>`)
+	wikiReadFileHeader   = regexp.MustCompile(`(?s)^\s*<metadata>\s*<knowledge_base_id>([^<>]+)</knowledge_base_id>.*?</metadata>(.*)$`)
+	wikiSearchFilePages  = regexp.MustCompile(`(?s)<page>(.*?)</page>`)
+	wikiSearchFileHeader = regexp.MustCompile(`(?s)^\s*<knowledge_base_id>([^<>]+)</knowledge_base_id>(.*)$`)
+)
+
+func collectWikiFileEvidence(tool, output, handle string, addKB func(string)) {
+	var pages, header *regexp.Regexp
+	var pageTag string
+	switch tool {
+	case "wiki_read_page":
+		pages, header, pageTag = wikiReadFilePages, wikiReadFileHeader, "<wiki_page>"
+	case "wiki_search":
+		pages, header, pageTag = wikiSearchFilePages, wikiSearchFileHeader, "<page>"
+	default:
+		return
+	}
+	for _, page := range pages.FindAllStringSubmatch(output, -1) {
+		if strings.Contains(page[1], pageTag) {
+			continue // An incomplete/nested page cannot borrow another page's header.
+		}
+		evidence := header.FindStringSubmatch(page[1])
+		if len(evidence) != 3 {
+			continue
+		}
+		if kbID := strings.TrimSpace(evidence[1]); kbID != "" && textHasResourceHandle(evidence[2], handle) {
+			addKB(kbID)
 		}
 	}
 }
