@@ -16,6 +16,7 @@ import {
 import { AUDIT_ACTION_LOCALE_DEFAULTS, getAuditActionLocaleDefault } from './auditActionLocaleDefaults.ts'
 import { writeLocaleModule } from './localeSerialize.ts'
 import { toolShareMessages } from './toolShare.ts'
+import { mcpToolViewerMessages } from './mcpToolViewer.ts'
 
 import enUS from './locales/en-US.ts'
 import jaJP from './locales/ja-JP.ts'
@@ -25,12 +26,12 @@ import zhCN from './locales/zh-CN.ts'
 import zhTW from './locales/zh-TW.ts'
 
 export const LOCALE_BUNDLES = {
-  'en-US': { ...enUS, toolShare: toolShareMessages.en },
-  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh },
-  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh },
-  'ko-KR': { ...koKR, toolShare: toolShareMessages.en },
-  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en },
-  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en },
+  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'] },
+  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'] },
+  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'] },
+  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'] },
+  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'] },
+  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'] },
 } as const
 
 export type LocaleName = keyof typeof LOCALE_BUNDLES

@@ -8,14 +8,15 @@ import zhTW from './locales/zh-TW.ts'
 import { BUILT_IN_DEFAULT, resolveDefaultLocale } from './resolveDefaultLocale.ts'
 import { pluralRules } from './pluralizationRules.ts'
 import { toolShareMessages } from './toolShare.ts'
+import { mcpToolViewerMessages } from './mcpToolViewer.ts'
 
 const messages = {
-  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh },
-  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh },
-  'en-US': { ...enUS, toolShare: toolShareMessages.en },
-  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en },
-  'ko-KR': { ...koKR, toolShare: toolShareMessages.en },
-  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en }
+  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'] },
+  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'] },
+  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'] },
+  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'] },
+  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'] },
+  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'] }
 }
 
 // User's explicit past choice wins; otherwise use the deployment default.

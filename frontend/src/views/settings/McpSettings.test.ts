@@ -180,6 +180,27 @@ test('receiving a shared service does not grant management rights', async () => 
   } finally { f.close() }
 })
 
+test('every visible service opens the read-only tool viewer without management rights', async () => {
+  const f = await fixture(undefined, false)
+  try {
+    for (const service of [
+      { ...f.service, is_builtin: true },
+      { ...f.service, platform_provided: true },
+      { ...f.service, can_manage: true },
+      { ...f.service, shared: true },
+    ]) {
+      f.vm.handleViewTools(service)
+      assert.equal(f.vm.toolsVisible, true)
+      assert.deepEqual(Object.keys(f.vm.toolsService).sort(), ['id', 'name'])
+      assert.equal(f.vm.toolsService.id, service.id)
+      assert.equal(f.vm.dialogVisible, false)
+      f.vm.toolsVisible = false
+    }
+    assert.equal(f.calls.length, 0)
+    assert.equal(f.deletes.length, 0)
+  } finally { f.close() }
+})
+
 const rows = () => [
   { id: 'builtin', name: 'Knowledge', description: 'Search docs', enabled: false, is_builtin: true, transport_type: 'http-streamable' },
   { id: 'logs', name: '日志 Logs', description: 'hidden legacy text', usage_instructions: 'Audit REPORT', enabled: true, can_manage: true, transport_type: 'sse', headers: { Authorization: 'secret-fixture' } },

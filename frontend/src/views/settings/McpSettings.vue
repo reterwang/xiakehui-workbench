@@ -37,20 +37,24 @@
                   <t-icon name="tools" size="14px" />
                 </div>
                 <h3 class="service-card__title" :title="service.name">{{ service.name }}</h3>
-                <span v-if="service.is_builtin || service.platform_provided" class="service-card__builtin">{{ $t('mcpSettings.builtin') }}</span>
-                <span v-if="service.shared && service.organization_name && !service.platform_provided" class="service-card__builtin">{{ $t('toolShare.source') }}：{{ service.organization_name }}</span>
-                <div v-if="canManage(service)" class="service-card__actions">
-                  <ToolShareButton v-if="!service.platform_provided && !service.is_builtin" kind="mcp" :resource-id="service.id" :name="service.name" @changed="loadServices" />
-                  <button type="button" class="service-card__icon-btn" :title="$t('common.edit')"
+                <div class="service-card__actions">
+                  <button type="button" class="service-card__icon-btn" :title="$t('mcpToolViewer.viewTools')"
+                    :aria-label="`${service.name} · ${$t('mcpToolViewer.viewTools')}`" @click="handleViewTools(service)">
+                    <t-icon name="view-list" size="14px" />
+                  </button>
+                  <ToolShareButton v-if="canManage(service) && !service.platform_provided && !service.is_builtin" kind="mcp" :resource-id="service.id" :name="service.name" @changed="loadServices" />
+                  <button v-if="canManage(service)" type="button" class="service-card__icon-btn" :title="$t('common.edit')"
                     :aria-label="`${service.name} · ${$t('common.edit')}`" @click="handleEdit(service)">
                     <t-icon name="edit" size="14px" />
                   </button>
-                  <button v-if="!service.is_builtin" type="button" class="service-card__icon-btn service-card__icon-btn--danger"
+                  <button v-if="canManage(service) && !service.is_builtin" type="button" class="service-card__icon-btn service-card__icon-btn--danger"
                     :disabled="togglingIds.has(service.id)" :title="$t('common.delete')"
                     :aria-label="`${service.name} · ${$t('common.delete')}`" @click="handleDelete(service)">
                     <t-icon name="delete" size="14px" />
                   </button>
                 </div>
+                <span v-if="service.is_builtin || service.platform_provided" class="service-card__builtin">{{ $t('mcpSettings.builtin') }}</span>
+                <span v-if="service.shared && service.organization_name && !service.platform_provided" class="service-card__builtin">{{ $t('toolShare.source') }}：{{ service.organization_name }}</span>
               </div>
               <p v-if="serviceUsage(service)" class="service-card__desc" :title="serviceUsage(service)">
                 {{ serviceUsage(service).replace(/\s+/g, ' ') }}
@@ -112,6 +116,8 @@
       </div>
     </template>
 
+    <McpToolsDrawer v-model:visible="toolsVisible" :service="toolsService" />
+
     <!-- Add/Edit Drawer -->
     <McpServiceDialog
       v-model:visible="dialogVisible"
@@ -137,6 +143,7 @@ import {
   type MCPService
 } from '@/api/mcp-service'
 import McpServiceDialog from './components/McpServiceDialog.vue'
+import McpToolsDrawer from './components/McpToolsDrawer.vue'
 import ToolShareButton from '@/components/ToolShareButton.vue'
 import ToolResourceSection from '@/components/ToolResourceSection.vue'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
@@ -161,6 +168,8 @@ const dialogVisible = ref(false)
 const dialogMode = ref<'add' | 'edit'>('add')
 const currentService = ref<MCPService | null>(null)
 const dialogInitialStep = ref<0 | 1>(0)
+const toolsVisible = ref(false)
+const toolsService = ref<Pick<MCPService, 'id' | 'name'> | null>(null)
 const togglingIds = ref(new Set<string>())
 const serviceUsage = (service: MCPService) => service.usage_instructions?.trim() || service.description?.trim() || ''
 const query = ref('')
@@ -208,6 +217,12 @@ const handleEdit = (service: MCPService, initialStep: 0 | 1 = 0) => {
   dialogMode.value = 'edit'
   dialogInitialStep.value = initialStep
   dialogVisible.value = true
+}
+
+const handleViewTools = (service: MCPService) => {
+  if (!service.id) return
+  toolsService.value = { id: service.id, name: service.name }
+  toolsVisible.value = true
 }
 
 // Handle dialog success (edit-mode update): close + refresh.
