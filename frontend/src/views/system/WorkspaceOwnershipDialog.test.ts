@@ -56,12 +56,27 @@ test('ownership transfer sends one space-scoped request and succeeds only after 
   assert.equal(h.vm.submitting, true)
   assert.deepEqual(JSON.parse(JSON.stringify(h.requests[0])), {
     url: '/api/v1/system/admin/platform/tenants/42/ownership-transfer',
-    data: { previous_owner_id: 'a', successor_email: 'b@example.test' },
+    data: { previous_owner_id: 'a', successor_email: 'b@example.test', request_id: 'e588d5bb-c2cf-4de5-9767-aef2959cb21f' },
   })
   commit()
   await pending
   assert.deepEqual(h.events.map(event => event[0]), ['message', 'visible', 'success'])
   assert.equal(h.vm.submitting, false)
+})
+
+test('ordinary successor sees success after the server completes both the copy and transfer', async t => {
+  const h = setup(t)
+  await flush()
+  h.vm.successorId = 'b'
+  h.write(async () => ({ mode: 'transfer_and_copy', data: { id: 'e588d5bb-c2cf-4de5-9767-aef2959cb21f' } }))
+  h.read(async () => ({ data: { completed: 1, status: 'failed', error: '技能同名' }, total: 1 }))
+  await h.vm.submit()
+  assert.match(h.vm.error, /技能同名/)
+  assert.equal(h.events.length, 0)
+  h.read(async () => ({ data: { completed: 1, status: 'completed' }, total: 1 }))
+  await h.vm.submit()
+  assert.equal(h.requests[0]!.data.request_id, h.requests[1]!.data.request_id)
+  assert.match(h.events[0][1], /空间已交接.*个人空间/)
 })
 
 test('root receives a copy and success is reported only after the copy completes', async t => {

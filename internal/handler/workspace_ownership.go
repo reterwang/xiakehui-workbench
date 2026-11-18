@@ -29,14 +29,18 @@ func (h *PlatformManagementHandler) TransferOwnership(c *gin.Context) {
 		c.Error(apperrors.NewNotFoundError("接替账号不存在、已停用或已删除"))
 		return
 	}
-	if service.IsRootCopyUser(&successor) {
+	if service.IsRootCopyUser(&successor) || successor.TenantID != tenantID {
 		if h.rootCopy == nil {
 			c.Error(apperrors.NewInternalServerError("空间复制服务未就绪"))
 			return
 		}
 		job, err := h.rootCopy.Start(ctx, tenantID, req.PreviousOwnerID, req.SuccessorEmail, req.RequestID)
 		if err == nil {
-			c.JSON(http.StatusAccepted, gin.H{"success": true, "mode": "copy_to_root", "data": job, "total": job.Total()})
+			mode := "transfer_and_copy"
+			if service.IsRootCopyUser(&successor) {
+				mode = "copy_to_root"
+			}
+			c.JSON(http.StatusAccepted, gin.H{"success": true, "mode": mode, "data": job, "total": job.Total()})
 			return
 		}
 		workspaceOwnershipError(c, err)
@@ -71,6 +75,8 @@ func workspaceOwnershipError(c *gin.Context, err error) {
 		c.Error(apperrors.NewValidationError(err.Error()))
 	case errors.Is(err, service.ErrWorkspaceSuccessorMissing), errors.Is(err, gorm.ErrRecordNotFound):
 		c.Error(apperrors.NewNotFoundError("空间或接替账号不存在、已停用或已删除"))
+	case errors.Is(err, service.ErrWorkspaceCopyPending):
+		c.Error(apperrors.NewConflictError(err.Error()))
 	case errors.Is(err, service.ErrWorkspaceOwnershipConflict), errors.Is(err, service.ErrMembershipAlreadyExists), errors.Is(err, service.ErrLastOwner):
 		c.Error(apperrors.NewConflictError("成员状态已变化，请刷新后重试"))
 	default:

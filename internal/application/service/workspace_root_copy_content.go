@@ -54,15 +54,15 @@ func (s *knowledgeService) copyWorkspaceKnowledgeBase(ctx context.Context, db *g
 	// silently rebound to a different instance with incompatible embeddings.
 	if source.VectorStoreID == nil || *source.VectorStoreID == "" {
 		if !reflect.DeepEqual(sourceTenant.GetEffectiveEngines(), targetTenant.GetEffectiveEngines()) {
-			return errors.New("源空间与 root 使用不同的默认索引，请先统一索引配置")
+			return errors.New("源空间与接替人的个人空间使用不同的默认索引，请先统一索引配置")
 		}
 	}
 	if _, err := retriever.CreateRetrieveEngineForKB(ctx, s.retrieveEngine, s.ownership, target.TenantID, target.VectorStoreID); err != nil {
-		return errors.New("root 无法访问源知识库的索引实例，请先配置平台共享索引")
+		return errors.New("接替人无法访问源知识库的索引实例，请先配置平台共享索引")
 	}
 	if target.EmbeddingModelID != "" {
 		if _, err := s.modelService.GetEmbeddingModel(ctx, target.EmbeddingModelID); err != nil {
-			return errors.New("root 无法使用源知识库的嵌入模型，请先配置平台共享模型")
+			return errors.New("接替人无法使用源知识库的嵌入模型，请先配置平台共享模型")
 		}
 	}
 	if s.storageResolver != nil {
@@ -75,11 +75,11 @@ func (s *knowledgeService) copyWorkspaceKnowledgeBase(ctx context.Context, db *g
 			return errors.New("无法解析源知识库的文件存储")
 		}
 		if _, err := s.storageResolver.ResolveBackend(ctx, targetTenant, backend.ID, source.GetStorageProvider()); err != nil {
-			return errors.New("root 无法访问源文件存储，请先配置平台共享存储")
+			return errors.New("接替人无法访问源文件存储，请先配置平台共享存储")
 		}
 		target.StorageBackendID = &backend.ID
 	} else if !reflect.DeepEqual(sourceTenant.StorageEngineConfig, targetTenant.StorageEngineConfig) {
-		return errors.New("源空间与 root 的文件存储配置不同，无法安全复制")
+		return errors.New("源空间与接替人的个人空间使用不同的文件存储，无法安全复制")
 	}
 	rows, err := s.repo.ListKnowledgeByKnowledgeBaseID(ctx, source.TenantID, source.ID)
 	if err != nil {

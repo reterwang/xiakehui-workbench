@@ -39,7 +39,7 @@ func (s *rootCopySpy) copyWorkspaceKnowledgeBase(ctx context.Context, db *gorm.D
 
 func rootCopyFixture(t *testing.T) (*WorkspaceRootCopyService, context.Context, *rootCopyQueue, *rootCopySpy) {
 	db, ctx := ownershipFixture(t)
-	require.NoError(t, db.AutoMigrate(&WorkspaceRootCopy{}))
+	require.NoError(t, db.AutoMigrate(&WorkspaceRootCopy{}, &types.TenantSkillCatalogEntity{}, &types.CustomAgent{}, &types.Message{}))
 	require.NoError(t, db.Create(&types.User{ID: "root", Username: "root", Email: "root@example.test", TenantID: 2, IsActive: true, IsSystemAdmin: true}).Error)
 	require.NoError(t, db.Create(&types.TenantMember{UserID: "root", TenantID: 2, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive}).Error)
 	require.NoError(t, db.Create(&types.KnowledgeBase{ID: "source", Name: "源库", TenantID: 1, CreatorID: "a"}).Error)
@@ -95,7 +95,7 @@ func TestWorkspaceRootCopyAdmissionAndQueueFailure(t *testing.T) {
 		{ctx, 1, "a", "root@example.test", "bad"},
 		{ctx, 1, "c", "root@example.test", uuid.NewString()},
 		{ctx, 2, "b", "root@example.test", uuid.NewString()},
-		{ctx, 1, "a", "b@example.test", uuid.NewString()},
+		{ctx, 1, "a", "c@example.test", uuid.NewString()},
 	} {
 		_, err := s.Start(tc.ctx, tc.tenant, tc.previous, tc.email, tc.id)
 		require.Error(t, err)
@@ -110,6 +110,59 @@ func TestWorkspaceRootCopyAdmissionAndQueueFailure(t *testing.T) {
 	job, err := s.Get(ctx, 1, id)
 	require.NoError(t, err)
 	require.Equal(t, "failed", job.Status)
+}
+
+func TestWorkspaceOwnershipCopiesToOrdinarySuccessorAndKeepsPrivateSessions(t *testing.T) {
+	s, ctx, queue, copier := rootCopyFixture(t)
+	require.NoError(t, s.db.Create(&types.User{ID: "operator", Username: "operator", Email: "operator@example.test", TenantID: 2, IsSystemAdmin: true, IsActive: true}).Error)
+	shared := types.Session{TenantID: 1, Title: "业务会话"}
+	private := types.Session{TenantID: 1, UserID: "a", Title: "个人会话"}
+	require.NoError(t, s.db.Create(&shared).Error)
+	require.NoError(t, s.db.Create(&private).Error)
+	require.NoError(t, s.db.Create(&types.Message{SessionID: shared.ID, Role: "user", Content: "业务内容", IsCompleted: true}).Error)
+	require.NoError(t, s.db.Create(&types.CustomAgent{ID: "agent", TenantID: 1, CreatedBy: "a", Name: "业务助手",
+		Config: types.CustomAgentConfig{KBSelectionMode: "selected", KnowledgeBases: []string{"source"}}}).Error)
+	job, err := s.Start(ctx, 1, "a", "b@example.test", uuid.NewString())
+	require.NoError(t, err)
+	require.True(t, job.TransferOwner)
+	require.Equal(t, types.TenantRoleOwner, ownershipRole(t, s.db, "a", 1))
+	copier.fail = true
+	require.Error(t, s.Process(context.Background(), queue.tasks[0]))
+	require.Equal(t, types.TenantRoleOwner, ownershipRole(t, s.db, "a", 1))
+	_, err = s.Start(ctx, 1, "a", "b@example.test", job.ID)
+	require.NoError(t, err)
+	copier.fail = false
+	require.NoError(t, s.Process(context.Background(), queue.tasks[len(queue.tasks)-1]))
+	require.Equal(t, types.TenantRoleViewer, ownershipRole(t, s.db, "a", 1))
+	require.Equal(t, types.TenantRoleOwner, ownershipRole(t, s.db, "b", 1))
+	var kb types.KnowledgeBase
+	require.NoError(t, s.db.First(&kb, "tenant_id = ? AND creator_id = ?", 2, "b").Error)
+	var agent types.CustomAgent
+	require.NoError(t, s.db.First(&agent, "tenant_id = ? AND created_by = ?", 2, "b").Error)
+	require.Equal(t, []string{kb.ID}, agent.Config.KnowledgeBases)
+	var sessions []types.Session
+	require.NoError(t, s.db.Where("tenant_id = ?", 2).Find(&sessions).Error)
+	require.Len(t, sessions, 1)
+	require.Equal(t, "b", sessions[0].UserID)
+	require.Equal(t, shared.Title, sessions[0].Title)
+	var message types.Message
+	require.NoError(t, s.db.First(&message, "session_id = ?", sessions[0].ID).Error)
+	require.Equal(t, "业务内容", message.Content)
+}
+
+func TestWorkspaceRootCanFillHistoricalHandoverWithoutDuplicatingKnowledgeBase(t *testing.T) {
+	s, ctx, queue, copier := rootCopyFixture(t)
+	job, err := s.Start(ctx, 1, "a", "root@example.test", uuid.NewString())
+	require.NoError(t, err)
+	require.NoError(t, s.Process(context.Background(), queue.tasks[0]))
+	require.NoError(t, s.db.Create(&types.TenantMember{UserID: "root", TenantID: 1, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive}).Error)
+	fill, err := s.Start(ctx, 1, "root", "root@example.test", uuid.NewString())
+	require.NoError(t, err)
+	require.False(t, fill.TransferOwner)
+	require.NotEqual(t, job.ID, fill.ID)
+	require.NoError(t, s.Process(context.Background(), queue.tasks[1]))
+	require.Equal(t, 1, copier.calls)
+	require.Equal(t, types.TenantRoleOwner, ownershipRole(t, s.db, "root", 1))
 }
 
 func TestWorkspaceRootCopyContentIsIndependentAndRetryIsIdempotent(t *testing.T) {

@@ -2,7 +2,7 @@
   <t-dialog :visible="visible" :header="copyToRoot ? '复制到 root' : '空间交接'" width="min(560px, calc(100vw - 32px))" placement="center" dialog-class-name="workspace-ownership-dialog" :close-on-overlay-click="false" :close-on-esc-keydown="!submitting || !!copyTaskId" :close-btn="!submitting || !!copyTaskId" :confirm-btn="{ content: copyToRoot ? '确认复制到 root' : '确认交接', loading: submitting, disabled: !canSubmit }" :cancel-btn="{ content: copyTaskId ? '关闭' : '取消', disabled: submitting && !copyTaskId }" @confirm="submit" @close="close">
     <div class="ownership-dialog">
       <p class="workspace-name">{{ tenantName }} <span>（ID: {{ tenantId }}）</span></p>
-      <t-alert theme="warning" :message="copyToRoot ? '将源空间内全部知识库及文档复制到 root 的个人空间，原用户保留资料和编辑权限。' : '本操作交接整个空间，影响其中全部知识库、文档和其他空间资源，并非仅当前一行知识库。'" />
+      <t-alert theme="warning" :message="copyToRoot ? '将可交接的空间资料复制到 root 的个人空间，原空间成员权限保持原样。' : '将可交接的空间资料复制到接替人的个人空间，并交接整个原空间。'" />
       <t-loading :loading="loading">
         <t-form label-align="top" class="ownership-form" :prevent-submit-default="true">
           <t-form-item label="当前所有者">
@@ -13,9 +13,9 @@
           </t-form-item>
         </t-form>
       </t-loading>
-      <p v-if="copyToRoot" class="ownership-description">副本创建在 root 自己的个人空间，复制完成后可在知识库列表查看。原件与副本独立编辑，源空间所有者和其他成员权限保持原样。</p>
+      <p v-if="copyToRoot" class="ownership-description">root 已是当前所有者时，也可以在两栏都选择 root，补复制到其个人空间。</p>
       <p v-else class="ownership-description">交接后，接替人成为所有者；原所有者保留为只读成员，可以查看资料，不能编辑或管理。其他成员角色、空间名称和历史创建人记录保持原样。</p>
-      <p v-if="!copyToRoot" class="ownership-description">平台管理员权限、跨空间权限及 API Key 不随本次交接撤销。</p>
+      <p class="ownership-description">复制范围包括知识库及文档、空间自建助手和技能、空间业务会话的文本记录。账号私有会话、运行环境和连接凭证保留在原处。</p>
       <t-alert v-if="copyProgress" theme="info" :message="copyProgress" />
       <t-alert v-if="error" theme="error" :message="error" />
     </div>
@@ -38,12 +38,13 @@ const previousOwner = ref(''), successorId = ref('')
 const loading = ref(false), submitting = ref(false), error = ref('')
 const copyTaskId = ref(''), copyProgress = ref('')
 let pollTimer: ReturnType<typeof setTimeout> | undefined
-const copyToRoot = computed(() => users.value.some(user => user.id === successorId.value && user.username === 'root' && user.is_system_admin))
+const isRoot = (user: SystemAdminUser) => user.username === 'root' && user.is_system_admin
+const copyToRoot = computed(() => users.value.some(user => user.id === successorId.value && isRoot(user)))
 const ownerOptions = computed(() => owners.value.map(owner => ({
   value: owner.user_id, label: owner.email ? `${owner.username || owner.user_id}（${owner.email}）` : owner.username || owner.user_id,
 })))
-const successors = computed(() => users.value.filter(user => user.is_active && user.email && user.id !== previousOwner.value
-  && ((user.username === 'root' && user.is_system_admin) || !members.value.some(member => member.user_id === user.id && member.status !== 'active'))))
+const successors = computed(() => users.value.filter(user => user.is_active && user.email && (isRoot(user)
+  || (user.id !== previousOwner.value && !members.value.some(member => member.user_id === user.id && member.status !== 'active')))))
 const successorOptions = computed(() => successors.value.map(user => ({
   value: user.id, label: `${user.username || user.id}（${user.email}）`,
 })))
@@ -53,7 +54,7 @@ function filterSuccessor(search: string, option: { label?: unknown }) {
   return String(option.label || '').toLowerCase().includes(search.trim().toLowerCase())
 }
 watch(previousOwner, () => {
-  if (successorId.value === previousOwner.value) successorId.value = ''
+  if (successorId.value === previousOwner.value && !copyToRoot.value) successorId.value = ''
 })
 watch([previousOwner, successorId], () => {
   if (!submitting.value) { copyTaskId.value = ''; copyProgress.value = ''; error.value = '' }
@@ -127,11 +128,11 @@ async function pollCopy(current: number) {
     const response = await get(`/api/v1/system/admin/platform/tenants/${props.tenantId}/ownership-copy/${copyTaskId.value}`)
     if (current !== request || !props.visible) return
     const job = response.data
-    copyProgress.value = `复制进度：已完成 ${job.completed}/${response.total} 个知识库。关闭窗口后任务仍会继续，可重新选择 root 查看进度。`
+    copyProgress.value = `复制进度：已完成 ${job.completed}/${response.total} 个知识库。最终确认前还会处理助手、技能及业务会话。关闭窗口后可重新选择同一接替人查看进度。`
     if (job.status === 'completed') {
       try { sessionStorage.removeItem(copyStorageKey()) } catch { /* Optional persistence. */ }
       submitting.value = false
-      MessagePlugin.success('已复制到 root 个人空间，原用户资料和编辑权限保持原样')
+      MessagePlugin.success(copyToRoot.value ? '已复制到 root 个人空间，原用户资料和编辑权限保持原样' : '空间已交接，资料已复制到接替人的个人空间')
       emit('update:visible', false); emit('success')
     } else if (job.status === 'failed') {
       submitting.value = false
@@ -152,14 +153,16 @@ async function submit() {
   try {
     const response = await post(`/api/v1/system/admin/platform/tenants/${props.tenantId}/ownership-transfer`, {
       previous_owner_id: previousOwner.value, successor_email: successor.email,
-      ...(copyToRoot.value ? { request_id: copyRequestId() } : {}),
+      request_id: copyRequestId(),
     })
-    if (response.mode === 'copy_to_root') {
+    if (response.mode === 'copy_to_root' || response.mode === 'transfer_and_copy') {
       copyTaskId.value = response.data.id
+      try { sessionStorage.setItem(copyStorageKey(), response.data.id) } catch { /* Optional persistence. */ }
       copyProgress.value = '复制任务已提交，正在读取进度…'
       await pollCopy(request)
       return
     }
+    try { sessionStorage.removeItem(copyStorageKey()) } catch { /* Optional persistence. */ }
     MessagePlugin.success('空间交接成功，原所有者已降为只读成员')
     emit('update:visible', false)
     emit('success')

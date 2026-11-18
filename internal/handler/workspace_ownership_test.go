@@ -28,7 +28,7 @@ func TestWorkspaceOwnershipHandlerValidatesAndScopesTransfer(t *testing.T) {
 		require.NoError(t, db.Create(&types.Tenant{ID: id, Name: fmt.Sprintf("space-%d", id)}).Error)
 		require.NoError(t, db.Create(&types.TenantMember{UserID: "a", TenantID: id, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive}).Error)
 	}
-	require.NoError(t, db.Create(&types.User{ID: "b", Username: "b", Email: "b@example.test"}).Error)
+	require.NoError(t, db.Create(&types.User{ID: "b", Username: "b", Email: "b@example.test", TenantID: 1}).Error)
 	h := NewPlatformManagementHandler(db)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
