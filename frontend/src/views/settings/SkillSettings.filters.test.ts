@@ -40,6 +40,7 @@ async function fixture(initial: SkillCatalogItem[], host = false, options: {
 } = {}) {
   let catalog = initial
   const uploads: Array<{ kind: string; value: unknown }> = []
+  const toggles: Array<{ id: string; enabled: boolean }> = []
   const errors: string[] = []
   const result = { data: { id: 'added', name: 'Added skill', version: '1.0', description: 'Parsed description' } }
   const exports: any = {}
@@ -63,6 +64,10 @@ async function fixture(initial: SkillCatalogItem[], host = false, options: {
     },
     '@/api/skill': {
       listSkillCatalog: async () => ({ data: catalog }),
+      setSkillCatalogEnabled: async (id: string, enabled: boolean) => {
+        toggles.push({ id, enabled })
+        catalog = catalog.map(row => row.id === id ? { ...row, enabled } : row)
+      },
       registerSkillCatalogFromSource: async (value: string) => {
         uploads.push({ kind: 'source', value })
         return options.register ? options.register() : result
@@ -107,10 +112,34 @@ async function fixture(initial: SkillCatalogItem[], host = false, options: {
   await new Promise<void>(resolve => setImmediate(resolve))
   await nextTick()
   return {
-    vm, uploads, errors, close: () => app.unmount(),
+    vm, uploads, toggles, errors, close: () => app.unmount(),
     reload: async (rows: SkillCatalogItem[]) => { catalog = rows; await vm.loadCatalog(true) },
   }
 }
+
+test('a switch callback retained across catalog reloads toggles the latest skill state', async () => {
+  const f = await fixture([{ ...item('switch'), can_manage: true, enabled: false }])
+  try {
+    const captured = f.vm.catalog[0]
+    await f.vm.toggle(captured)
+    assert.equal(f.vm.catalog[0].enabled, true)
+    await f.vm.toggle(captured)
+    assert.equal(f.vm.catalog[0].enabled, false)
+    assert.deepEqual(f.toggles, [{ id: 'switch', enabled: true }, { id: 'switch', enabled: false }])
+  } finally { f.close() }
+})
+
+test('a retained switch callback cannot manage a removed skill or a revoked permission', async () => {
+  const f = await fixture([{ ...item('switch'), can_manage: true, enabled: false }])
+  try {
+    const captured = f.vm.catalog[0]
+    await f.reload([{ ...item('switch'), can_manage: false, enabled: false }])
+    await f.vm.toggle(captured)
+    await f.reload([])
+    await f.vm.toggle(captured)
+    assert.deepEqual(f.toggles, [])
+  } finally { f.close() }
+})
 
 test('source submission preserves the existing API and confirms once across back, next and finish', async () => {
   const f = await fixture([])

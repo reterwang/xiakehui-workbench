@@ -9,17 +9,41 @@
         :title="t(`serverTools.${group.key}`)" :count="group.rows.length">
         <p v-if="!group.rows.length" class="empty">{{ t('common.noResult') }}</p>
         <div v-else class="skill-grid">
-          <article v-for="skill in group.rows" :key="skill.id" class="skill-card">
-            <div class="card-title"><strong>{{ skill.name }}</strong><t-tag v-if="skill.version" size="small">{{ skill.version }}</t-tag></div>
-            <p class="description">{{ skill.description }}</p>
-            <div class="card-footer">
-              <t-button variant="text" size="small" @click="viewFiles(skill)">{{ t('serverTools.files') }}</t-button>
-              <span>{{ t(skill.enabled ? 'serverTools.ready' : 'serverTools.disabled') }}</span>
-              <template v-if="skill.can_manage">
-                <ToolShareButton v-if="skill.resource_group !== 'builtin'" kind="skill" :resource-id="skill.id" :name="skill.name" @changed="loadCatalog" />
-                <t-switch :value="!!skill.enabled" :disabled="busyIds.has(skill.id)" :aria-label="`${skill.name} · ${t('serverTools.enabled')}`" @change="toggle(skill)" />
-                <t-button variant="text" theme="danger" size="small" @click="remove(skill)">{{ t('common.delete') }}</t-button>
-              </template>
+          <article v-for="skill in group.rows" :key="skill.id" class="skill-card"
+            :class="{ 'skill-card--idle': !skill.enabled }">
+            <div class="skill-card__main">
+              <div class="skill-card__body">
+                <div class="skill-card__header">
+                  <div class="skill-card__badge" :style="skillBadgeStyle(skill.name)" aria-hidden="true">
+                    {{ skillInitial(skill.name) }}
+                  </div>
+                  <div class="skill-card__heading">
+                    <h3 class="skill-card__title" :title="skill.name">{{ skill.name }}</h3>
+                    <span v-if="skill.version" class="skill-card__type">{{ skill.version }}</span>
+                  </div>
+                  <div class="skill-card__actions">
+                    <button type="button" class="skill-card__icon-btn" :title="t('serverTools.files')"
+                      :aria-label="`${skill.name} · ${t('serverTools.files')}`" @click="viewFiles(skill)">
+                      <folder-icon size="14px" />
+                    </button>
+                    <button v-if="skill.can_manage" type="button" class="skill-card__icon-btn skill-card__icon-btn--danger"
+                      :disabled="busyIds.has(skill.id)" :title="t('common.delete')"
+                      :aria-label="`${skill.name} · ${t('common.delete')}`" @click="remove(skill)">
+                      <delete-icon size="14px" />
+                    </button>
+                  </div>
+                </div>
+                <p v-if="skill.description" class="skill-card__desc" :title="skill.description">{{ skill.description }}</p>
+                <div class="skill-card__footer">
+                  <span class="skill-card__status" :class="{ 'is-ready': skill.enabled }">
+                    {{ t(skill.enabled ? 'serverTools.ready' : 'serverTools.disabled') }}
+                  </span>
+                  <template v-if="skill.can_manage">
+                    <ToolShareButton v-if="skill.resource_group !== 'builtin'" kind="skill" :resource-id="skill.id" :name="skill.name" @changed="loadCatalog" />
+                    <t-switch :value="!!skill.enabled" :disabled="busyIds.has(skill.id)" :aria-label="`${skill.name} · ${t('serverTools.enabled')}`" @change="toggle(skill)" />
+                  </template>
+                </div>
+              </div>
             </div>
           </article>
         </div>
@@ -125,6 +149,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { FolderIcon, DeleteIcon } from 'tdesign-icons-vue-next'
 import { listSkillCatalog, registerSkillCatalogFromFile, registerSkillCatalogFromSource, deleteSkillCatalog, setSkillCatalogEnabled, type SkillCatalogItem, type SkillCatalogRegisterResult } from '@/api/skill'
 import ToolShareButton from '@/components/ToolShareButton.vue'
 import ToolResourceSection from '@/components/ToolResourceSection.vue'
@@ -240,6 +265,11 @@ async function upload() {
   finally { uploading.value = false }
 }
 async function toggle(skill: SkillCatalogItem) {
+  // The switch can retain its original callback after the catalog is reloaded.
+  // Resolve current state and permission by ID before submitting a change.
+  const current = catalog.value.find(row => row.id === skill.id)
+  if (!current) return
+  skill = current
   if (!skill.can_manage || busyIds.value.has(skill.id)) return
   busyIds.value.add(skill.id)
   try { await setSkillCatalogEnabled(skill.id, !skill.enabled); await loadCatalog() }
@@ -258,13 +288,135 @@ useAssistantDataChange(() => { void loadCatalog() })
 defineExpose({ openAdd })
 </script>
 <style scoped lang="less">
+@import (reference) '@/components/css/provider-card.less';
+
 .skill-settings { width: 100%; }
 .empty { color:var(--td-text-color-secondary); font-size:13px; }
-.skill-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:14px; }
-.skill-card { display:flex; flex-direction:column; padding:18px; border:1px solid var(--td-component-border); border-radius:10px; background:var(--td-bg-color-container); }
-.card-title,.card-footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.description { color:var(--td-text-color-secondary); white-space:pre-wrap; overflow-wrap:anywhere; flex:1; }
-.card-footer { margin-top:12px; font-size:12px; color:var(--td-text-color-secondary); }
+.skill-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.skill-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--td-brand-color) 40%, var(--td-component-stroke));
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--td-text-color-primary) 6%, transparent);
+  }
+  &--idle .skill-card__badge {
+    background: var(--td-bg-color-secondarycontainer);
+    color: var(--td-text-color-placeholder);
+  }
+  &:hover .skill-card__actions,
+  &:focus-within .skill-card__actions { opacity: 1; }
+}
+.skill-card__main { display: flex; align-items: stretch; min-width: 0; padding: 12px 14px 8px; flex: 1; }
+.skill-card__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.skill-card__header { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+.skill-card__badge {
+  .provider-card-badge(28px, 7px);
+  --skill-hue: var(--td-brand-color);
+  margin-top: 0;
+  font-size: var(--app-text-base);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  background: color-mix(in srgb, var(--skill-hue) 12%, transparent);
+  color: var(--skill-hue);
+  user-select: none;
+}
+.skill-card__heading { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.skill-card__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--app-text-base);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-card__type {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-secondarycontainer);
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+.skill-card__actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--app-motion-fast) ease;
+  @media (hover: none) { opacity: 1; }
+}
+.skill-card__icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--app-radius-sm);
+  background: none;
+  color: var(--td-text-color-placeholder);
+  cursor: pointer;
+  :deep(svg) { display: block; overflow: visible; }
+  &:hover:not(:disabled) { color: var(--td-text-color-primary); background: var(--td-bg-color-container-hover); }
+  &--danger:hover:not(:disabled) { color: var(--td-error-color); background: color-mix(in srgb, var(--td-error-color) 8%, transparent); }
+  &:disabled { cursor: not-allowed; opacity: 0.4; }
+}
+.skill-card button:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: 2px; }
+.skill-card__desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  margin: 0;
+  min-height: calc(2 * 1.5em);
+  overflow: hidden;
+  font-size: var(--app-text-sm);
+  line-height: 1.5;
+  color: var(--td-text-color-secondary);
+  overflow-wrap: anywhere;
+}
+.skill-card__footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--td-component-stroke);
+  font-size: var(--app-text-sm);
+  line-height: 18px;
+  color: var(--td-text-color-placeholder);
+}
+.skill-card__status { margin-right: auto; }
 .installer-model-hint {
   margin: 0;
   font-size: var(--app-text-sm);
