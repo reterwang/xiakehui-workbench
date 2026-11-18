@@ -235,6 +235,7 @@ func (e *TenantSkillSnapshotEntity) TableName() string { return "tenant_skill_sn
 // belong to a sandbox: installations onto a config's image are TenantSkillEntity
 // rows that point back here.
 type TenantSkillCatalogEntity struct {
+	Revision         int64  `gorm:"not null;default:1"`
 	CreatedBy        string `gorm:"type:varchar(36);not null;default:''" json:"created_by"`
 	PlatformProvided bool   `gorm:"not null;default:false" json:"platform_provided"`
 	Enabled          bool   `gorm:"not null;default:true" json:"enabled"`
@@ -255,3 +256,26 @@ type TenantSkillCatalogEntity struct {
 
 // TableName pins the table so GORM's pluralizer cannot drift.
 func (e *TenantSkillCatalogEntity) TableName() string { return "tenant_skill_catalog" }
+
+// TenantSkillRevision keeps immutable published bundles; revision 0 is a preview
+// owned by its author, which can be published for 24 hours against BaseRevision.
+type TenantSkillRevision struct {
+	ID               string     `gorm:"type:varchar(64);primaryKey" json:"id"`
+	CatalogID        string     `gorm:"type:varchar(36);index" json:"-"`
+	TenantID         uint64     `json:"-"`
+	Revision         int64      `json:"revision"`
+	BaseRevision     int64      `json:"base_revision"`
+	Name             string     `json:"name"`
+	Version          string     `json:"version"`
+	Description      string     `json:"description"`
+	Instructions     string     `json:"-"`
+	BundleRef        string     `json:"-"`
+	BundleSHA256     string     `json:"bundle_sha256"`
+	Operation        string     `json:"operation"`
+	SourceRevisionID string     `json:"source_revision_id,omitempty"`
+	CreatedBy        string     `json:"created_by"`
+	CreatedAt        time.Time  `json:"created_at"`
+	PublishedAt      *time.Time `json:"published_at,omitempty"`
+}
+
+func (TenantSkillRevision) TableName() string { return "tenant_skill_revisions" }

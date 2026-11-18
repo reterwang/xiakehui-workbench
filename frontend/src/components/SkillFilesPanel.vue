@@ -132,6 +132,8 @@ import {
 import {
   getCatalogSkillFile,
   listCatalogSkillFiles,
+  getSkillRevisionFile,
+  listSkillRevisionFiles,
 } from '@/api/skill'
 import {
   getConfigSkillFile,
@@ -164,6 +166,7 @@ const props = defineProps<{
   configId?: string
   skillId?: string
   catalogId?: string
+  revisionId?: string
   drawerWidth: number
 }>()
 
@@ -500,7 +503,7 @@ async function selectFile(path: string) {
   markdownMode.value = 'preview'
   try {
     const res = props.catalogId
-      ? await getCatalogSkillFile(props.catalogId, path)
+      ? props.revisionId ? await getSkillRevisionFile(props.catalogId, props.revisionId, path) : await getCatalogSkillFile(props.catalogId, path)
       : await getConfigSkillFile(props.configId || '', props.skillId || '', path)
     const data = res?.data
     file.value = data || null
@@ -535,7 +538,7 @@ async function loadFiles() {
   fileError.value = ''
   try {
     const res = props.catalogId
-      ? await listCatalogSkillFiles(props.catalogId)
+      ? props.revisionId ? await listSkillRevisionFiles(props.catalogId, props.revisionId) : await listCatalogSkillFiles(props.catalogId)
       : await listConfigSkillFiles(props.configId || '', props.skillId || '')
     const list = res?.data || []
     const tree = buildTree(list)
@@ -553,7 +556,7 @@ async function loadFiles() {
 }
 
 watch(
-  () => [props.catalogId, props.configId, props.skillId],
+  () => [props.catalogId, props.configId, props.skillId, props.revisionId],
   () => {
     void loadFiles()
   },

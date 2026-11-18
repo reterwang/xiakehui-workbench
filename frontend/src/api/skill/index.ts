@@ -24,6 +24,7 @@ export interface SkillCatalogInstall {
 }
 
 export interface SkillCatalogItem {
+	revision?: number;
 	resource_group?: 'builtin' | 'mine' | 'shared';
 	runtime_name?: string;
 	server_stored?: boolean;
@@ -48,6 +49,46 @@ export interface SkillCatalogRegisterResult {
   name: string;
   version?: string;
   description?: string;
+}
+
+export interface SkillRevision {
+  id: string;
+  revision: number;
+  base_revision: number;
+  name: string;
+  version: string;
+  description: string;
+  operation: 'initial' | 'update' | 'rollback';
+  source_revision_id?: string;
+  created_by: string;
+  created_at: string;
+  published_at?: string;
+}
+
+export function listSkillRevisions(catalogId: string, before?: number) {
+  return get<{ data: SkillRevision[] }>(`/api/v1/skills/catalog/${catalogId}/versions`, { params: { before } });
+}
+export function previewSkillUpdateFromSource(catalogId: string, source: string) {
+  return post<{ data: SkillRevision }>(`/api/v1/skills/catalog?update_catalog_id=${encodeURIComponent(catalogId)}`, { source }, { timeout: 180000 });
+}
+export function previewSkillUpdateFromFile(catalogId: string, file: File, onProgress: (percent: number) => void) {
+  const form = new FormData();
+  form.append('file', file);
+  return postUpload(`/api/v1/skills/catalog?update_catalog_id=${encodeURIComponent(catalogId)}`, form, (event: any) => {
+    if (event.total) onProgress(Math.round(event.loaded / event.total * 100));
+  }, { timeout: 5 * 60 * 1000 }) as Promise<{ data: SkillRevision }>;
+}
+export function publishSkillRevision(catalogId: string, revisionId: string) {
+  return post<{ data: { id: string; revision: number } }>(`/api/v1/skills/catalog/${catalogId}/versions/${revisionId}/publish`, {});
+}
+export function rollbackSkillRevision(catalogId: string, revisionId: string, baseRevision: number) {
+  return post(`/api/v1/skills/catalog/${catalogId}/versions/${revisionId}/rollback`, { base_revision: baseRevision });
+}
+export function listSkillRevisionFiles(catalogId: string, revisionId: string) {
+  return get<{ data: ConfigSkillFileEntry[] }>(`/api/v1/skills/catalog/${catalogId}/versions/${revisionId}/files`);
+}
+export function getSkillRevisionFile(catalogId: string, revisionId: string, path: string) {
+  return get<{ data: ConfigSkillFileContent }>(`/api/v1/skills/catalog/${catalogId}/versions/${revisionId}/files/content`, { params: { path } });
 }
 
 /** Locates a shared agent's source workspace, same parameters as a chat request. */

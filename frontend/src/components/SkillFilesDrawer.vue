@@ -36,6 +36,13 @@
           <div class="skill-files-drawer__title">{{ skillName }}</div>
           <div class="skill-files-drawer__subtitle">{{ $t('settings.sandbox.skillFilesTitle') }}</div>
         </div>
+        <t-button v-if="historical" variant="text" size="small" @click="historical = null; historyVisible = false">{{ versionText('back') }}</t-button>
+        <t-button v-if="canManage && catalogId" variant="text" size="small" @click="historyVisible = !historyVisible">
+          <template #icon><t-icon name="history" /></template>{{ versionText('history') }}
+        </t-button>
+        <t-button v-if="canManage && catalogId" variant="text" size="small" @click="$emit('updateSkill')">
+          <template #icon><t-icon name="refresh" /></template>{{ versionText('update') }}
+        </t-button>
         <button
           type="button"
           class="skill-files-drawer__close"
@@ -46,11 +53,18 @@
           <t-icon name="close" size="16px" />
         </button>
       </header>
+      <SkillVersionHistory v-if="visible && canManage && catalogId && historyVisible" :catalog-id="catalogId"
+        :current-revision="currentRevision || 1" @inspect="inspectHistory" @changed="onVersionChanged" />
+      <div v-if="historical && !historyVisible" class="skill-files-drawer__history-label">
+        {{ versionText('historical') }} · {{ historical.version || versionText('noVersion') }} · {{ versionText('revision') }} {{ historical.revision }}
+      </div>
       <SkillFilesPanel
-        v-if="visible && (catalogId || (configId && skillId))"
+        v-if="visible && !historyVisible && (catalogId || (configId && skillId))"
+        :key="`${catalogId}:${currentRevision}:${historical?.id || ''}`"
         :config-id="configId"
         :skill-id="skillId"
         :catalog-id="catalogId"
+        :revision-id="historical?.id"
         :drawer-width="drawerWidth"
       />
     </div>
@@ -60,6 +74,9 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import SkillFilesPanel from '@/components/SkillFilesPanel.vue'
+import SkillVersionHistory from '@/components/SkillVersionHistory.vue'
+import type { SkillRevision } from '@/api/skill'
+import { useSkillVersionText } from '@/i18n/skillVersions'
 
 const WIDTH_KEY = 'skill-files-drawer:width'
 const DEFAULT_WIDTH = 720
@@ -71,11 +88,22 @@ const props = defineProps<{
   skillId?: string
   catalogId?: string
   skillName: string
+  canManage?: boolean
+  currentRevision?: number
 }>()
 
 const emit = defineEmits<{
   'update:visible': [value: boolean]
+  updateSkill: []
+  changed: []
 }>()
+
+const versionText = useSkillVersionText()
+const historyVisible = ref(false)
+const historical = ref<SkillRevision | null>(null)
+function inspectHistory(row: SkillRevision) { historical.value = row; historyVisible.value = false }
+function onVersionChanged() { historical.value = null; emit('changed') }
+watch(() => [props.visible, props.catalogId, props.currentRevision], () => { historyVisible.value = false; historical.value = null })
 
 const drawerWidth = ref(DEFAULT_WIDTH)
 const resizing = ref(false)
@@ -221,6 +249,15 @@ onUnmounted(() => {
   line-height: 1.4;
   color: var(--td-text-color-secondary);
 }
+
+.skill-files-drawer__history-label {
+  padding: 8px 20px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+  border-bottom: 1px solid var(--td-component-stroke);
+}
+
+.skill-files-drawer__head :deep(.t-button) { flex-shrink: 0; }
 
 .skill-files-drawer__close {
   flex-shrink: 0;

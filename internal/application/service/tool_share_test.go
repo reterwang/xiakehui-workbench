@@ -31,7 +31,8 @@ func sharedToolsDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.Exec("CREATE TABLE users (id TEXT PRIMARY KEY, is_active BOOLEAN)").Error)
 	require.NoError(t, db.Exec("INSERT INTO tenants (id, name) VALUES (1, 'source'), (2, 'receiver'), (3, 'outsider')").Error)
 	require.NoError(t, db.Exec("INSERT INTO users VALUES ('manager', true)").Error)
-	require.NoError(t, db.AutoMigrate(&types.Organization{}, &types.OrganizationTenantMember{}, &types.ToolShare{}, &types.MCPService{}, &types.TenantSkillEntity{}, &types.TenantSkillCatalogEntity{}))
+	require.NoError(t, db.AutoMigrate(&types.Organization{}, &types.OrganizationTenantMember{}, &types.ToolShare{}, &types.MCPService{}, &types.TenantSkillEntity{}, &types.TenantSkillCatalogEntity{}, &types.TenantSkillRevision{}))
+	require.NoError(t, db.Exec("CREATE UNIQUE INDEX idx_skill_revision_number ON tenant_skill_revisions(catalog_id, revision) WHERE revision > 0").Error)
 	require.NoError(t, db.Create(&types.Organization{ID: "space", Name: "共享空间", OwnerID: "manager", OwnerTenantID: 1}).Error)
 	for _, id := range []uint64{1, 2} {
 		require.NoError(t, db.Create(&types.OrganizationTenantMember{ID: uuid.NewString(), OrganizationID: "space", TenantID: id, Role: types.OrgRoleViewer}).Error)

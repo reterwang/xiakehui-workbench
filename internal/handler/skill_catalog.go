@@ -113,8 +113,16 @@ func (h *SkillHandler) GetCatalog(c *gin.Context) {
 // @Accept       multipart/form-data
 // @Produce      json
 // @Success      201  {object}  map[string]interface{}
+// @Param        update_catalog_id query string false "指定技能ID时仅生成更新预览，不发布"
+// @Success      200  {object}  handler.DataResponse{data=types.TenantSkillRevision}
 // @Router       /skills/catalog [post]
 func (h *SkillHandler) RegisterCatalog(c *gin.Context) {
+	// Keep ZIP updates on the existing large-upload proxy location.
+	if target := c.Query("update_catalog_id"); target != "" {
+		c.Params = append(c.Params, gin.Param{Key: "id", Value: target})
+		h.PreviewRevision(c)
+		return
+	}
 	if h.catalog == nil {
 		_ = c.Error(apperrors.NewInternalServerError("skill catalog is not configured"))
 		return

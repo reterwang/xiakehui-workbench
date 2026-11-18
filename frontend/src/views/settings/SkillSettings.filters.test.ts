@@ -37,16 +37,20 @@ async function fixture(initial: SkillCatalogItem[], host = false, options: {
   register?: () => Promise<unknown>
   issue?: string | null
   sandboxes?: () => Promise<unknown>
+  publish?: () => Promise<unknown>
 } = {}) {
   let catalog = initial
   const uploads: Array<{ kind: string; value: unknown }> = []
   const toggles: Array<{ id: string; enabled: boolean }> = []
+  const previews: Array<{ id: string; value: unknown }> = []
+  const publishes: Array<{ id: string; preview: string }> = []
   const errors: string[] = []
   const result = { data: { id: 'added', name: 'Added skill', version: '1.0', description: 'Parsed description' } }
   const exports: any = {}
   const mocks: Record<string, unknown> = {
     'vue': require('vue'),
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: () => false }) },
+    '@/i18n/skillVersions': { useSkillVersionText: () => (key: string) => key },
     'tdesign-vue-next': { MessagePlugin: { error: (message: string) => errors.push(message), success() {} } },
     '@/stores/ui': { useUIStore: () => ({}) },
     '@/stores/deploymentCapabilities': {
@@ -64,6 +68,17 @@ async function fixture(initial: SkillCatalogItem[], host = false, options: {
     },
     '@/api/skill': {
       listSkillCatalog: async () => ({ data: catalog }),
+      previewSkillUpdateFromSource: async (id: string, value: string) => {
+        previews.push({ id, value }); return { data: { id: 'preview', name: id, version: '2.0' } }
+      },
+      previewSkillUpdateFromFile: async (id: string, value: File) => {
+        previews.push({ id, value }); return { data: { id: 'preview', name: id, version: '2.0' } }
+      },
+      publishSkillRevision: async (id: string, preview: string) => {
+        publishes.push({ id, preview })
+        if (options.publish) await options.publish()
+        catalog = catalog.map(row => row.id === id ? { ...row, revision: 2, version: '2.0' } : row)
+      },
       setSkillCatalogEnabled: async (id: string, enabled: boolean) => {
         toggles.push({ id, enabled })
         catalog = catalog.map(row => row.id === id ? { ...row, enabled } : row)
@@ -112,10 +127,48 @@ async function fixture(initial: SkillCatalogItem[], host = false, options: {
   await new Promise<void>(resolve => setImmediate(resolve))
   await nextTick()
   return {
-    vm, uploads, toggles, errors, close: () => app.unmount(),
+    vm, uploads, toggles, previews, publishes, errors, close: () => app.unmount(),
     reload: async (rows: SkillCatalogItem[]) => { catalog = rows; await vm.loadCatalog(true) },
   }
 }
+
+for (const mode of ['file', 'source']) {
+  test(`skill updates preview ${mode} without publishing until confirmed and refresh the same skill`, async () => {
+    const f = await fixture([{ ...item('skill'), can_manage: true, revision: 1, version: '1.0' }])
+    try {
+      f.vm.viewFiles(f.vm.catalog[0]); f.vm.openUpdate()
+      if (mode === 'file') f.vm.chooseFile({ target: { files: [{ name: 'new.zip', size: 20 }] } })
+      else f.vm.source = ' https://example.com/new.zip '
+      await f.vm.handleAddPrimary()
+      assert.equal(f.vm.addStep, 1); assert.equal(f.publishes.length, 0)
+      assert.equal(f.vm.catalog[0].revision, 1); assert.equal(f.uploads.length, 0)
+      await f.vm.handleAddPrimary()
+      assert.deepEqual(f.publishes, [{ id: 'skill', preview: 'preview' }])
+      assert.equal(f.vm.selected.id, 'skill'); assert.equal(f.vm.selected.revision, 2)
+      assert.equal(f.vm.adding, false)
+    } finally { f.close() }
+  })
+}
+
+test('a publish conflict keeps the confirmation open, and back allows a fresh preview', async () => {
+  const f = await fixture([{ ...item('skill'), can_manage: true }], false, { publish: async () => { throw new Error('conflict') } })
+  try {
+    f.vm.viewFiles(f.vm.catalog[0]); f.vm.openUpdate(); f.vm.source = 'https://example.com/new.zip'
+    await f.vm.handleAddPrimary(); await f.vm.handleAddPrimary()
+    assert.equal(f.vm.adding, true); assert.equal(f.vm.addStep, 1); assert.ok(f.errors.includes('conflict'))
+    f.vm.backToSource(); assert.equal(f.vm.registeredCatalog, null); assert.equal(f.vm.addStep, 0)
+    await f.vm.handleAddPrimary(); assert.equal(f.previews.length, 2)
+  } finally { f.close() }
+})
+
+test('read-only skills cannot open an update, and ordinary add resets the update target', async () => {
+  const f = await fixture([{ ...item('skill'), can_manage: false }])
+  try {
+    f.vm.viewFiles(f.vm.catalog[0]); f.vm.openUpdate(); assert.equal(f.vm.adding, false)
+    f.vm.catalog[0].can_manage = true; f.vm.openUpdate(); assert.equal(f.vm.updateTarget.id, 'skill')
+    f.vm.openAdd(); assert.equal(f.vm.updateTarget, null)
+  } finally { f.close() }
+})
 
 test('a switch callback retained across catalog reloads toggles the latest skill state', async () => {
   const f = await fixture([{ ...item('switch'), can_manage: true, enabled: false }])

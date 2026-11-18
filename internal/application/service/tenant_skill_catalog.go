@@ -55,6 +55,7 @@ func ServedInfoOf(row *types.TenantSkillEntity) *SkillServedInfo {
 
 // SkillCatalogView is a tenant skill definition plus its sandbox installations.
 type SkillCatalogView struct {
+	Revision         int64                     `json:"revision"`
 	RuntimeName      string                    `json:"runtime_name,omitempty"`
 	ResourceGroup    string                    `json:"resource_group,omitempty"`
 	ServerStored     bool                      `json:"server_stored,omitempty"`
@@ -226,6 +227,7 @@ func catalogView(
 	configByID map[string]*types.TenantSandboxConfigEntity,
 ) SkillCatalogView {
 	view := SkillCatalogView{
+		Revision:      cat.Revision,
 		ID:            cat.ID,
 		Name:          cat.Name,
 		Version:       cat.Version,
@@ -395,6 +397,9 @@ func (s *TenantSkillService) DeleteCatalog(
 func (s *TenantSkillService) upsertCatalogFromBundle(
 	ctx context.Context, tenantID uint64, bundle *SkillBundle, archive []byte, requireStore bool,
 ) (*types.TenantSkillCatalogEntity, error) {
+	if repository.ToolAccessActive(ctx) && repository.GormDB(s.skills) != nil {
+		return s.registerVersionedSkill(ctx, tenantID, bundle, archive)
+	}
 	existing, err := s.skills.GetCatalogByName(ctx, tenantID, bundle.Name)
 	if err != nil {
 		return nil, err

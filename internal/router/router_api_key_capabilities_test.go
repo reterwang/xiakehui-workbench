@@ -455,6 +455,12 @@ func TestSkillCatalogWriteRoutesRequireFullAccess(t *testing.T) {
 		path   string
 	}{
 		{http.MethodPost, "/api/v1/skills/catalog"},
+		{http.MethodPost, "/api/v1/skills/catalog/:id/versions/preview"},
+		{http.MethodPost, "/api/v1/skills/catalog/:id/versions/:versionId/publish"},
+		{http.MethodPost, "/api/v1/skills/catalog/:id/versions/:versionId/rollback"},
+		{http.MethodGet, "/api/v1/skills/catalog/:id/versions"},
+		{http.MethodGet, "/api/v1/skills/catalog/:id/versions/:versionId/files"},
+		{http.MethodGet, "/api/v1/skills/catalog/:id/versions/:versionId/files/content"},
 		{http.MethodPost, "/api/v1/skills/catalog/:id/install"},
 		{http.MethodGet, "/api/v1/skills/catalog/:id/files"},
 		{http.MethodGet, "/api/v1/skills/catalog/:id/files/content"},

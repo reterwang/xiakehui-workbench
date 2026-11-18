@@ -49,17 +49,18 @@
         </div>
       </ToolResourceSection>
     </template>
-    <SettingDrawer v-model:visible="adding" :title="t('settings.skills.addSkill')"
-      :description="t(addStep === 0 ? 'serverTools.addDescription' : 'serverTools.confirmDescription')"
+    <SettingDrawer v-model:visible="adding" :title="updateTarget ? versionText('update') : t('settings.skills.addSkill')"
+      :description="updateTarget ? versionText(addStep === 0 ? 'updateHint' : 'confirmHint') : t(addStep === 0 ? 'serverTools.addDescription' : 'serverTools.confirmDescription')"
+      :z-index="updateTarget ? 2800 : 2500"
       :icon="SKILL_ICON" width="680px" :min-width="560" :max-width="920"
       storage-key="setting-drawer:width:skill-catalog-add" :confirm-loading="uploading"
       :confirm-disabled="uploading || (addStep === 0 && !pendingFile && !source.trim())"
-      :confirm-text="t(addStep === 0 ? 'common.next' : 'settings.skills.addFinish')"
+      :confirm-text="addStep === 1 && updateTarget ? versionText('confirm') : t(addStep === 0 ? 'common.next' : 'settings.skills.addFinish')"
       :cancel-disabled="uploading" :close-on-overlay-click="!uploading" :close-on-esc-keydown="!uploading"
       @confirm="handleAddPrimary">
       <template #header-extra>
         <nav class="skill-add-steps" :aria-label="t('settings.skills.addProgress')">
-          <div v-for="(title, index) in [t('common.add'), t('common.confirm')]" :key="index"
+          <div v-for="(title, index) in [updateTarget ? versionText('updated') : t('common.add'), t('common.confirm')]" :key="index"
             class="skill-add-step" :class="{ 'is-active': addStep === index, 'is-done': addStep > index }"
             :aria-current="addStep === index ? 'step' : undefined">
             <span class="skill-add-step__marker">
@@ -72,7 +73,7 @@
         </nav>
       </template>
       <template #footer-left>
-        <t-button v-if="addStep > 0" variant="outline" :disabled="uploading" @click="addStep = 0">
+        <t-button v-if="addStep > 0" variant="outline" :disabled="uploading" @click="backToSource">
           {{ t('settings.sandbox.back') }}
         </t-button>
       </template>
@@ -114,6 +115,10 @@
         </section>
       </template>
       <template v-else-if="registeredCatalog">
+        <p v-if="updateTarget" class="installer-model-hint">
+          {{ versionText('previous') }}: {{ updateTarget.version || versionText('noVersion') }} · {{ versionText('revision') }} {{ updateTarget.revision || 1 }}
+          → {{ versionText('next') }}: {{ registeredCatalog.version || versionText('noVersion') }}
+        </p>
         <article class="parsed-skill">
           <div class="parsed-skill__header">
             <span class="parsed-skill__badge" :style="skillBadgeStyle(registeredCatalog.name)" aria-hidden="true">
@@ -142,7 +147,9 @@
         </section>
       </template>
     </SettingDrawer>
-    <SkillFilesDrawer v-model:visible="filesVisible" :catalog-id="selected?.id" :skill-name="selected?.name || ''" />
+    <SkillFilesDrawer v-model:visible="filesVisible" :catalog-id="selected?.id" :skill-name="selected?.name || ''"
+      :can-manage="!!selected?.can_manage" :current-revision="selected?.revision"
+      @update-skill="openUpdate" @changed="refreshSelected" />
   </div>
 </template>
 <script setup lang="ts">
@@ -164,10 +171,13 @@ import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import SandboxBackendBadge from '@/components/settings/SandboxBackendBadge.vue'
 import { SKILL_ICON } from '@/types/mention'
 import { isNamedSandboxBackend, listSandboxConfigs, type SandboxConfigRecord } from '@/api/system'
+import { previewSkillUpdateFromFile, previewSkillUpdateFromSource, publishSkillRevision } from '@/api/skill'
+import { useSkillVersionText } from '@/i18n/skillVersions'
 
 defineProps<{ initialSandboxId?: string }>()
 const emit = defineEmits<{ count: [value: number] }>()
 const { t } = useI18n()
+const versionText = useSkillVersionText()
 const confirmDelete = useConfirmDelete()
 const catalog = ref<SkillCatalogItem[]>([])
 const loading = ref(true)
@@ -176,6 +186,7 @@ const groups = computed(() => groupToolResources(catalog.value.filter(row => mat
 const adding = ref(false)
 const addStep = ref(0)
 const registeredCatalog = ref<SkillCatalogRegisterResult | null>(null)
+const updateTarget = ref<SkillCatalogItem | null>(null)
 const uploading = ref(false)
 const pendingFile = ref<File | null>(null)
 const source = ref('')
@@ -213,8 +224,23 @@ async function loadCatalog() {
 }
 function openAdd() {
   if (uploading.value) return
+  updateTarget.value = null
   registeredCatalog.value = null; clearFile(); source.value = ''; addStep.value = 0; adding.value = true
   void loadSandboxConfigs()
+}
+function openUpdate() {
+  const current = catalog.value.find(row => row.id === selected.value?.id)
+  if (!current?.can_manage || uploading.value) return
+  openAdd()
+  updateTarget.value = current
+}
+function backToSource() {
+  if (updateTarget.value) registeredCatalog.value = null
+  addStep.value = 0
+}
+async function refreshSelected() {
+  await loadCatalog()
+  selected.value = catalog.value.find(row => row.id === selected.value?.id)
 }
 function skillInitial(name: string): string {
   return (Array.from((name || '').replace(/^[^\p{L}\p{N}]+/u, ''))[0] || '?').toUpperCase()
@@ -244,7 +270,19 @@ function clearFile() {
 }
 async function handleAddPrimary() {
   if (uploading.value) return
-  if (addStep.value === 1) { adding.value = false; return }
+  if (addStep.value === 1) {
+    if (!updateTarget.value) { adding.value = false; return }
+    if (!registeredCatalog.value) return
+    uploading.value = true
+    try {
+      await publishSkillRevision(updateTarget.value.id, registeredCatalog.value.id)
+      await refreshSelected()
+      adding.value = false
+      MessagePlugin.success(versionText('success'))
+    } catch (err: any) { MessagePlugin.error(err?.message || versionText('publishingFailed')) }
+    finally { uploading.value = false }
+    return
+  }
   if (registeredCatalog.value) { addStep.value = 1; return }
   await upload()
 }
@@ -255,12 +293,18 @@ async function upload() {
     if (pendingFile.value) {
       const issue = await checkSkillBundle(pendingFile.value)
       if (issue) throw new Error(t(issue === 'invalidZip' ? 'settings.sandbox.skillBundleInvalidZip' : 'settings.sandbox.skillBundleMissingManifest'))
-      registeredCatalog.value = (await registerSkillCatalogFromFile(pendingFile.value, value => { progress.value = value })).data
-    } else if (source.value.trim()) registeredCatalog.value = (await registerSkillCatalogFromSource(source.value.trim())).data
+      registeredCatalog.value = updateTarget.value
+        ? (await previewSkillUpdateFromFile(updateTarget.value.id, pendingFile.value, value => { progress.value = value })).data
+        : (await registerSkillCatalogFromFile(pendingFile.value, value => { progress.value = value })).data
+    } else if (source.value.trim()) registeredCatalog.value = updateTarget.value
+      ? (await previewSkillUpdateFromSource(updateTarget.value.id, source.value.trim())).data
+      : (await registerSkillCatalogFromSource(source.value.trim())).data
     else return
     addStep.value = 1
-    MessagePlugin.success(t('serverTools.uploaded'))
-    await loadCatalog()
+    if (!updateTarget.value) {
+      MessagePlugin.success(t('serverTools.uploaded'))
+      await loadCatalog()
+    }
   } catch (err: any) { MessagePlugin.error(err?.message || t('settings.sandbox.skillUploadFailed')) }
   finally { uploading.value = false }
 }
