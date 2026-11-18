@@ -1420,7 +1420,7 @@
                   >
                     <t-checkbox
                       v-if="skillsSelectionMode === 'selected'"
-                      :value="skill.runtime_name || skill.name"
+                      :value="skillSelectionValue(skill)"
                       :disabled="!skill.selectable"
                       class="skill-pick__check"
                     />
@@ -1905,6 +1905,7 @@ import { type AgentNotReadyReasonKey, agentRequiresRerankModel } from '@/utils/a
 import { normalizeLegacyToolNames } from '@/utils/legacy-tool-names';
 import { installSkillCatalog, type SkillCatalogItem } from '@/api/skill';
 import { installUpgradable, servedPreviousText, upgradeVersions } from '@/utils/skillUpgrade';
+import { normalizeSkillSelections, skillSelectionValue } from '@/utils/skillSelection';
 import { type WebSearchProviderEntity } from '@/api/web-search-provider';
 import {
   isNamedSandboxBackend,
@@ -2364,14 +2365,9 @@ function onSkillProgressChanged() {
 
 function pruneSelectedSkills() {
   if (!catalogReady.value) return
-  // A skill being upgraded is briefly not ready, and dropping it here would
-  // silently unselect it for good once the agent is saved.
-  const names = new Set(catalogSkillRows.value
-    .filter((skill) => skill.selectable || (skill.installed && isSkillBusy(skill)))
-    .map((skill) => skill.name))
   const selected: string[] = formData.value.config.selected_skills || []
-  const kept = selected.filter((name: string) => names.has(name))
-  if (kept.length !== selected.length) {
+  const kept = normalizeSkillSelections(selected, catalogSkillRows.value)
+  if (kept.length !== selected.length || kept.some((name, index) => name !== selected[index])) {
     formData.value.config.selected_skills = kept
   }
 }
