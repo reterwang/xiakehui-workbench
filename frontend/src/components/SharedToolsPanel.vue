@@ -46,6 +46,7 @@ async function load() {
   const version = ++loadVersion
   const organizationId = props.organizationId
   const kind = props.kind
+  const tenantId = auth.effectiveTenantId
   loading.value = true
   items.value = []
   candidates.value = []
@@ -55,16 +56,22 @@ async function load() {
     if (version !== loadVersion) return
     items.value = response.data.filter(row => row.resource_type === kind)
     emit('count', items.value.length)
-    if (canShare.value) {
-      const resources = kind === 'skill' ? (await listSkillCatalog()).data : await listMCPServices()
+    if (canShare.value && tenantId) {
+      const resources = kind === 'skill'
+        ? (await listSkillCatalog()).data.filter(item => item.source_tenant_id === tenantId)
+        : (await listMCPServices()).filter(item => item.tenant_id === tenantId && !item.platform_provided && !item.is_builtin)
       if (version !== loadVersion) return
-      candidates.value = resources.filter(item => !item.shared && !('is_builtin' in item && item.is_builtin) && !items.value.some(row => row.resource_id === item.id)).map(item => ({ label: item.name, value: item.id }))
+      const sharedIds = new Set(items.value.map(row => row.resource_id))
+      candidates.value = resources
+        .filter(item => item.can_manage && item.resource_group !== 'builtin' && !sharedIds.has(item.id))
+        .map(item => ({ label: item.name, value: item.id }))
     }
   } catch {
     if (version === loadVersion) { items.value = []; emit('count', 0); MessagePlugin.error(t('toolShare.failed')) }
   } finally { if (version === loadVersion) loading.value = false }
 }
 async function add() {
+  if (busy.value || !canShare.value || !candidates.value.some(item => item.value === selected.value)) return
   busy.value = true
   try { await shareTool(props.organizationId, props.kind, selected.value); selected.value = ''; await load(); MessagePlugin.success(t('toolShare.saved')) }
   catch { MessagePlugin.error(t('toolShare.failed')) } finally { busy.value = false }
@@ -74,7 +81,7 @@ async function remove(item: SharedTool) {
   try { await removeToolShare(props.organizationId, item.id); await load(); MessagePlugin.success(t('toolShare.saved')) }
   catch { MessagePlugin.error(t('toolShare.failed')) } finally { busy.value = false }
 }
-watch(() => [props.organizationId, props.kind, canShare.value], load, { immediate: true })
+watch(() => [props.organizationId, props.kind, canShare.value, auth.effectiveTenantId, auth.user?.id], load, { immediate: true })
 </script>
 <style scoped>
 .shared-tools-panel > p { color: var(--td-text-color-secondary); margin: 12px 0; }
