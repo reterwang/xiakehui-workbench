@@ -57,8 +57,15 @@ function setup(t: TestContext, mode: 'ordinary' | 'quick-timeline' | 'agent') {
   })
   const source = `local://2/exports/${mode}-${encodeURIComponent(t.name)}.png`
   const attrs: Record<string, string> = { src: source }
+  const hint = {
+    isConnected: false,
+    setAttribute() {},
+    remove() { this.isConnected = false },
+  }
   const img = {
     dataset: {} as Record<string, string>, style: { display: '' },
+    ownerDocument: { createElement: () => hint },
+    after(node: typeof hint) { node.isConnected = true },
     get src() { return attrs.src }, set src(value: string) { attrs.src = value },
     getAttribute: (key: string) => attrs[key] || '',
     setAttribute: (key: string, value: string) => { attrs[key] = value },
