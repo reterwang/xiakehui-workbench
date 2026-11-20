@@ -143,7 +143,7 @@ func (rc *qaRequestContext) buildQARequest() *types.QARequest {
 	if interactive {
 		mode = types.RunModeAttended
 	}
-	zloopRequested := zloop.ExplicitlyRequested(rc.userInput)
+	zloopRequested := zloop.AllowsToolsForTurn(rc.userInput)
 	if rc.resume != nil {
 		zloopRequested = rc.zloopRequested
 	}

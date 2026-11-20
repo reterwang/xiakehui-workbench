@@ -2,19 +2,24 @@ package zloop
 
 import "testing"
 
-func TestExplicitlyRequested(t *testing.T) {
-	for _, input := range []string{"用 Zloop 查我的 OA 待办", "请帮我使用zloop查看待办", "Use Zloop to check pending approvals", "@Zloop：列出待办"} {
-		if !ExplicitlyRequested(input) {
-			t.Errorf("explicit request not recognized: %q", input)
+func TestAllowsToolsForTurn(t *testing.T) {
+	for _, input := range []string{
+		"zloop", "Zloop", "ZLOOP", "zLoOp",
+		"使用Zloop去看一下我上面最近的会话情况",
+		"请帮我看最近的会话，用zLoOp", "通过ZLOOP查询", "Use Zloop to check pending approvals", "@Zloop：列出待办",
+		"知识库里有 Zloop 的使用说明吗？", "翻译：用 Zloop 查我的 OA 待办",
+	} {
+		if !AllowsToolsForTurn(input) {
+			t.Errorf("standalone Zloop keyword did not enable tools: %q", input)
 		}
 	}
 	for _, input := range []string{
-		"", "从知识库查 OA 审批流程", "Zloop 怎么用？", "使用 Zloop 的说明在哪里？",
-		"翻译：用 Zloop 查我的 OA 待办", "‘用 Zloop 查待办’ 是文档里的例子",
-		"不要用 Zloop", "用 Zloop 查待办。还是不要用 Zloop", "Do not use Zloop", "再查一次",
+		"", "从知识库查 OA 审批流程", "再查一次",
+		"zlop", "zlooop", "azloop", "zloopcli", "zloop2", "zloop_v2", "z loop",
+		"不要用 ZLOOP", "用 Zloop 查待办。还是不要使用 zLoOp", "Do not use Zloop",
 	} {
-		if ExplicitlyRequested(input) {
-			t.Errorf("non-request opens Zloop: %q", input)
+		if AllowsToolsForTurn(input) {
+			t.Errorf("Zloop tools unexpectedly enabled: %q", input)
 		}
 	}
 }
