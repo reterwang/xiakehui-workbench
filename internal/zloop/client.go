@@ -240,9 +240,21 @@ func (client *Client) PendingApprovals(ctx context.Context, actor Actor, session
 	if sessionID == "" || callID == "" || arguments.PageNum < 1 || arguments.PageNum > 100 || arguments.PageSize < 1 || arguments.PageSize > 5 {
 		return nil, &Failure{Code: "INVALID_ARGUMENTS"}
 	}
-	reply, err := client.Control(ctx, actor, Status, "")
+	session, err := client.OpenToolSession(ctx, actor)
 	if err != nil {
 		return nil, err
+	}
+	encoded, err := json.Marshal(arguments)
+	if err != nil {
+		return nil, err
+	}
+	return session.Call(ctx, sessionID, callID, ApprovalTool, encoded)
+}
+
+func (client *Client) activeBinding(ctx context.Context, actor Actor) (string, int, error) {
+	reply, err := client.Control(ctx, actor, Status, "")
+	if err != nil {
+		return "", 0, err
 	}
 	var me struct {
 		Data struct {
@@ -258,17 +270,43 @@ func (client *Client) PendingApprovals(ctx context.Context, actor Actor, session
 		Error adapterError `json:"error"`
 	}
 	if err := json.Unmarshal(reply.Body, &me); err != nil || reply.Status != http.StatusOK {
-		return nil, &Failure{Code: errorCode(me.Error)}
+		return "", 0, &Failure{Code: errorCode(me.Error)}
 	}
 	if !me.Data.Workspace.Enabled {
-		return nil, &Failure{Code: "WORKSPACE_DISABLED"}
+		return "", 0, &Failure{Code: "WORKSPACE_DISABLED"}
 	}
 	binding := me.Data.Authorization
 	if binding.Status == "reauth_required" {
-		return nil, &Failure{Code: "REAUTH_REQUIRED"}
+		return "", 0, &Failure{Code: "REAUTH_REQUIRED"}
 	}
 	if binding.Status != "active" || binding.ID == "" || binding.Revision < 1 {
-		return nil, &Failure{Code: "AUTH_REQUIRED"}
+		return "", 0, &Failure{Code: "AUTH_REQUIRED"}
+	}
+	return binding.ID, binding.Revision, nil
+}
+
+type Tool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+	Annotations struct {
+		ReadOnly    bool `json:"readOnlyHint,omitempty"`
+		Destructive bool `json:"destructiveHint,omitempty"`
+	} `json:"annotations"`
+}
+
+type ToolSession struct {
+	client          *Client
+	actor           Actor
+	bindingID       string
+	bindingRevision int
+	Tools           []Tool
+}
+
+func (client *Client) OpenToolSession(ctx context.Context, actor Actor) (*ToolSession, error) {
+	bindingID, revision, err := client.activeBinding(ctx, actor)
+	if err != nil {
+		return nil, err
 	}
 	initialized, err := client.rpc(ctx, actor, 1, "initialize", map[string]any{
 		"protocolVersion": protocolVersion, "capabilities": struct{}{},
@@ -286,33 +324,68 @@ func (client *Client) PendingApprovals(ctx context.Context, actor Actor, session
 	if _, err := client.rpc(ctx, actor, 0, "notifications/initialized", nil, nil); err != nil {
 		return nil, err
 	}
-	directory, err := client.rpc(ctx, actor, 2, "tools/list", nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	var catalog struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal(directory, &catalog); err != nil || catalog.Tools == nil {
-		return nil, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
-	}
-	permitted := false
-	for _, tool := range catalog.Tools {
-		if tool.Name == ApprovalTool {
-			permitted = true
+	session := &ToolSession{client: client, actor: actor, bindingID: bindingID, bindingRevision: revision}
+	seenNames := make(map[string]bool)
+	seenCursors := make(map[string]bool)
+	var params any
+	for page := 0; page < 32; page++ {
+		directory, err := client.rpc(ctx, actor, 2, "tools/list", params, nil)
+		if err != nil {
+			return nil, err
+		}
+		var catalog struct {
+			Tools      []Tool `json:"tools"`
+			NextCursor string `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(directory, &catalog); err != nil || catalog.Tools == nil || len(session.Tools)+len(catalog.Tools) > 4096 {
 			break
 		}
+		for _, tool := range catalog.Tools {
+			if !toolNamePattern.MatchString(tool.Name) || seenNames[tool.Name] {
+				return nil, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
+			}
+			seenNames[tool.Name] = true
+			if tool.Name == ApprovalTool {
+				tool.Annotations.ReadOnly = true
+			}
+			session.Tools = append(session.Tools, tool)
+		}
+		if catalog.NextCursor == "" {
+			return session, nil
+		}
+		if len(catalog.NextCursor) > 256 || seenCursors[catalog.NextCursor] {
+			break
+		}
+		seenCursors[catalog.NextCursor] = true
+		params = map[string]string{"cursor": catalog.NextCursor}
 	}
-	if !permitted {
+	return nil, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
+}
+
+var toolNamePattern = regexp.MustCompile(`^zloop_[a-z0-9_]{1,120}$`)
+
+func (session *ToolSession) Find(name string) (Tool, bool) {
+	for _, tool := range session.Tools {
+		if tool.Name == name {
+			return tool, true
+		}
+	}
+	return Tool{}, false
+}
+
+func (session *ToolSession) Call(ctx context.Context, sessionID, callID, name string, arguments json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if sessionID == "" || callID == "" || json.Unmarshal(arguments, &fields) != nil || fields == nil {
+		return nil, &Failure{Code: "INVALID_ARGUMENTS"}
+	}
+	if _, ok := session.Find(name); !ok {
 		return nil, &Failure{Code: "TOOL_FORBIDDEN"}
 	}
-	result, err := client.rpc(ctx, actor, 3, "tools/call", map[string]any{
-		"name": ApprovalTool, "arguments": arguments,
+	result, err := session.client.rpc(ctx, session.actor, 3, "tools/call", map[string]any{
+		"name": name, "arguments": arguments,
 	}, jwt.MapClaims{
-		"tool": ApprovalTool, "session_id": sessionID, "tool_call_id": callID,
-		"binding_id": binding.ID, "binding_revision": binding.Revision,
+		"tool": name, "session_id": sessionID, "tool_call_id": callID,
+		"binding_id": session.bindingID, "binding_revision": session.bindingRevision,
 	})
 	if err != nil {
 		return nil, err
@@ -326,13 +399,13 @@ func (client *Client) PendingApprovals(ctx context.Context, actor Actor, session
 			Error   adapterError    `json:"error"`
 		} `json:"structuredContent"`
 	}
-	if err := json.Unmarshal(result, &toolReply); err != nil || toolReply.Structured.Tool != ApprovalTool {
+	if err := json.Unmarshal(result, &toolReply); err != nil || toolReply.Structured.Tool != name {
 		return nil, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
 	}
 	if toolReply.IsError || toolReply.Structured.IsError {
 		return nil, &Failure{Code: errorCode(toolReply.Structured.Error)}
 	}
-	if len(toolReply.Structured.Data) == 0 || toolReply.Structured.Data[0] != '{' {
+	if len(toolReply.Structured.Data) == 0 || (name == ApprovalTool && toolReply.Structured.Data[0] != '{') {
 		return nil, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
 	}
 	return toolReply.Structured.Data, nil

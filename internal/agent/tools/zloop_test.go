@@ -10,7 +10,7 @@ import (
 
 func TestZloopApprovalInvocationUsesWebPrincipalStorageID(t *testing.T) {
 	actor := zloop.Actor{UserID: "pilot-user", WorkspaceID: 123}
-	tool := &zloopApprovals{sessionID: "pilot-session"}
+	tool := &zloopTool{sessionID: "pilot-session"}
 	owner := types.Principal{Type: types.PrincipalWebUser, ID: actor.UserID}
 	otherUser := types.Principal{Type: types.PrincipalWebUser, ID: "other-user"}
 	otherPrincipal := types.Principal{Type: types.PrincipalAPIExternalUser, ID: actor.UserID}
@@ -29,4 +29,11 @@ func TestZloopApprovalInvocationUsesWebPrincipalStorageID(t *testing.T) {
 	unattended.Mode = types.RunModeUnattended
 	require.False(t, tool.matchesInvocation(&unattended, actor))
 	require.False(t, tool.matchesInvocation(nil, actor))
+}
+
+func TestZloopOptInIsAnIndependentToolChoice(t *testing.T) {
+	require.NotContains(t, DefaultAllowedTools(), ToolZloop)
+	choice := CheckAllowedTools(nil, []string{ToolZloop})
+	require.Equal(t, []string{ToolZloop}, choice.Tools)
+	require.Empty(t, choice.Rejected)
 }

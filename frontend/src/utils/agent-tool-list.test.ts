@@ -28,6 +28,20 @@ const noKb: ScopeCapabilities = { vector: false, keyword: false, wiki: false, gr
 const ragKb: ScopeCapabilities = { ...noKb, vector: true, keyword: true }
 const noText = () => undefined
 
+test('Zloop is an explicit choice that survives save and reload without a knowledge base', () => {
+  const zloopCatalog: AgentToolCatalog = {
+    ...catalog,
+    tools: [...catalog.tools, { name: 'zloop', label: 'Zloop', description: 'Zloop', group: 'zloop', requirement: {} }],
+  }
+  const initial = resolveLoadedAllowedTools(null, 'smart-reasoning', zloopCatalog)
+  assert.ok(!initial.tools.includes('zloop'))
+  const saved = allowedToolsToSave([...initial.tools, 'zloop'], false)
+  const loaded = resolveLoadedAllowedTools(saved, 'smart-reasoning', zloopCatalog)
+  assert.ok(effectiveToolSelection(zloopCatalog, loaded.tools, noKb, false).names.includes('zloop'))
+  const disabled = allowedToolsToSave(loaded.tools.filter((tool) => tool !== 'zloop'), false)
+  assert.ok(!effectiveToolSelection(zloopCatalog, disabled, noKb, false).names.includes('zloop'))
+})
+
 test('every catalog tool becomes a checkbox, including ones the editor has no translation for', () => {
   const options = buildToolOptions(catalog, [], ragKb, true, (name) =>
     name === 'thinking' ? { label: 'Thinking', description: 'Reflect' } : undefined,

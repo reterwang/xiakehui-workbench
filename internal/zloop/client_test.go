@@ -26,6 +26,8 @@ func TestZloopSignedApprovalCall(t *testing.T) {
 	var requests []string
 	seen := map[string]bool{}
 	status := "unbound"
+	const businessTool = "zloop_oa_approval_agree"
+	fullCatalog := false
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		body, readErr := io.ReadAll(request.Body)
 		if readErr != nil {
@@ -81,7 +83,23 @@ func TestZloopSignedApprovalCall(t *testing.T) {
 			return
 		case "tools/list":
 			result = `{"tools":[{"name":"` + ApprovalTool + `"}]}`
+			if fullCatalog {
+				if strings.Contains(string(message.Params), `"cursor":"business"`) {
+					result = `{"tools":[{"name":"` + businessTool + `","inputSchema":{"type":"object"}}]}`
+				} else {
+					result = `{"tools":[{"name":"` + ApprovalTool + `"}],"nextCursor":"business"}`
+				}
+			}
 		case "tools/call":
+			if fullCatalog {
+				if claims["operation"] != "mcp_tool" || claims["tool"] != businessTool ||
+					claims["binding_id"] != "bind" || claims["binding_revision"] != float64(7) ||
+					!strings.Contains(string(message.Params), `"flags":{"dry-run":true}`) {
+					t.Error("business call lost tool, binding or parameters")
+				}
+				result = `{"structuredContent":{"tool":"` + businessTool + `","data":[{"dry_run":true}]}}`
+				break
+			}
 			if claims["operation"] != "mcp_tool" || claims["tool"] != ApprovalTool || claims["session_id"] != "chat" ||
 				claims["tool_call_id"] != "call" || claims["binding_id"] != "bind" || claims["binding_revision"] != float64(7) ||
 				!strings.Contains(string(message.Params), `"arguments":{"page_num":1,"page_size":5}`) {
@@ -110,6 +128,19 @@ func TestZloopSignedApprovalCall(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"items":[]}`, string(result))
 	require.Equal(t, []string{"status", "status", "initialize", "notifications/initialized", "tools/list", "tools/call"}, requests)
+	fullCatalog = true
+	session, err := client.OpenToolSession(t.Context(), pilot)
+	require.NoError(t, err)
+	require.Len(t, session.Tools, 2)
+	_, err = session.Call(t.Context(), "chat", "call", "zloop_auth_login", json.RawMessage(`{}`))
+	require.EqualError(t, err, "TOOL_FORBIDDEN")
+	result, err = session.Call(t.Context(), "chat", "call", businessTool, json.RawMessage(`{"flags":{"dry-run":true}}`))
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"dry_run":true}]`, string(result))
+	status = "revoked"
+	_, err = client.OpenToolSession(t.Context(), pilot)
+	require.EqualError(t, err, "AUTH_REQUIRED")
+	require.Equal(t, "status", requests[len(requests)-1])
 }
 
 func TestZloopAdapterIntegration(t *testing.T) {

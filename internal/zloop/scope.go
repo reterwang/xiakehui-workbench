@@ -12,7 +12,7 @@ import (
 
 func (client *Client) Actor(ctx context.Context, db *gorm.DB) (Actor, bool) {
 	principal, authenticated := types.PrincipalFromContext(ctx)
-	workspaceID, _ := types.TenantIDFromContext(ctx)
+	workspaceID := types.CallerFromContext(ctx).TenantID
 	actor := Actor{UserID: principal.ID, WorkspaceID: workspaceID}
 	if !authenticated || principal.Type != types.PrincipalWebUser ||
 		types.PrincipalAuthSourceFromContext(ctx) != types.AuthSourceWeb || db == nil ||

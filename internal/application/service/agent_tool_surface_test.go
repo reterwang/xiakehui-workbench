@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/zloop"
 	"github.com/stretchr/testify/require"
 )
 
@@ -108,6 +109,26 @@ func countName(names []string, want string) int {
 		}
 	}
 	return n
+}
+
+func TestZloopRegistrationFollowsOptInIndependentlyOfMCPSelection(t *testing.T) {
+	load := zloop.Default
+	t.Cleanup(func() { zloop.Default = load })
+	var attempts int
+	zloop.Default = func() (*zloop.Client, error) {
+		attempts++
+		return nil, nil
+	}
+	ctx := types.WithRunMode(t.Context(), types.RunModeAttended)
+	service := newToolSurfaceService(nil)
+	registry := tools.NewToolRegistry()
+	config := &types.AgentConfig{AllowedTools: []string{tools.ToolZloop}, MCPSelectionMode: "none"}
+	require.NoError(t, service.registerTools(ctx, registry, config, nil, nil, "session"))
+	require.Equal(t, 1, attempts)
+	config.AllowedTools = []string{}
+	config.MCPSelectionMode = "all"
+	require.NoError(t, service.registerTools(ctx, registry, config, nil, nil, "session"))
+	require.Equal(t, 1, attempts)
 }
 
 // A wiki-only knowledge base has no chunk index but still stores chunks, so

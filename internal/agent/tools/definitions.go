@@ -27,6 +27,7 @@ const (
 	ToolDatabaseQuery       = "database_query"
 	ToolDataAnalysis        = "data_analysis"
 	ToolDataSchema          = "data_schema"
+	ToolZloop               = "zloop"
 	ToolWebSearch           = "web_search"
 	ToolWebFetch            = "web_fetch"
 	// Unified reading: workspace access follows sandbox file capability;
@@ -97,6 +98,7 @@ const (
 	ToolGroupWikiEdit  = "wiki_edit"
 	ToolGroupWikiIssue = "wiki_issue"
 	ToolGroupData      = "data"
+	ToolGroupZloop     = "zloop"
 )
 
 // AvailableTool describes a tool an agent's allowed_tools list may select.
@@ -169,6 +171,7 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolWikiUpdateIssue, Label: "更新Wiki问题状态", Description: "更新特定的Wiki页面问题状态", Group: ToolGroupWikiIssue},
 		{Name: ToolDataAnalysis, Label: "数据分析", Description: "理解数据文件并进行数据分析", Group: ToolGroupData},
 		{Name: ToolDataSchema, Label: "查看数据元信息", Description: "获取表格文件的元信息", Group: ToolGroupData},
+		{Name: ToolZloop, Label: "Zloop", Description: "通过本人授权使用 Zloop 业务工具", Group: ToolGroupZloop},
 	}
 }
 

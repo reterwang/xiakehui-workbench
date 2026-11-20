@@ -1210,6 +1210,9 @@
                   </div>
                 </section>
               </t-checkbox-group>
+              <router-link v-if="zloopAvailability === 'unbound'" to="/platform/toolbox/zloop">
+                {{ $t('zloopConnection.connect') }}
+              </router-link>
             </div>
           </div>
 
@@ -1871,6 +1874,7 @@
 <script setup lang="ts">
 import { useAssistantDataChange } from '@/utils/assistantDataChange';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { getZloopStatus } from '@/api/zloop';
 import { useRouter } from 'vue-router';
 import AgentCreateContextualGuide from '@/components/AgentCreateContextualGuide.vue';
 import {
@@ -2519,6 +2523,7 @@ const storedToolNames = ref<string[]>([]);
 // 加载时无法显式写入默认工具（工具目录不可用，或不是智能推理模式）时保持未设置，
 // 列表未被修改则保存时原样发送 null。
 const keepAllowedToolsUnset = ref(false);
+const zloopAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'ready'>('checking');
 const toolTexts = computed<Record<string, ToolText>>(() => ({
   thinking: { label: t('agentEditor.tools.thinking'), description: t('agentEditor.tools.thinkingDesc') },
   todo_write: { label: t('agentEditor.tools.todoWrite'), description: t('agentEditor.tools.todoWriteDesc') },
@@ -2540,6 +2545,7 @@ const toolTexts = computed<Record<string, ToolText>>(() => ({
   wiki_update_issue: { label: t('agentEditor.tools.wikiUpdateIssue'), description: t('agentEditor.tools.wikiUpdateIssueDesc') },
   data_analysis: { label: t('agentEditor.tools.dataAnalysis'), description: t('agentEditor.tools.dataAnalysisDesc') },
   data_schema: { label: t('agentEditor.tools.dataSchema'), description: t('agentEditor.tools.dataSchemaDesc') },
+  zloop: { label: 'Zloop', description: t('zloopConnection.agentTool') },
 }));
 
 // 工具分组元信息
@@ -2550,6 +2556,7 @@ const toolGroups = computed(() => [
   { key: 'wiki_edit', label: t('agentEditor.tools.groupWikiEdit') },
   { key: 'wiki_issue', label: t('agentEditor.tools.groupWikiIssue') },
   { key: 'data', label: t('agentEditor.tools.groupData') },
+  { key: 'zloop', label: 'Zloop' },
 ]);
 
 // 知识库分组：我的 vs 共享的
@@ -2652,10 +2659,22 @@ const availableTools = computed(() => {
     hasKnowledgeBase.value,
     (name) => toolTexts.value[name],
   );
-  return options.map(tool => ({
-    ...tool,
-    disabledReason: tool.unmet ? missKindToReason(tool.missKind) : undefined,
-  }));
+  return options.map(tool => {
+    if (tool.value === 'zloop' && zloopAvailability.value !== 'ready') {
+      const reasons = {
+        checking: 'zloopConnection.checking',
+        unavailable: 'zloopConnection.offline',
+        unbound: 'zloopConnection.unbound',
+      } as const;
+      return {
+        ...tool,
+        unmet: true,
+        disabled: !formData.value.config.allowed_tools?.includes('zloop'),
+        disabledReason: t(reasons[zloopAvailability.value]),
+      };
+    }
+    return { ...tool, disabledReason: tool.unmet ? missKindToReason(tool.missKind) : undefined };
+  });
 });
 
 // 已保存但目录未提供的工具：开关控制的工具或无法识别的名称。
@@ -2706,7 +2725,9 @@ const effectiveTools = computed(() => {
   const items: Array<{ value: string; label: string; reason?: string; active: boolean }> = [];
   // 按工具目录顺序展示
   for (const tool of availableTools.value) {
-    if (active.has(tool.value)) {
+    if (active.has(tool.value) && tool.unmet) {
+      items.push({ value: tool.value, label: tool.label, active: false, reason: tool.disabledReason });
+    } else if (active.has(tool.value)) {
       items.push({ value: tool.value, label: tool.label, active: true });
     } else if (inactive.has(tool.value)) {
       items.push({ value: tool.value, label: tool.label, active: false, reason: tool.disabledReason });
@@ -3599,6 +3620,23 @@ const needsRerankModel = computed(() => {
 });
 
 let editorInitializationGeneration = 0;
+
+watch([() => props.visible, currentSection], async ([visible, section], _, onCleanup) => {
+  if (!visible || section !== 'tools') return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  zloopAvailability.value = 'checking';
+  try {
+    const reply = await getZloopStatus(controller.signal);
+    if (controller.signal.aborted) return;
+    const state = reply.data;
+    zloopAvailability.value = !reply.available || state?.adapter.status !== 'ready' || !state.workspace.enabled
+      ? 'unavailable'
+      : state.authorization.status === 'active' ? 'ready' : 'unbound';
+  } catch {
+    if (!controller.signal.aborted) zloopAvailability.value = 'unavailable';
+  }
+}, { immediate: true });
 
 // 监听可见性变化，重置表单
 watch(() => props.visible, async (val) => {

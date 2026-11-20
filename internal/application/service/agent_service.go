@@ -259,7 +259,6 @@ func (s *agentService) CreateAgentEngine(
 	if err := s.registerTools(ctx, toolRegistry, config, rerankModel, chatModel, sessionID); err != nil {
 		return nil, fmt.Errorf("failed to register tools: %w", err)
 	}
-	tools.RegisterZloop(ctx, toolRegistry, s.db, sessionID, config.MCPSelectionMode)
 	s.registerMCPTools(ctx, toolRegistry, config)
 	s.registerOperationTools(ctx, toolRegistry, config)
 	registerProductDocTools(ctx, toolRegistry, config)
@@ -1470,6 +1469,9 @@ func (s *agentService) registerTools(
 		var toolToRegister types.Tool
 
 		switch toolName {
+		case tools.ToolZloop:
+			gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
+			tools.RegisterZloop(ctx, registry, s.db, sessionID, operations.Access{Level: config.AssistantAccess}, gate)
 		case tools.ToolThinking:
 			toolToRegister = tools.NewSequentialThinkingTool()
 		case tools.ToolTodoWrite:
