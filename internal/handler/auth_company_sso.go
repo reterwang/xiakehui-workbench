@@ -2,24 +2,31 @@ package handler
 
 import (
 	"context"
-	"github.com/Tencent/WeKnora/internal/types"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/url"
+	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
 )
 
 func (h *AuthHandler) GetCompanySSOConfig(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	loginURL := ""
 	if h.configInfo.CompanySSOEnabled() {
-		f := h.configInfo.CompanySSO
-		origin, _ := url.Parse(f.PublicOrigin)
-		// Reuse the gateway's browser entry. common/login returns profile JSON,
-		// so it is only suitable for the server-side identity exchange.
-		q := url.Values{"scheme": {"https"}, "host": {"zzsso.zhuanspirit.com"}, "targetHost": {origin.Host}, "urlParam": {"/redirect?redirect=" + f.PublicOrigin + "%2Fsso"}}
-		loginURL = "https://zzsso.zhuanspirit.com/login?" + q.Encode()
+		loginURL = companySSOLoginURL(h.configInfo.CompanySSO.PublicOrigin, "/sso")
 	}
 	c.JSON(http.StatusOK, gin.H{"enabled": h.configInfo.CompanySSOEnabled(), "login_url": loginURL})
+}
+
+func companySSOLoginURL(publicOrigin, callbackPath string) string {
+	origin, _ := url.Parse(publicOrigin)
+	callback := strings.ReplaceAll(callbackPath, "/", "%2F")
+	query := url.Values{
+		"scheme": {"https"}, "host": {"zzsso.zhuanspirit.com"}, "targetHost": {origin.Host},
+		"urlParam": {"/redirect?redirect=" + publicOrigin + callback},
+	}
+	return "https://zzsso.zhuanspirit.com/login?" + query.Encode()
 }
 
 func (h *AuthHandler) CompanySSOExchange(c *gin.Context) {

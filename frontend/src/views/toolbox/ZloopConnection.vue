@@ -11,13 +11,16 @@
     </p>
     <p v-if="pending" class="zloop-detail" role="status">{{ t('zloopConnection.waiting') }}</p>
     <p v-if="errorCode" class="zloop-error" role="status">
-      {{ errorCode === 'IDENTITY_MISMATCH' ? t('zloopConnection.identityMismatch') : t('zloopConnection.error', { code: errorCode }) }}
+      {{ t(errorMessage, { code: errorCode }) }}
     </p>
     <div class="zloop-actions">
+      <a v-if="verificationUrl" :href="verificationUrl" referrerpolicy="no-referrer">
+        {{ t('zloopConnection.verifyCompany') }}
+      </a>
       <a v-if="authorizeUrl" :href="authorizeUrl" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
         {{ t('zloopConnection.authorize') }}
       </a>
-      <t-button v-if="canConnect" :loading="busy" @click="connect">{{ t('zloopConnection.connect') }}</t-button>
+      <t-button v-if="canConnect && !verificationUrl" :loading="busy" @click="connect">{{ t('zloopConnection.connect') }}</t-button>
       <t-button v-if="active && ready && state?.workspace.enabled" variant="outline" :disabled="busy" @click="check">
         {{ t('zloopConnection.check') }}
       </t-button>
@@ -43,6 +46,7 @@ const { t } = useI18n()
 const state = ref<ZloopState | null>(null)
 const attempt = ref<ZloopAttempt | null>(null)
 const errorCode = ref('')
+const verificationUrl = ref('')
 const busy = ref(false)
 let controller = new AbortController()
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -61,6 +65,14 @@ const active = computed(() => state.value?.authorization.status === 'active')
 const pending = computed(() => attempt.value?.status === 'pending' || state.value?.authorization.status === 'pending')
 const canConnect = computed(() => ready.value && state.value?.workspace.enabled && !pending.value && !active.value)
 const canRevoke = computed(() => active.value || pending.value || state.value?.authorization.status === 'reauth_required')
+const errorLabels: Record<string, string> = {
+  COMPANY_VERIFICATION_REQUIRED: 'zloopConnection.companyVerificationRequired',
+  IDENTITY_MISMATCH: 'zloopConnection.identityMismatch',
+  IDENTITY_ALREADY_BOUND: 'zloopConnection.identityAlreadyBound',
+  IDENTITY_MAPPING_REQUIRED: 'zloopConnection.identityMappingRequired',
+  RATE_LIMITED: 'zloopConnection.rateLimited',
+}
+const errorMessage = computed(() => errorLabels[errorCode.value] ?? 'zloopConnection.error')
 const authorizeUrl = computed(() => {
   if (attempt.value?.status !== 'pending' || !attempt.value.authorize_url) return ''
   try {
@@ -70,6 +82,20 @@ const authorizeUrl = computed(() => {
     return ''
   }
 })
+
+function showRequestError(error: unknown) {
+  const reply = error as { error?: { code?: string }; verification_url?: string } | null
+  showError(reply?.error?.code)
+  if (errorCode.value !== 'COMPANY_VERIFICATION_REQUIRED' || !reply?.verification_url) return
+  try {
+    const url = new URL(reply.verification_url)
+    if (url.origin === 'https://zzsso.zhuanspirit.com' && url.pathname === '/login' && !url.username && !url.password) {
+      verificationUrl.value = url.href
+    }
+  } catch {
+    verificationUrl.value = ''
+  }
+}
 
 function showError(code: unknown) {
   errorCode.value = typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) ? code : 'ADAPTER_UNAVAILABLE'
@@ -118,11 +144,12 @@ async function run(action: (signal: AbortSignal) => Promise<void>) {
   const { signal } = controller
   attempt.value = null
   errorCode.value = ''
+  verificationUrl.value = ''
   busy.value = true
   try {
     await action(signal)
   } catch (error) {
-    if (!signal.aborted) showError((error as { error?: { code?: string } })?.error?.code)
+    if (!signal.aborted) showRequestError(error)
   } finally {
     if (!signal.aborted) busy.value = false
   }

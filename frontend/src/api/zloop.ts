@@ -22,6 +22,7 @@ export interface ZloopAttempt {
 interface ZloopReply<Data> {
   data?: Data | null
   error?: { code: string } | null
+  verification_url?: string
 }
 
 const endpoint = '/api/v1/zloop'
@@ -30,7 +31,10 @@ export const getZloopStatus = (signal: AbortSignal) =>
   get<ZloopReply<ZloopState> & { available: boolean }>(`${endpoint}/me`, { signal })
 
 export const startZloopBinding = (signal: AbortSignal) =>
-  post<ZloopReply<ZloopAttempt>>(`${endpoint}/binding-attempts`, {}, { signal })
+  post<ZloopReply<ZloopAttempt>>(`${endpoint}/binding-attempts`, {}, {
+    signal,
+    headers: { 'X-WeKnora-SSO': '1' },
+  })
 
 export const getZloopAttempt = (id: string, signal: AbortSignal) =>
   get<ZloopReply<ZloopAttempt>>(`${endpoint}/binding-attempts/${encodeURIComponent(id)}`, { signal })

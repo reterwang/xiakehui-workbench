@@ -30,6 +30,38 @@ type companyProfile struct {
 }
 
 func (s *userService) LoginWithCompanySSO(ctx context.Context, cookies []*http.Cookie) (*types.OIDCCallbackResponse, error) {
+	profile, err := s.verifyCompanyProfile(ctx, cookies)
+	if err != nil {
+		return nil, err
+	}
+	return s.loginCompanyProfile(ctx, profile)
+}
+
+func (s *userService) VerifyCompanySSOIdentity(ctx context.Context, userID string, cookies []*http.Cookie) (types.CompanyIdentity, bool, error) {
+	profile, err := s.verifyCompanyProfile(ctx, cookies)
+	if err != nil {
+		return types.CompanyIdentity{}, false, err
+	}
+	if profile.ID == "" || strings.TrimSpace(profile.ID) != profile.ID || len(profile.ID) > 128 {
+		return types.CompanyIdentity{}, false, errors.New("公司身份资料不完整")
+	}
+	identity := types.CompanyIdentity{
+		Provider: "uniqueauth", Subject: profile.ID, WxID: profile.WxID,
+		UserID: s.config.CompanySSO.Bindings[profile.ID],
+	}
+	if identity.UserID != "" {
+		return identity, identity.UserID == userID, nil
+	}
+	user, err := s.userRepo.GetUserByID(ctx, userID)
+	if err != nil || user == nil || !user.IsActive {
+		return types.CompanyIdentity{}, false, errors.New("无法核实平台账号归属")
+	}
+	matches := profile.LoginName != "" && profile.Email != "" &&
+		strings.EqualFold(user.Username, profile.LoginName) && strings.EqualFold(user.Email, profile.Email)
+	return identity, matches, nil
+}
+
+func (s *userService) verifyCompanyProfile(ctx context.Context, cookies []*http.Cookie) (*companyProfile, error) {
 	if !s.config.CompanySSOEnabled() {
 		return nil, errors.New("公司SSO未启用")
 	}
@@ -80,7 +112,7 @@ func (s *userService) LoginWithCompanySSO(ctx context.Context, cookies []*http.C
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result) != nil || result.Code == nil || *result.Code != 0 || result.Profile == nil {
 		return nil, errors.New("公司身份校验未通过")
 	}
-	return s.loginCompanyProfile(ctx, result.Profile)
+	return result.Profile, nil
 }
 
 func (s *userService) loginCompanyProfile(ctx context.Context, p *companyProfile) (*types.OIDCCallbackResponse, error) {

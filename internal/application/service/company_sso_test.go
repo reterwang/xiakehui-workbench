@@ -174,3 +174,30 @@ func TestCompanySSOProviderValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestCompanySSOZloopVerificationDoesNotLinkPlatformLogin(t *testing.T) {
+	service, repo := companyTestService()
+	repo.users["existing"] = &types.User{ID: "existing", Username: "colleague", Email: "colleague@example.test", IsActive: true}
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	profile := `{"respCode":0,"respData":{"id":"record","wxId":"qy-company-uid","loginName":"colleague","email":"colleague@example.test"}}`
+	http.DefaultTransport = feishuRoundTripper(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(profile))}, nil
+	})
+	cookies := []*http.Cookie{{Name: "sso_code", Value: "test"}, {Name: "sso_uid", Value: "untrusted-cookie-value"}}
+	identity, matches, err := service.VerifyCompanySSOIdentity(t.Context(), "existing", cookies)
+	if err != nil || !matches || identity.WxID != "qy-company-uid" {
+		t.Fatalf("expected verified provider identity: %v", err)
+	}
+	repo.users["existing"].Email = "other@example.test"
+	if _, matches, err = service.VerifyCompanySSOIdentity(t.Context(), "existing", cookies); err != nil || matches {
+		t.Fatalf("another account was accepted: %v", err)
+	}
+	service.config.CompanySSO.Bindings = map[string]string{"record": "existing"}
+	if _, matches, err = service.VerifyCompanySSOIdentity(t.Context(), "existing", cookies); err != nil || !matches {
+		t.Fatalf("administrator-verified mapping was not used: %v", err)
+	}
+	if _, err = repo.GetCompanyIdentity(t.Context(), "record"); err != nil || repo.created != 0 {
+		t.Fatalf("verification changed platform login state: %v", err)
+	}
+}

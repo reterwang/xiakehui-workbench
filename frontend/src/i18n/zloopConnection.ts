@@ -22,7 +22,12 @@ const zh = {
   refresh: '刷新状态',
   revoke: '解除连接',
   revokeConfirm: '解除后，侠客汇需要你重新授权才能查询待办。',
+  verifyCompany: '前往公司扫码验证',
+  companyVerificationRequired: '请先用本人公司账号扫码，返回工具箱后再次点击「连接我的 Zloop」。',
   identityMismatch: '授权账号与当前侠客汇员工身份不一致，请用本人账号重新连接。',
+  identityAlreadyBound: '该公司身份已关联其他侠客汇账号，请用本人账号登录后再连接。',
+  identityMappingRequired: '无法获取你的公司身份标识，请联系管理员核实后再连接。',
+  rateLimited: '当前授权人数较多，请稍后再试。',
   error: 'Zloop 连接操作失败（{code}）。',
 }
 
@@ -50,7 +55,12 @@ const en: typeof zh = {
   refresh: 'Refresh status',
   revoke: 'Disconnect',
   revokeConfirm: 'After disconnecting, you will need to authorize again to read approvals.',
+  verifyCompany: 'Verify with company SSO',
+  companyVerificationRequired: 'Scan with your company account, then select Connect my Zloop again when you return.',
   identityMismatch: 'The account does not match your employee identity. Reconnect using your own account.',
+  identityAlreadyBound: 'This company identity is associated with another WeKnora account. Sign in to your own account before connecting.',
+  identityMappingRequired: 'Your company identity could not be resolved. Contact your administrator before connecting.',
+  rateLimited: 'Several authorizations are in progress. Try again shortly.',
   error: 'The Zloop connection operation failed ({code}).',
 }
 

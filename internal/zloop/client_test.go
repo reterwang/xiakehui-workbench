@@ -121,6 +121,10 @@ func TestZloopAdapterIntegration(t *testing.T) {
 	require.NotNil(t, client)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
+	if client.UsesVerifiedMembers() {
+		testVerifiedMemberAdapter(t, ctx, client)
+		return
+	}
 	started, err := client.Control(ctx, client.pilot, Start, "")
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, started.Status, string(started.Body))
@@ -148,4 +152,53 @@ func TestZloopAdapterIntegration(t *testing.T) {
 	require.Equal(t, http.StatusOK, revoked.Status)
 	_, err = client.PendingApprovals(ctx, client.pilot, "synthetic-chat", "synthetic-call", ApprovalArguments{PageNum: 1, PageSize: 5})
 	require.EqualError(t, err, "AUTH_REQUIRED")
+}
+
+func testVerifiedMemberAdapter(t *testing.T, ctx context.Context, client *Client) {
+	alice := Actor{UserID: "alice", WorkspaceID: 123, ExpectedUID: "synthetic-alice", verifiedMember: true}
+	bob := Actor{UserID: "bob", WorkspaceID: 456, ExpectedUID: "synthetic-bob", verifiedMember: true}
+	type attemptPayload struct {
+		Data struct {
+			ID     string `json:"attempt_id"`
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	attempts := map[string]attemptPayload{}
+	for _, actor := range []Actor{alice, bob} {
+		started, err := client.Control(ctx, actor, Start, "")
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, started.Status, string(started.Body))
+		var attempt attemptPayload
+		require.NoError(t, json.Unmarshal(started.Body, &attempt))
+		require.NotEmpty(t, attempt.Data.ID)
+		attempts[actor.UserID] = attempt
+	}
+	other, err := client.Control(ctx, alice, Attempt, attempts[bob.UserID].Data.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, other.Status)
+	for _, actor := range []Actor{alice, bob} {
+		attempt := attempts[actor.UserID]
+		for attempt.Data.Status == "pending" && ctx.Err() == nil {
+			time.Sleep(50 * time.Millisecond)
+			status, err := client.Control(ctx, actor, Attempt, attempt.Data.ID)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, status.Status)
+			require.NoError(t, json.Unmarshal(status.Body, &attempt))
+		}
+		require.Equal(t, "verified", attempt.Data.Status)
+	}
+	args := ApprovalArguments{PageNum: 1, PageSize: 5}
+	for _, actor := range []Actor{bob, alice, bob} {
+		result, err := client.PendingApprovals(ctx, actor, actor.UserID+"-chat", "synthetic-call", args)
+		require.NoError(t, err)
+		require.Contains(t, string(result), "Synthetic approval for "+actor.ExpectedUID)
+	}
+	revoked, err := client.Control(ctx, alice, Revoke, "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, revoked.Status)
+	_, err = client.PendingApprovals(ctx, alice, "alice-chat", "synthetic-call", args)
+	require.EqualError(t, err, "AUTH_REQUIRED")
+	result, err := client.PendingApprovals(ctx, bob, "bob-chat", "synthetic-call", args)
+	require.NoError(t, err)
+	require.Contains(t, string(result), "Synthetic approval for synthetic-bob")
 }

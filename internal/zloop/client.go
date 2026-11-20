@@ -46,24 +46,29 @@ var (
 )
 
 type Actor struct {
-	UserID      string
-	WorkspaceID uint64
+	UserID         string
+	WorkspaceID    uint64
+	CompanySubject string
+	ExpectedUID    string
+	verifiedMember bool
 }
 
 type config struct {
 	BaseURL          string `json:"base_url"`
 	KeyID            string `json:"key_id"`
 	PrivateKeyFile   string `json:"private_key_file"`
+	VerifiedMembers  bool   `json:"verified_members"`
 	PilotUserID      string `json:"pilot_user_id"`
 	PilotWorkspaceID uint64 `json:"pilot_workspace_id"`
 }
 
 type Client struct {
-	baseURL string
-	keyID   string
-	key     *rsa.PrivateKey
-	pilot   Actor
-	http    *http.Client
+	baseURL         string
+	keyID           string
+	key             *rsa.PrivateKey
+	pilot           Actor
+	verifiedMembers bool
+	http            *http.Client
 }
 
 type Reply struct {
@@ -96,7 +101,8 @@ func loadClient() (*Client, error) {
 	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") ||
 		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" ||
 		(base.Path != "" && base.Path != "/") || cfg.KeyID == "" || cfg.PrivateKeyFile == "" ||
-		cfg.PilotUserID == "" || cfg.PilotWorkspaceID == 0 {
+		(!cfg.VerifiedMembers && (cfg.PilotUserID == "" || cfg.PilotWorkspaceID == 0)) ||
+		(cfg.VerifiedMembers && (cfg.PilotUserID != "" || cfg.PilotWorkspaceID != 0)) {
 		return nil, errors.New("invalid zloop client configuration values")
 	}
 	keyPath := cfg.PrivateKeyFile
@@ -115,7 +121,8 @@ func loadClient() (*Client, error) {
 	transport.Proxy = nil
 	return &Client{
 		baseURL: strings.TrimRight(base.String(), "/"), keyID: cfg.KeyID, key: key,
-		pilot: Actor{UserID: cfg.PilotUserID, WorkspaceID: cfg.PilotWorkspaceID},
+		pilot:           Actor{UserID: cfg.PilotUserID, WorkspaceID: cfg.PilotWorkspaceID},
+		verifiedMembers: cfg.VerifiedMembers,
 		http: &http.Client{
 			Transport: transport,
 			Timeout:   45 * time.Second,
@@ -127,8 +134,16 @@ func loadClient() (*Client, error) {
 }
 
 func (client *Client) Allows(actor Actor) bool {
-	return client != nil && actor.UserID != "" && actor.WorkspaceID != 0 && actor == client.pilot
+	if client == nil || actor.UserID == "" || actor.WorkspaceID == 0 {
+		return false
+	}
+	if client.verifiedMembers {
+		return actor.verifiedMember
+	}
+	return actor.UserID == client.pilot.UserID && actor.WorkspaceID == client.pilot.WorkspaceID
 }
+
+func (client *Client) UsesVerifiedMembers() bool { return client != nil && client.verifiedMembers }
 
 func (client *Client) Control(ctx context.Context, actor Actor, operation, attemptID string) (Reply, error) {
 	method, path := http.MethodGet, "/v1/me"
@@ -166,6 +181,12 @@ func (client *Client) send(ctx context.Context, actor Actor, method, path, opera
 	}
 	for name, value := range extra {
 		claims[name] = value
+	}
+	if client.verifiedMembers {
+		claims["workspace_member"] = true
+		if actor.ExpectedUID != "" {
+			claims["expected_sso_uid"] = actor.ExpectedUID
+		}
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	token.Header["kid"] = client.keyID
