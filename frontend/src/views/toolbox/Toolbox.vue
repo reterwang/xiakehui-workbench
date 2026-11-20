@@ -47,6 +47,7 @@
             :initial-sandbox-id="sandboxId" @count="counts.skills = $event" />
           <McpSettings v-else-if="selectedItem.key === 'mcp'" ref="panel" @count="counts.mcp = $event" />
           <BrowserConnectionSettings v-else-if="selectedItem.key === 'browserconnection'" />
+          <ZloopConnection v-else-if="selectedItem.key === 'zloop'" :key="zloopScope" />
         </div>
       </section>
     </template>
@@ -64,6 +65,7 @@ import { useBrowserConnectionStore } from '@/stores/browserConnection'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { listSkillCatalog } from '@/api/skill'
 import { listMCPServices } from '@/api/mcp-service'
+import { getZloopStatus } from '@/api/zloop'
 import {
   TOOLBOX_ITEMS,
   canAccessToolboxSection,
@@ -76,6 +78,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkillSettings from '@/views/settings/SkillSettings.vue'
 import McpSettings from '@/views/settings/McpSettings.vue'
 import BrowserConnectionSettings from '@/views/settings/BrowserConnectionSettings.vue'
+import ZloopConnection from './ZloopConnection.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -87,11 +90,31 @@ const panel = ref<{ openAdd?: () => void } | null>(null)
 const counts = reactive<Partial<Record<ToolboxSection, number>>>({})
 const requestedSection = computed(() => typeof route.params.section === 'string' ? route.params.section : '')
 const sandboxId = computed(() => typeof route.query.sandboxId === 'string' ? route.query.sandboxId : '')
+const zloopScope = computed(() => authStore.isLoggedIn && authStore.effectiveTenantId
+  ? JSON.stringify([authStore.user?.id, authStore.effectiveTenantId]) : '')
+const zloopAvailable = ref(false)
+const zloopLoading = ref(false)
+watch(zloopScope, async (scope, _, onCleanup) => {
+  zloopAvailable.value = false
+  zloopLoading.value = Boolean(scope)
+  if (!scope) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const status = await getZloopStatus(controller.signal)
+    if (!controller.signal.aborted) zloopAvailable.value = status.available === true
+  } catch {
+    return
+  } finally {
+    if (!controller.signal.aborted) zloopLoading.value = false
+  }
+}, { immediate: true, flush: 'sync' })
 const visibleItems = computed(() => TOOLBOX_ITEMS.filter((item) => canAccessToolboxSection(item.key, {
   currentTenantRole: authStore.currentTenantRole,
   canAccessAllTenants: authStore.canAccessAllTenants,
   hasRole: (role) => authStore.hasRole(role),
   isSupported: (capability) => capabilities.isSupported(capability),
+  zloopAvailable: zloopAvailable.value,
 })))
 const selectedItem = computed(() => visibleItems.value.find((item) => item.key === requestedSection.value))
 
@@ -108,20 +131,21 @@ const select = (section: ToolboxSection) => {
 
 // The bare /toolbox URL, and tools lost to a role or workspace switch, land on
 // the first tool the user can still open.
-watch([selectedItem, visibleItems], () => {
+watch([requestedSection, selectedItem, visibleItems, zloopLoading], () => {
+  if (requestedSection.value === 'zloop' && zloopLoading.value) return
   const fallback = visibleItems.value[0]
   if (!selectedItem.value && fallback) void router.replace(toolboxLocation(fallback.key))
 }, { immediate: true })
 
 // Tab badges for tools that are not open; the open panel keeps its own badge current.
-const summaries: Record<ToolboxSection, () => Promise<void>> = {
+const summaries: Partial<Record<ToolboxSection, () => Promise<void>>> = {
   skills: async () => { counts.skills = (await listSkillCatalog())?.data?.length ?? 0 },
   mcp: async () => { counts.mcp = (await listMCPServices()).length },
   browserconnection: async () => { if (!browserConnection.loaded) await browserConnection.refresh() },
 }
 watch(() => visibleItems.value.map((item) => item.key), (keys, previous = []) => {
   for (const key of keys) {
-    if (!previous.includes(key)) summaries[key]().catch(() => {})
+    if (!previous.includes(key)) summaries[key]?.().catch(() => {})
   }
 }, { immediate: true })
 </script>

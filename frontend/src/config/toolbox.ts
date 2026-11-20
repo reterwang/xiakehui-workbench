@@ -23,6 +23,12 @@ export const TOOLBOX_ITEMS = [
     title: 'localBrowser.settingsTitle',
     description: 'localBrowser.settingsDescription',
   },
+  {
+    key: 'zloop',
+    icon: 'link',
+    title: 'zloopConnection.title',
+    description: 'zloopConnection.description',
+  },
 ] as const
 
 export type ToolboxSection = typeof TOOLBOX_ITEMS[number]['key']
@@ -46,9 +52,11 @@ export function canAccessToolboxSection(
     canAccessAllTenants: boolean
     hasRole: (role: SettingsRoleKey) => boolean
     isSupported: (capability?: DeploymentCapabilityKey) => boolean
+    zloopAvailable?: boolean
   },
 ): boolean {
   if (!access.currentTenantRole && !access.canAccessAllTenants) return false
+  if (section === 'zloop' && !access.zloopAvailable) return false
   return (access.canAccessAllTenants || access.hasRole(SETTINGS_SECTION_MIN_ROLE[section] ?? 'viewer'))
     && access.isSupported(SETTINGS_SECTION_CAPABILITY[section])
 }
