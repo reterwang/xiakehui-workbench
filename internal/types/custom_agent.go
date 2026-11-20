@@ -113,6 +113,7 @@ type CustomAgent struct {
 	// PlatformProvided marks administrator-created agents shared with all users.
 	// IsBuiltin is projected on reads; the original ID, tenant and creator stay intact.
 	PlatformProvided bool `yaml:"platform_provided" json:"platform_provided" gorm:"not null;default:false"`
+	PlatformDisabled bool `yaml:"-" json:"platform_disabled,omitempty" gorm:"not null;default:false"`
 	// Tenant ID (composite primary key with ID)
 	TenantID uint64 `yaml:"tenant_id" json:"tenant_id" gorm:"primaryKey"`
 	// Created by user ID
@@ -207,7 +208,8 @@ type CustomAgentConfig struct {
 	// Timeout for a single LLM call in seconds (0 = use global default)
 	LLMCallTimeout int `yaml:"llm_call_timeout" json:"llm_call_timeout,omitempty"`
 	// Allowed tools (only for agent type)
-	AllowedTools []string `yaml:"allowed_tools" json:"allowed_tools" extensions:"x-agent,x-agent-detail"`
+	AllowedTools        []string `yaml:"allowed_tools" json:"allowed_tools" extensions:"x-agent,x-agent-detail"`
+	DisableDefaultZloop bool     `yaml:"-" json:"disable_default_zloop,omitempty"`
 	// MCP service selection mode: "all" = all enabled MCP services, "selected" = specific services, "none" = no MCP
 	MCPSelectionMode string `yaml:"mcp_selection_mode" json:"mcp_selection_mode" extensions:"x-agent,x-agent-detail"`
 	// Selected MCP service IDs (only used when MCPSelectionMode is "selected")
@@ -681,6 +683,18 @@ func (a *CustomAgent) EnsureDefaults() {
 // IsAgentMode returns true if this agent uses ReAct agent mode
 func (a *CustomAgent) IsAgentMode() bool {
 	return a.Config.AgentMode == AgentModeSmartReasoning
+}
+
+func (a *CustomAgent) IsPlatformAgent() bool {
+	return a != nil && (a.PlatformProvided || IsPlatformBuiltinAgent(a.ID))
+}
+
+func (a *CustomAgent) IsPlatformAgentDisabled() bool {
+	return a.IsPlatformAgent() && a.PlatformDisabled
+}
+
+func (a *CustomAgent) DefaultsToZloop() bool {
+	return a.IsPlatformAgent() && a.ID != BuiltinQuickAnswerID && a.IsAgentMode()
 }
 
 // SuggestedQuestion 推荐问题

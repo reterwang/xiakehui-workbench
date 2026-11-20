@@ -73,6 +73,9 @@ func (s *sessionService) AgentQA(
 		logger.Warnf(ctx, "Custom agent not provided for session: %s", sessionID)
 		return errors.New("custom agent configuration is required for agent QA")
 	}
+	if req.CustomAgent.IsPlatformAgentDisabled() {
+		return ErrAgentNotFound
+	}
 
 	// Resolve retrieval tenant using shared helper
 	agentTenantID := s.resolveRetrievalTenantID(ctx, req)
@@ -489,6 +492,7 @@ func resumableAgentRequest(ctx context.Context, req *types.QARequest) types.Resu
 	r := types.ResumableAgentRequest{
 		ActingVia:           types.ActingViaFromContext(ctx),
 		Query:               req.Query,
+		ZloopRequested:      req.ZloopRequested,
 		SummaryModelID:      req.SummaryModelID,
 		ReasoningEffort:     req.ReasoningEffort,
 		SharedAgentReadOnly: req.SharedAgentReadOnly,
@@ -606,7 +610,10 @@ func (s *sessionService) buildAgentConfig(
 	agentConfig.KnowledgeIDs = knowledgeIDs
 
 	// An unset list selects the default tools; an empty one means none.
-	agentConfig.AllowedTools = tools.EffectiveAllowedTools(customAgent.Config.AllowedTools)
+	agentConfig.AllowedTools = tools.AgentAllowedTools(customAgent)
+	if !req.ZloopRequested || customAgent.ID == types.BuiltinQuickAnswerID {
+		agentConfig.AllowedTools = withoutString(agentConfig.AllowedTools, tools.ToolZloop)
+	}
 	// Apply per-turn @Skill / @MCP scope. Each helper narrows the agent's
 	// whitelist to the mentioned items and records the pinned set used for the
 	// <must_use> hint, keeping all scope logic in one place per resource type.

@@ -185,7 +185,7 @@ func (h *Handler) buildResumeRequest(
 		return nil, state, fmt.Errorf("assistant message is not awaiting input")
 	}
 	customAgent, effectiveTenantID, shared := h.resolveAgent(ctx, c, req.AgentID, sharedSourceTenant(session, req))
-	if customAgent == nil {
+	if customAgent == nil || customAgent.IsPlatformAgentDisabled() {
 		return nil, state, fmt.Errorf("agent %s is no longer available", req.AgentID)
 	}
 	if types.RunsInSharedKBWorkspace(customAgent) {
@@ -218,9 +218,10 @@ func (h *Handler) buildResumeRequest(
 		requestID = prompt.RequestID
 	}
 	return &qaRequestContext{
-		ctx:       ctx,
-		query:     req.Query,
-		userInput: req.Query,
+		ctx:            ctx,
+		query:          req.Query,
+		userInput:      req.Query,
+		zloopRequested: req.ZloopRequested,
 		// The run outlives this request, and gin recycles its context.
 		c:                   c.Copy(),
 		sessionID:           prompt.SessionID,

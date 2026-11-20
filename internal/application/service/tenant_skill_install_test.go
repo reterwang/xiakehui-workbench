@@ -3172,6 +3172,9 @@ func (s *installCustomAgentService) UpdateAgent(
 }
 
 func (s *installCustomAgentService) DeleteAgent(context.Context, string) error { return nil }
+func (s *installCustomAgentService) SetPlatformAgentDisabled(context.Context, string, bool) error {
+	panic("not implemented")
+}
 
 func (s *installCustomAgentService) CopyAgent(
 	context.Context, string,

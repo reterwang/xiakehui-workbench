@@ -1805,10 +1805,7 @@ type SetSharedAgentDisabledByMeRequest struct {
 // SetSharedAgentDisabledByMe sets whether the current tenant has disabled this shared agent for their conversation dropdown
 func (h *OrganizationHandler) SetSharedAgentDisabledByMe(c *gin.Context) {
 	ctx := c.Request.Context()
-	userID := c.GetString(types.UserIDContextKey.String())
-	tenantID := c.GetUint64(types.TenantIDContextKey.String())
-	uid := userID
-	tid := tenantID
+	tid := c.GetUint64(types.TenantIDContextKey.String())
 
 	var req SetSharedAgentDisabledByMeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -1818,6 +1815,15 @@ func (h *OrganizationHandler) SetSharedAgentDisabledByMe(c *gin.Context) {
 	// Derive sourceTenantID: own agent (current tenant) or from shared list
 	var sourceTenantID uint64
 	agent, err := h.customAgentService.GetAgentByID(ctx, req.AgentID)
+	if err == nil && agent.IsPlatformAgent() && types.CanManagePlatformBuiltinAgents(ctx) {
+		if err := h.customAgentService.SetPlatformAgentDisabled(ctx, req.AgentID, req.Disabled); err != nil {
+			logger.Errorf(ctx, "SetPlatformAgentDisabled failed: %v", err)
+			c.Error(apperrors.NewInternalServerError("Failed to update platform agent status"))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true})
+		return
+	}
 	if err == nil && agent != nil && agent.TenantID == tid {
 		sourceTenantID = tid
 	} else {
@@ -1828,7 +1834,6 @@ func (h *OrganizationHandler) SetSharedAgentDisabledByMe(c *gin.Context) {
 		}
 		sourceTenantID = share.SourceTenantID
 	}
-	_ = uid
 	if err := h.agentShareService.SetSharedAgentDisabledByMe(ctx, tid, req.AgentID, sourceTenantID, req.Disabled); err != nil {
 		logger.Errorf(ctx, "SetSharedAgentDisabledByMe failed: %v", err)
 		c.Error(apperrors.NewInternalServerError("Failed to update preference"))

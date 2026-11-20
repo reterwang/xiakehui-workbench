@@ -2652,6 +2652,8 @@ const allowedToolsToSave = (): string[] | null =>
 
 // 能力不满足时只禁止新勾选；已勾选的工具保持可点击，以便取消勾选（并显示原因）。
 const availableTools = computed(() => {
+  const platformAgent = props.platformBuiltin || formData.value.platform_provided || formData.value.is_builtin
+    || (props.mode === 'create' && authStore.isSystemAdmin);
   const options = buildToolOptions(
     agentToolCatalog.value,
     formData.value.config.allowed_tools || [],
@@ -2669,7 +2671,7 @@ const availableTools = computed(() => {
       return {
         ...tool,
         unmet: true,
-        disabled: !formData.value.config.allowed_tools?.includes('zloop'),
+        disabled: !platformAgent && !formData.value.config.allowed_tools?.includes('zloop'),
         disabledReason: t(reasons[zloopAvailability.value]),
       };
     }
@@ -3498,6 +3500,9 @@ const applyAgentTypePreset = (preset: AgentTypePreset | null) => {
   if (typeof c.temperature === 'number') target.temperature = c.temperature;
   if (typeof c.max_iterations === 'number') target.max_iterations = c.max_iterations;
   if (Array.isArray(c.allowed_tools)) target.allowed_tools = normalizeLegacyToolNames(c.allowed_tools);
+  if (props.mode === 'create' && authStore.isSystemAdmin && !target.allowed_tools.includes('zloop')) {
+    target.allowed_tools.push('zloop');
+  }
   if (typeof c.retain_retrieval_history === 'boolean') target.retain_retrieval_history = c.retain_retrieval_history;
   if (typeof c.faq_priority_enabled === 'boolean') target.faq_priority_enabled = c.faq_priority_enabled;
   if (typeof c.web_search_enabled === 'boolean') target.web_search_enabled = c.web_search_enabled;
@@ -4017,6 +4022,7 @@ watch(agentMode, (val, _oldVal) => {
     if (!isInitializing.value) keepAllowedToolsUnset.value = false;
     if (!isInitializing.value && formData.value.config.allowed_tools.length === 0) {
       const tools: string[] = ['ask_user'];
+      if (props.mode === 'create' && authStore.isSystemAdmin) tools.push('zloop');
       if (hasRagKnowledgeBase.value) {
         tools.push(...knowledgeBaseTools);
       }

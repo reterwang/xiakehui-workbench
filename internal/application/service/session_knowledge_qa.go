@@ -26,6 +26,9 @@ func (s *sessionService) KnowledgeQA(
 	req *types.QARequest,
 	eventBus *event.EventBus,
 ) error {
+	if req.CustomAgent.IsPlatformAgentDisabled() {
+		return ErrAgentNotFound
+	}
 	webSearchEnabled := resolveWebSearchEnabled(req)
 	logger.Infof(
 		ctx,

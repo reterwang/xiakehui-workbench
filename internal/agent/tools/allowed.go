@@ -1,5 +1,19 @@
 package tools
 
+import (
+	"slices"
+
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+func AgentAllowedTools(agent *types.CustomAgent) []string {
+	allowed := EffectiveAllowedTools(agent.Config.AllowedTools)
+	if agent.DefaultsToZloop() && !agent.Config.DisableDefaultZloop && !slices.Contains(allowed, ToolZloop) {
+		allowed = append(allowed, ToolZloop)
+	}
+	return allowed
+}
+
 // EffectiveAllowedTools returns the built-in tools an agent's allowed_tools
 // value asks for. A nil list means the value was never set, as on agents
 // saved before allowed_tools existed, and selects the default tools. Any

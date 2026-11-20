@@ -36,6 +36,31 @@ func (r *platformBuiltinRepo) UpdateAgent(_ context.Context, a *types.CustomAgen
 	r.global = a
 	return nil
 }
+func (r *platformBuiltinRepo) SetPlatformAgentDisabled(_ context.Context, _ *types.CustomAgent, disabled bool) error {
+	r.global.PlatformDisabled = disabled
+	return nil
+}
+
+func TestPlatformAgentDisableVisibility(t *testing.T) {
+	require.NoError(t, types.LoadBuiltinAgentsConfig("../../../config"))
+	repo := &platformBuiltinRepo{global: types.GetBuiltinAgent(types.BuiltinDataAnalystID, 10)}
+	svc := &customAgentService{repo: repo}
+	member := platformBuiltinContext(false, types.PrincipalWebUser)
+	admin := platformBuiltinContext(true, types.PrincipalWebUser)
+	api := platformBuiltinContext(true, types.PrincipalAPIPlatform)
+	require.ErrorIs(t, svc.SetPlatformAgentDisabled(member, repo.global.ID, true), ErrCannotModifyBuiltin)
+	require.ErrorIs(t, svc.SetPlatformAgentDisabled(api, repo.global.ID, true), ErrCannotModifyBuiltin)
+	require.NoError(t, svc.SetPlatformAgentDisabled(admin, repo.global.ID, true))
+	_, err := svc.GetAgentByID(member, repo.global.ID)
+	require.ErrorIs(t, err, ErrPlatformAgentDisabled)
+	managed, err := svc.GetAgentByID(admin, repo.global.ID)
+	require.NoError(t, err)
+	require.True(t, managed.IsPlatformAgentDisabled())
+	require.NoError(t, svc.SetPlatformAgentDisabled(admin, repo.global.ID, false))
+	active, err := svc.GetAgentByID(member, repo.global.ID)
+	require.NoError(t, err)
+	require.False(t, active.IsPlatformAgentDisabled())
+}
 func (r *platformBuiltinRepo) CreateAgent(_ context.Context, a *types.CustomAgent) error {
 	r.copied = a
 	return nil

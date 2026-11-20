@@ -170,6 +170,7 @@ func NormalizePageView(view string) string {
 type QARequest struct {
 	Session             *Session           // The conversation session
 	Query               string             // User query text
+	ZloopRequested      bool               `json:"-"`
 	AssistantMessageID  string             // Pre-created assistant message ID
 	SummaryModelID      string             // Optional model override; empty = use agent/KB default
 	ReasoningEffort     string             // Optional per-request override; empty = use agent default

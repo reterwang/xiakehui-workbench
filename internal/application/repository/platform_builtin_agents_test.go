@@ -51,3 +51,31 @@ func TestPlatformBuiltinRepositoryUsesFixedSourceAndProjectsCaller(t *testing.T)
 	require.NoError(t, db.Model(&types.CustomAgent{}).Where("tenant_id = 30").Count(&count).Error)
 	require.Zero(t, count, "读取和全局保存均不复制配置到新空间")
 }
+
+func TestPlatformBuiltinDisableAndRestoreWithoutChangingStoredConfig(t *testing.T) {
+	require.NoError(t, types.LoadBuiltinAgentsConfig("../../../config"))
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&PlatformInfrastructure{}, &types.CustomAgent{}, &types.Model{}, &types.PlatformModelDefaults{}))
+	require.NoError(t, db.Create(&PlatformInfrastructure{ID: 1, TenantID: 10}).Error)
+	require.NoError(t, db.Create(&types.PlatformModelDefaults{ID: 1}).Error)
+	repo := NewCustomAgentRepository(db)
+	ctx := t.Context()
+	agent, err := repo.GetAgentByID(ctx, types.BuiltinSmartReasoningID, 20)
+	require.NoError(t, err)
+	require.NoError(t, repo.SetPlatformAgentDisabled(ctx, agent, true))
+	agent, err = repo.GetAgentByID(ctx, agent.ID, 30)
+	require.NoError(t, err)
+	require.True(t, agent.IsPlatformAgentDisabled())
+	agent.Config.SystemPrompt = "saved while paused"
+	agent.PlatformDisabled = false
+	require.NoError(t, repo.UpdateAgent(ctx, agent))
+	agent, err = repo.GetAgentByID(ctx, agent.ID, 20)
+	require.NoError(t, err)
+	require.True(t, agent.IsPlatformAgentDisabled())
+	require.NoError(t, repo.SetPlatformAgentDisabled(ctx, agent, false))
+	agent, err = repo.GetAgentByID(ctx, agent.ID, 40)
+	require.NoError(t, err)
+	require.False(t, agent.IsPlatformAgentDisabled())
+	require.Equal(t, "saved while paused", agent.Config.SystemPrompt)
+}

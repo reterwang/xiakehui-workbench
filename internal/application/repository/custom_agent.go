@@ -7,6 +7,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrCustomAgentNotFound is returned when a custom agent is not found
@@ -120,7 +121,34 @@ func (r *customAgentRepository) UpdateAgent(ctx context.Context, agent *types.Cu
 		}
 		return err
 	}
-	return SaveResourceModels(r.db.WithContext(ctx), agent, &previous, func(tx *gorm.DB) error { return tx.Save(agent).Error })
+	return SaveResourceModels(r.db.WithContext(ctx), agent, &previous, func(tx *gorm.DB) error {
+		return tx.Omit("PlatformDisabled").Save(agent).Error
+	})
+}
+
+func (r *customAgentRepository) SetPlatformAgentDisabled(ctx context.Context, agent *types.CustomAgent, disabled bool) error {
+	db := r.db.WithContext(ctx)
+	query := db.Model(&types.CustomAgent{}).Where("id = ?", agent.ID)
+	if !types.IsPlatformBuiltinAgent(agent.ID) {
+		return query.Where("platform_provided = ?", true).UpdateColumn("platform_disabled", disabled).Error
+	}
+	tenantID, err := platformInfrastructureScope(ctx, r.db, agent.TenantID)
+	if err != nil {
+		return err
+	}
+	result := query.Where("tenant_id = ?", tenantID).UpdateColumn("platform_disabled", disabled)
+	if result.Error != nil || result.RowsAffected > 0 || !disabled {
+		return result.Error
+	}
+	stored := *agent
+	stored.TenantID = tenantID
+	stored.PlatformDisabled = true
+	return SaveResourceModels(db, &stored, nil, func(tx *gorm.DB) error {
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "id"}, {Name: "tenant_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"platform_disabled"}),
+		}).Create(&stored).Error
+	})
 }
 
 // DeleteAgent deletes an agent (soft delete)

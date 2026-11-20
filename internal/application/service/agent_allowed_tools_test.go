@@ -62,3 +62,37 @@ func TestRerankRequirementSeparatesUnsetFromEmptyToolList(t *testing.T) {
 	require.True(t, agentRequiresRerankModel(agent(nil)), "the default tools include search_knowledge")
 	require.False(t, agentRequiresRerankModel(agent([]string{})), "no tool calls the reranker")
 }
+
+func TestZloopAllowedOnlyForExplicitTurn(t *testing.T) {
+	svc := &sessionService{cfg: &config.Config{}, webSearchProviderRepo: &sharedAgentWebSearchRepo{}}
+	for _, scenario := range []struct {
+		name    string
+		agentID string
+		optIn   bool
+		optOut  bool
+		want    bool
+	}{
+		{name: "knowledge", agentID: types.BuiltinSmartReasoningID},
+		{name: "explicit", agentID: types.BuiltinSmartReasoningID, optIn: true, want: true},
+		{name: "disabled", agentID: types.BuiltinSmartReasoningID, optIn: true, optOut: true},
+		{name: "quick", agentID: types.BuiltinQuickAnswerID, optIn: true},
+		{name: "custom", agentID: "local-agent", optIn: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			req := &types.QARequest{
+				Session: &types.Session{ID: "session", TenantID: 1}, ZloopRequested: scenario.optIn,
+				CustomAgent: &types.CustomAgent{ID: scenario.agentID, TenantID: 1, Config: types.CustomAgentConfig{
+					AgentMode: types.AgentModeSmartReasoning, AllowedTools: []string{tools.ToolSearchKnowledge},
+					DisableDefaultZloop: scenario.optOut,
+				}},
+			}
+			cfg, err := svc.buildAgentConfig(t.Context(), req, &types.Tenant{ID: 1}, 1)
+			require.NoError(t, err)
+			if scenario.want {
+				require.Equal(t, []string{tools.ToolSearchKnowledge, tools.ToolZloop}, cfg.AllowedTools)
+			} else {
+				require.Equal(t, []string{tools.ToolSearchKnowledge}, cfg.AllowedTools)
+			}
+		})
+	}
+}

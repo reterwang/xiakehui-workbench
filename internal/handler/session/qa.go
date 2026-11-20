@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
@@ -30,6 +31,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
+	"github.com/Tencent/WeKnora/internal/zloop"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -63,6 +65,7 @@ type qaRequestContext struct {
 	receivedAt            time.Time // Wall-clock time the handler started processing the request
 	query                 string    // Question sent to models; the upload-only question when the user typed nothing
 	userInput             string    // Text the user typed, stored on the user message; may be empty
+	zloopRequested        bool
 	session               *types.Session
 	customAgent           *types.CustomAgent
 	assistantMessage      *types.Message
@@ -140,9 +143,14 @@ func (rc *qaRequestContext) buildQARequest() *types.QARequest {
 	if interactive {
 		mode = types.RunModeAttended
 	}
+	zloopRequested := zloop.ExplicitlyRequested(rc.userInput)
+	if rc.resume != nil {
+		zloopRequested = rc.zloopRequested
+	}
 	req := &types.QARequest{
 		Session:             rc.session,
 		Query:               rc.query,
+		ZloopRequested:      zloopRequested,
 		AssistantMessageID:  rc.assistantMessage.ID,
 		SummaryModelID:      rc.summaryModelID,
 		ReasoningEffort:     rc.reasoningEffort,
@@ -292,7 +300,10 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	}
 
 	// Get custom agent if agent_id is provided. Backend resolves shared agent from share relation (no client-provided tenant).
-	customAgent, effectiveTenantID, sharedAgentReadOnly := h.resolveAgent(ctx, c, request.AgentID, request.AgentSourceTenantID)
+	customAgent, effectiveTenantID, sharedAgentReadOnly, statusErr := h.resolveAgentSelection(ctx, c, request.AgentID, request.AgentSourceTenantID)
+	if statusErr != nil || customAgent.IsPlatformAgentDisabled() {
+		return nil, nil, errors.NewNotFoundError("Agent not found")
+	}
 	if request.AgentSourceTenantID != 0 && customAgent == nil {
 		return nil, nil, errors.NewNotFoundError("Shared agent not found")
 	}
@@ -671,8 +682,15 @@ func (h *Handler) resolveAgent(
 	agentID string,
 	sourceTenantID uint64,
 ) (*types.CustomAgent, uint64, bool) {
+	agent, tenantID, shared, _ := h.resolveAgentSelection(ctx, c, agentID, sourceTenantID)
+	return agent, tenantID, shared
+}
+
+func (h *Handler) resolveAgentSelection(
+	ctx context.Context, c *gin.Context, agentID string, sourceTenantID uint64,
+) (*types.CustomAgent, uint64, bool, error) {
 	if agentID == "" {
-		return nil, 0, false
+		return nil, 0, false, nil
 	}
 
 	logger.Infof(ctx, "Resolving agent, agent ID: %s", secutils.SanitizeForLog(agentID))
@@ -683,24 +701,17 @@ func (h *Handler) resolveAgent(
 	// caller's default agent (and run the caller's chats in its workspace).
 	// A rejected shared selector (sourceTenantID != 0) must likewise never
 	// fall back to a same-ID local agent.
-	var ownErr error
 	// Formerly shared administrator agents are now platform agents. Resolve
 	// those selectors in the caller's workspace as well, never borrowing the
 	// old source workspace's execution identity or resource grants.
-	if sourceTenantID != 0 {
-		agent, err := h.customAgentService.GetAgentByID(ctx, agentID)
-		if err == nil && agent != nil && agent.PlatformProvided {
-			return agent, 0, false
-		}
+	agent, ownErr := h.customAgentService.GetAgentByID(ctx, agentID)
+	if stderrors.Is(ownErr, service.ErrPlatformAgentDisabled) {
+		return nil, 0, false, ownErr
 	}
-	if sourceTenantID == 0 {
-		agent, err := h.customAgentService.GetAgentByID(ctx, agentID)
-		if err == nil && agent != nil {
-			logger.Infof(ctx, "Using own agent: ID=%s, Name=%s, AgentMode=%s",
-				agent.ID, agent.Name, agent.Config.AgentMode)
-			return agent, 0, false
-		}
-		ownErr = err
+	if ownErr == nil && agent != nil && (sourceTenantID == 0 || agent.PlatformProvided) {
+		logger.Infof(ctx, "Using own agent: ID=%s, Name=%s, AgentMode=%s",
+			agent.ID, agent.Name, agent.Config.AgentMode)
+		return agent, 0, false, nil
 	}
 
 	var shareErr error
@@ -713,14 +724,14 @@ func (h *Handler) resolveAgent(
 		if err == nil && agent != nil {
 			logger.Infof(ctx, "Using shared agent: ID=%s, Name=%s, IsBuiltin=%v, AgentMode=%s, effectiveTenantID=%d",
 				agent.ID, agent.Name, agent.IsBuiltin, agent.Config.AgentMode, agent.TenantID)
-			return agent, agent.TenantID, true
+			return agent, agent.TenantID, true, nil
 		}
 		shareErr = err
 	}
 
 	logger.Warnf(ctx, "Failed to get agent, agent ID: %s, source tenant: %d, own error: %v, share error: %v, "+
 		"using default config", secutils.SanitizeForLog(agentID), sourceTenantID, ownErr, shareErr)
-	return nil, 0, false
+	return nil, 0, false, nil
 }
 
 // mergeKnowledgeTargets merges request KB/knowledge IDs with @mentioned items into deduplicated slices.

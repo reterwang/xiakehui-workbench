@@ -100,6 +100,9 @@ func (s *stubAgentRepoForModelDelete) UpdateAgent(context.Context, *types.Custom
 	return nil
 }
 func (s *stubAgentRepoForModelDelete) DeleteAgent(context.Context, string, uint64) error { return nil }
+func (s *stubAgentRepoForModelDelete) SetPlatformAgentDisabled(context.Context, *types.CustomAgent, bool) error {
+	panic("not implemented")
+}
 func (s *stubAgentRepoForModelDelete) CountByModelID(context.Context, uint64, string) (int64, error) {
 	if s.count != nil {
 		return *s.count, s.usageErr

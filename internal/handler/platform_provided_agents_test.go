@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -13,10 +14,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type platformProvidedAgentService struct{ interfaces.CustomAgentService }
+type platformProvidedAgentService struct {
+	interfaces.CustomAgentService
+	err error
+}
 
-func (*platformProvidedAgentService) GetAgentByID(context.Context, string) (*types.CustomAgent, error) {
+func (stub *platformProvidedAgentService) GetAgentByID(context.Context, string) (*types.CustomAgent, error) {
+	if stub.err != nil {
+		return nil, stub.err
+	}
 	return &types.CustomAgent{ID: "global", TenantID: 20, IsBuiltin: true, PlatformProvided: true}, nil
+}
+
+func TestPlatformDisabledAgentDetailReturnsNotFound(t *testing.T) {
+	handler := &CustomAgentHandler{service: &platformProvidedAgentService{err: service.ErrPlatformAgentDisabled}}
+	router := gin.New()
+	router.Use(middleware.ErrorHandler())
+	router.GET("/agents/:id", handler.GetAgent)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/agents/global", nil))
+	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestPlatformProvidedAgentsManagementGuard(t *testing.T) {

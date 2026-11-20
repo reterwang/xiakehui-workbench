@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -332,7 +333,7 @@ func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"agent_id": id,
 		})
-		if err == service.ErrAgentNotFound {
+		if stderrors.Is(err, service.ErrAgentNotFound) {
 			c.Error(errors.NewNotFoundError("Agent not found"))
 			return
 		}
@@ -431,6 +432,26 @@ func (h *CustomAgentHandler) ListAgents(c *gin.Context) {
 		})
 		c.Error(errors.NewInternalServerError("Failed to list disabled agent IDs: " + err.Error()))
 		return
+	}
+	if types.CanManagePlatformBuiltinAgents(ctx) {
+		platform := make(map[string]bool)
+		for _, agent := range agents {
+			if agent.IsPlatformAgent() {
+				platform[agent.ID] = agent.PlatformDisabled
+			}
+		}
+		local := disabledOwnIDs[:0]
+		for _, id := range disabledOwnIDs {
+			if _, managed := platform[id]; !managed {
+				local = append(local, id)
+			}
+		}
+		disabledOwnIDs = local
+		for _, agent := range agents {
+			if platform[agent.ID] {
+				disabledOwnIDs = append(disabledOwnIDs, agent.ID)
+			}
+		}
 	}
 
 	// 批量回填 creator_name，作用同 KB 列表：让前端能区分「我创建」与「同空间其他成员」。
@@ -566,7 +587,7 @@ func (h *CustomAgentHandler) PatchAgent(c *gin.Context) {
 	existing, err := h.service.GetAgentByID(ctx, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"agent_id": id})
-		if err == service.ErrAgentNotFound {
+		if stderrors.Is(err, service.ErrAgentNotFound) {
 			_ = c.Error(errors.NewNotFoundError("Agent not found"))
 			return
 		}
@@ -671,7 +692,7 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 	existing, err := h.service.GetAgentByID(ctx, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"agent_id": id})
-		if err == service.ErrAgentNotFound {
+		if stderrors.Is(err, service.ErrAgentNotFound) {
 			_ = c.Error(errors.NewNotFoundError("Agent not found"))
 			return
 		}
@@ -720,7 +741,7 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 			"agent_id": id,
 		})
 		switch err {
-		case service.ErrAgentNotFound:
+		case service.ErrAgentNotFound, service.ErrPlatformAgentDisabled:
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		case service.ErrCannotModifyBuiltin:
 			c.Error(errors.NewForbiddenError("Cannot modify built-in agent"))
@@ -788,7 +809,7 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 
 	existing, err := h.service.GetAgentByID(ctx, id)
 	if err != nil {
-		if err == service.ErrAgentNotFound {
+		if stderrors.Is(err, service.ErrAgentNotFound) {
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		} else {
 			c.Error(errors.NewInternalServerError("Failed to load agent"))
@@ -815,7 +836,7 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 			"agent_id": id,
 		})
 		switch err {
-		case service.ErrAgentNotFound:
+		case service.ErrAgentNotFound, service.ErrPlatformAgentDisabled:
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		case service.ErrCannotDeleteBuiltin:
 			c.Error(errors.NewForbiddenError("Cannot delete built-in agent"))
@@ -871,7 +892,7 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 			"agent_id": id,
 		})
 		switch err {
-		case service.ErrAgentNotFound:
+		case service.ErrAgentNotFound, service.ErrPlatformAgentDisabled:
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		default:
 			// Reached only after the typed sentinels and *errors.AppError above, so
@@ -894,7 +915,7 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 			"agent_id": id,
 		})
 		switch err {
-		case service.ErrAgentNotFound:
+		case service.ErrAgentNotFound, service.ErrPlatformAgentDisabled:
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		default:
 			// Reached only after the typed sentinels and *errors.AppError above, so
@@ -1049,7 +1070,7 @@ func (h *CustomAgentHandler) GetSuggestedQuestions(c *gin.Context) {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"agent_id": id,
 		})
-		if err == service.ErrAgentNotFound {
+		if stderrors.Is(err, service.ErrAgentNotFound) {
 			c.Error(errors.NewNotFoundError("Agent not found"))
 			return
 		}

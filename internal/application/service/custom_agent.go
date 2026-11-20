@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,10 +20,11 @@ import (
 
 // Custom agent related errors
 var (
-	ErrAgentNotFound       = errors.New("agent not found")
-	ErrCannotModifyBuiltin = errors.New("cannot modify built-in agent basic info")
-	ErrCannotDeleteBuiltin = errors.New("cannot delete built-in agent")
-	ErrAgentNameRequired   = errors.New("agent name is required")
+	ErrAgentNotFound         = errors.New("agent not found")
+	ErrPlatformAgentDisabled = fmt.Errorf("platform agent disabled: %w", ErrAgentNotFound)
+	ErrCannotModifyBuiltin   = errors.New("cannot modify built-in agent basic info")
+	ErrCannotDeleteBuiltin   = errors.New("cannot delete built-in agent")
+	ErrAgentNameRequired     = errors.New("agent name is required")
 )
 
 const (
@@ -110,6 +113,7 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 
 	// Set defaults
 	agent.EnsureCreationDefaults()
+	applyPlatformZloopSelection(agent)
 	if err := agent.Config.QuestionSuggestions.Validate(); err != nil {
 		return nil, err
 	}
@@ -129,7 +133,42 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 	if agent.PlatformProvided {
 		agent.IsBuiltin = true
 	}
+	applyPlatformZloopDefault(agent)
 	return agent, nil
+}
+
+func applyPlatformZloopDefault(agent *types.CustomAgent) {
+	if agent.DefaultsToZloop() && !agent.Config.DisableDefaultZloop {
+		agent.Config.AllowedTools = tools.AgentAllowedTools(agent)
+	}
+}
+
+func applyPlatformZloopSelection(agent *types.CustomAgent) {
+	if agent.DefaultsToZloop() && agent.Config.AllowedTools != nil {
+		agent.Config.DisableDefaultZloop = !slices.Contains(agent.Config.AllowedTools, tools.ToolZloop)
+	}
+}
+
+func platformAgentVisible(ctx context.Context, agent *types.CustomAgent) bool {
+	return !agent.IsPlatformAgentDisabled() || types.CanManagePlatformBuiltinAgents(ctx)
+}
+
+func (s *customAgentService) SetPlatformAgentDisabled(ctx context.Context, id string, disabled bool) error {
+	if !types.CanManagePlatformBuiltinAgents(ctx) {
+		return ErrCannotModifyBuiltin
+	}
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok {
+		return ErrInvalidTenantID
+	}
+	agent, err := s.repo.GetAgentByID(ctx, id, tenantID)
+	if err != nil {
+		return err
+	}
+	if !agent.IsPlatformAgent() {
+		return ErrCannotModifyBuiltin
+	}
+	return s.repo.SetPlatformAgentDisabled(ctx, agent, disabled)
 }
 
 // GetAgentByID retrieves an agent by its ID (including built-in agents)
@@ -150,8 +189,12 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 		// Try to get from database first (for customized config)
 		agent, err := s.repo.GetAgentByID(ctx, id, tenantID)
 		if err == nil {
+			if !platformAgentVisible(ctx, agent) {
+				return nil, ErrPlatformAgentDisabled
+			}
 			// Found in database, overlay locale-specific name/description/avatar
 			agent.EnsureDefaults()
+			applyPlatformZloopDefault(agent)
 			types.ApplyBuiltinAgentLocalization(ctx, agent)
 			s.filterPlatformBuiltinKnowledge(ctx, agent)
 			return agent, nil
@@ -161,6 +204,7 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 			return nil, err
 		}
 		if builtinAgent := types.GetBuiltinAgentWithContext(ctx, id, tenantID); builtinAgent != nil {
+			applyPlatformZloopDefault(builtinAgent)
 			return builtinAgent, nil
 		}
 	}
@@ -177,7 +221,11 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 		return nil, err
 	}
 
+	if !platformAgentVisible(ctx, agent) {
+		return nil, ErrPlatformAgentDisabled
+	}
 	agent.EnsureDefaults()
+	applyPlatformZloopDefault(agent)
 	s.filterPlatformBuiltinKnowledge(ctx, agent)
 	return agent, nil
 }
@@ -195,7 +243,11 @@ func (s *customAgentService) GetAgentByIDAndTenant(ctx context.Context, id strin
 		}
 		return nil, err
 	}
+	if !platformAgentVisible(ctx, agent) {
+		return nil, ErrPlatformAgentDisabled
+	}
 	agent.EnsureDefaults()
+	applyPlatformZloopDefault(agent)
 	s.filterPlatformBuiltinKnowledge(ctx, agent)
 	return agent, nil
 }
@@ -236,6 +288,9 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 				continue
 			}
 			agent, err := s.GetAgentByID(ctx, builtinID)
+			if errors.Is(err, ErrAgentNotFound) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -261,7 +316,8 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 
 	// Add custom agents
 	for _, agent := range allAgents {
-		if !types.IsBuiltinAgentID(agent.ID) {
+		if !types.IsBuiltinAgentID(agent.ID) && platformAgentVisible(ctx, agent) {
+			applyPlatformZloopDefault(agent)
 			s.filterPlatformBuiltinKnowledge(ctx, agent)
 			result = append(result, agent)
 		}
@@ -341,6 +397,7 @@ func (s *customAgentService) UpdateAgent(
 
 	// Ensure defaults
 	existingAgent.EnsureDefaults()
+	applyPlatformZloopSelection(existingAgent)
 	if err := existingAgent.Config.QuestionSuggestions.Validate(); err != nil {
 		return nil, err
 	}
@@ -407,6 +464,7 @@ func (s *customAgentService) updateBuiltinAgent(ctx context.Context, agent *type
 		existingAgent.Config = agent.Config
 		existingAgent.UpdatedAt = time.Now()
 		existingAgent.EnsureDefaults()
+		applyPlatformZloopSelection(existingAgent)
 		if err := existingAgent.Config.QuestionSuggestions.Validate(); err != nil {
 			return nil, err
 		}
@@ -438,6 +496,7 @@ func (s *customAgentService) updateBuiltinAgent(ctx context.Context, agent *type
 		UpdatedAt:   time.Now(),
 	}
 	newAgent.EnsureDefaults()
+	applyPlatformZloopSelection(newAgent)
 	if err := newAgent.Config.QuestionSuggestions.Validate(); err != nil {
 		return nil, err
 	}

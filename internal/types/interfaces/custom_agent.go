@@ -58,6 +58,7 @@ type CustomAgentService interface {
 	// Returns:
 	//   - Possible errors such as not existing, insufficient permissions, cannot delete built-in, etc.
 	DeleteAgent(ctx context.Context, id string) error
+	SetPlatformAgentDisabled(ctx context.Context, id string, disabled bool) error
 
 	// CopyAgent creates a copy of an existing agent
 	// Parameters:
@@ -135,6 +136,7 @@ type CustomAgentRepository interface {
 	// Returns:
 	//   - Possible errors such as record not existing, database errors, etc.
 	DeleteAgent(ctx context.Context, id string, tenantID uint64) error
+	SetPlatformAgentDisabled(ctx context.Context, agent *types.CustomAgent, disabled bool) error
 
 	// CountByModelID counts active agents in the tenant whose config references
 	// the given model ID (chat, rerank, VLM, ASR, query-understand, etc.).

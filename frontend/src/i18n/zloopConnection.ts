@@ -1,7 +1,7 @@
 const zh = {
   title: 'Zloop 连接',
   description: '在智能体中使用你本人的 Zloop 授权调用业务工具。',
-  agentTool: '使用发起对话员工的授权调用 Zloop 业务工具。',
+  agentTool: '明确要求使用 Zloop 的当轮才会调用业务工具，使用你本人的授权。例如「用 Zloop 查我的 OA 待办」。',
   checking: '正在检查连接',
   personal: '我的 Zloop 连接',
   authorization: '个人授权',
@@ -36,7 +36,7 @@ const zh = {
 const en: typeof zh = {
   title: 'Zloop Connection',
   description: 'Use your personal Zloop authorization for business tools in agents.',
-  agentTool: 'Call Zloop business tools using the employee’s personal authorization.',
+  agentTool: 'Uses your authorization when you explicitly request Zloop in the current message, such as “Use Zloop to check my pending OA approvals.”',
   checking: 'Checking connection',
   personal: 'My Zloop Connection',
   authorization: 'Personal authorization',

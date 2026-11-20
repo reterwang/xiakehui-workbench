@@ -1078,10 +1078,10 @@ watch(
 const ensureSelectedAgentNotDisabled = () => {
   if (settingsStore.selectedAgentSourceTenantId) return
   const currentId = settingsStore.selectedAgentId || BUILTIN_QUICK_ANSWER_ID
-  if (!disabledOwnAgentIds.value.includes(currentId)) return
 
   const isEnabled = (id: string) =>
     agents.value.some(a => a.id === id) && !disabledOwnAgentIds.value.includes(id)
+  if (isEnabled(currentId)) return
 
   let fallback: CustomAgent | undefined
   if (isEnabled(BUILTIN_SMART_REASONING_ID)) {

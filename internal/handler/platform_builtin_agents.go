@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -27,6 +28,9 @@ func (h *PlatformManagementHandler) BuiltinAgents(c *gin.Context) {
 			return
 		}
 		agent.EnsureDefaults()
+		if agent.DefaultsToZloop() && !agent.Config.DisableDefaultZloop {
+			agent.Config.AllowedTools = tools.AgentAllowedTools(agent)
+		}
 		types.ApplyBuiltinAgentLocalization(ctx, agent)
 		agents = append(agents, agent)
 	}
