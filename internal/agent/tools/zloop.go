@@ -39,9 +39,9 @@ func RegisterZloop(ctx context.Context, registry *ToolRegistry, db *gorm.DB, ses
 }
 
 func (tool *zloopApprovals) Execute(ctx context.Context, raw json.RawMessage) (*types.ToolResult, error) {
-	meta, ok := ToolExecFromContext(ctx)
+	meta, _ := ToolExecFromContext(ctx)
 	actor, allowed := tool.client.Actor(ctx, tool.db)
-	if !ok || !meta.Attended() || !allowed || meta.UserID != actor.UserID || meta.SessionID != tool.sessionID ||
+	if !allowed || !tool.matchesInvocation(meta, actor) ||
 		!zloop.OwnsSession(ctx, tool.db, actor, meta.SessionID) {
 		return zloopToolFailure("FORBIDDEN"), nil
 	}
@@ -58,6 +58,11 @@ func (tool *zloopApprovals) Execute(ctx context.Context, raw json.RawMessage) (*
 		return zloopToolFailure("ADAPTER_UNAVAILABLE"), nil
 	}
 	return &types.ToolResult{Success: true, Output: string(data)}, nil
+}
+
+func (tool *zloopApprovals) matchesInvocation(meta *ToolExecContext, actor zloop.Actor) bool {
+	principal := types.Principal{Type: types.PrincipalWebUser, ID: actor.UserID}
+	return meta.Attended() && meta.UserID == principal.StorageID() && meta.SessionID == tool.sessionID
 }
 
 func zloopArguments(raw json.RawMessage) (zloop.ApprovalArguments, error) {
