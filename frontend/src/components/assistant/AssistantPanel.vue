@@ -71,12 +71,6 @@
             <span>{{ session.title || t('assistant.untitledConversation') }}</span>
             <small>{{ t(`time.${classifyDateBucket(session.updated_at || session.created_at)}`) }}</small>
           </button>
-          <t-tooltip :content="t('common.delete')">
-            <button type="button" class="assistant-panel__action" :aria-label="t('common.delete')"
-              :disabled="deleting === session.id" @click="confirmDelete(session.id)">
-              <t-icon name="delete" size="16px" />
-            </button>
-          </t-tooltip>
         </div>
         <p v-if="historyError" role="alert">{{ t('assistant.historyFailed') }}</p>
         <p v-else-if="!historyLoading && !history.length">{{ t('assistant.historyEmpty') }}</p>
@@ -169,7 +163,7 @@
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
+import { MessagePlugin } from 'tdesign-vue-next'
 import ChatView from '@/views/chat/index.vue'
 import ChildAgentTabBar from '@/views/chat/components/ChildAgentTabBar.vue'
 import { createChildAgentTabs, childAgentTabsKey } from '@/composables/useChildAgentTabs'
@@ -193,7 +187,6 @@ import {
   useAssistantStore,
   type AssistantOpenRequest,
 } from '@/stores/assistant'
-import { removeSession, SESSION_MUTATION_EVENT, type SessionMutationDetail } from '@/components/sessionMutations'
 import type { PageContextPayload } from '@/api/chat/streame'
 
 const { t, te } = useI18n()
@@ -447,7 +440,6 @@ const historyPage = ref(0)
 const historyTotal = ref(0)
 const historyLoading = ref(false)
 const historyError = ref(false)
-const deleting = ref('')
 const readySessionId = ref('')
 const sessionLoadError = ref(false)
 let historyGeneration = 0
@@ -493,33 +485,6 @@ function selectSession(id: string) {
   showHistory.value = false
 }
 
-function confirmDelete(id: string) {
-  const owner = conversationOwner.value
-  const dialog = DialogPlugin.confirm({
-    header: t('chatHeader.deleteConfirmTitle'),
-    body: t('chatHeader.deleteConfirmBody'),
-    confirmBtn: { content: t('common.delete'), theme: 'danger' },
-    cancelBtn: t('common.cancel'),
-    theme: 'warning',
-    onConfirm: async () => {
-      if (deleting.value || owner !== conversationOwner.value) return
-      deleting.value = id
-      try {
-        await removeSession(id)
-        if (owner !== conversationOwner.value) return
-        if (id === assistant.sessionId) startNewConversation()
-        if (showHistory.value) await loadHistory(true)
-        dialog.destroy()
-      } catch {
-        if (owner === conversationOwner.value) MessagePlugin.error(t('chat.deleteSessionFailed'))
-      } finally {
-        deleting.value = ''
-      }
-    },
-    onClose: () => dialog.destroy(),
-  })
-}
-
 async function validateSession(id: string) {
   const owner = conversationOwner.value
   readySessionId.value = ''
@@ -562,16 +527,10 @@ watch(conversationOwner, () => {
   showHistory.value = false
 })
 
-const handleSessionMutation = (event: Event) => {
-  const detail = (event as CustomEvent<SessionMutationDetail>).detail
-  if (detail?.removed && detail.sessionId === assistant.sessionId) startNewConversation()
-}
 onMounted(() => {
-  window.addEventListener(SESSION_MUTATION_EVENT, handleSessionMutation)
   window.addEventListener('resize', onViewportResize)
 })
 onUnmounted(() => {
-  window.removeEventListener(SESSION_MUTATION_EVENT, handleSessionMutation)
   window.removeEventListener('resize', onViewportResize)
   if (typeof document !== 'undefined') {
     document.documentElement.classList.remove('has-assistant-dock')

@@ -18,6 +18,7 @@ export interface SidebarSessionBucket {
   items: SessionForGrouping[]
   loaded: boolean
   loading: boolean
+  failed?: boolean
   /** 已通过轻量 count 探测（page_size=1），用于隐藏无会话的渠道文件夹 */
   countKnown: boolean
 }
@@ -176,20 +177,4 @@ export function prependSessionToWebBucket(
     total: bucket.total + 1,
     loaded: true,
   }
-}
-
-export function removeSessionFromBuckets(
-  buckets: Record<string, SidebarSessionBucket>,
-  sessionId: string,
-): Record<string, SidebarSessionBucket> {
-  const next: Record<string, SidebarSessionBucket> = {}
-  for (const [key, bucket] of Object.entries(buckets)) {
-    const items = bucket.items.filter((s) => s.id !== sessionId)
-    next[key] = {
-      ...bucket,
-      items,
-      total: Math.max(0, bucket.total - (items.length < bucket.items.length ? 1 : 0)),
-    }
-  }
-  return next
 }

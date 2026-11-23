@@ -46,6 +46,15 @@
       v-if="!titleEditing && workspaceLabel"
       class="chat-header__workspace"
     >{{ workspaceLabel }}</span>
+    <span v-if="!titleEditing && session?.archived_at" class="chat-header__archive">
+      {{ t('sessionManagement.archived') }}
+      <template v-if="canArchive">
+        <span aria-hidden="true">·</span>
+        <button type="button" :disabled="Boolean(busyAction)" @click="changeArchive(false)">
+          {{ t('sessionManagement.restore') }}
+        </button>
+      </template>
+    </span>
     <t-popup
       v-if="!titleEditing"
       v-model:visible="menuVisible"
@@ -70,11 +79,11 @@
       <template #content>
         <div class="card-menu" @click.stop>
           <template v-if="menuMode === 'menu'">
-            <button type="button" class="card-menu-item" @click="onMenuAction('rename')">
+            <button v-if="ownsSession" type="button" class="card-menu-item" @click="onMenuAction('rename')">
               <t-icon class="icon" name="edit-1" />
               <span>{{ t('menu.renameSession') }}</span>
             </button>
-            <button type="button" class="card-menu-item" @click="enterGrantsMode">
+            <button v-if="ownsSession" type="button" class="card-menu-item" @click="enterGrantsMode">
               <t-icon class="icon" name="lock-on" />
               <span>{{ t('chatHeader.grants.menu') }}</span>
             </button>
@@ -82,13 +91,13 @@
               <t-icon class="icon" name="file-copy" />
               <span>{{ t('chatHeader.copyMarkdown') }}</span>
             </button>
-            <button type="button" class="card-menu-item danger" @click="enterConfirmMode('delete')">
-              <t-icon class="icon" name="delete" />
-              <span>{{ t('chatHeader.deleteSession') }}</span>
+            <button v-if="canArchive && !session?.archived_at" type="button" class="card-menu-item" @click="changeArchive(true)">
+              <t-icon class="icon" name="folder-zip" />
+              <span>{{ t('sessionManagement.archive') }}</span>
             </button>
           </template>
 
-          <div v-else-if="menuMode === 'grants'" class="chat-header-confirm">
+          <div v-else class="chat-header-confirm">
             <div class="chat-header-confirm__title">{{ t('chatHeader.grants.menu') }}</div>
             <div class="chat-header-confirm__body">{{ t('chatHeader.grants.description') }}</div>
             <t-loading v-if="grantsLoading" size="small" />
@@ -109,27 +118,6 @@
             </div>
           </div>
 
-          <div v-else class="chat-header-confirm">
-            <div class="chat-header-confirm__title">
-              {{ t('chatHeader.deleteConfirmTitle') }}
-            </div>
-            <div class="chat-header-confirm__body">
-              {{ t('chatHeader.deleteConfirmBody') }}
-            </div>
-            <div class="chat-header-confirm__footer">
-              <button type="button" class="chat-header-confirm__btn" :disabled="Boolean(busyAction)" @click="backToMenu">
-                {{ t('common.cancel') }}
-              </button>
-              <button
-                type="button"
-                class="chat-header-confirm__btn is-danger"
-                :disabled="Boolean(busyAction)"
-                @click="submitDeleteSession()"
-              >
-                {{ t('common.delete') }}
-              </button>
-            </div>
-          </div>
         </div>
       </template>
     </t-popup>
@@ -140,18 +128,14 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { copyToClipboard } from '@/utils/clipboard'
-import { getMessageList } from '@/api/chat'
 import { getAutomationBySession } from '@/api/automation'
 import { listAgentGrants, revokeAgentGrant, type AgentGrant } from '@/api/mcp-service'
-import {
-  removeSession,
-  renameSession,
-} from './sessionMutations'
+import { copySessionMarkdown, renameSession, setSessionArchived } from './sessionMutations'
+import { isPersonalWebSession } from './sessionGrouping'
 import { normalizeSessionTitleDraft, SESSION_TITLE_MAX_LENGTH } from './sessionTitleEdit'
-import { buildSessionMarkdown, collectAllSessionMessages } from '@/utils/sessionMarkdown'
 import { useSessionTitleMotion } from '@/composables/useSessionTitleMotion'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
+import { useAuthStore } from '@/stores/auth'
 import { hostWorkspaceHeaderText, shouldRenderHostProjectSettings } from '@/utils/hostWorkspace'
 
 interface ChatHeaderSession {
@@ -160,18 +144,26 @@ interface ChatHeaderSession {
   description?: string
   kind?: string
   tenant_id?: number | string
+  user_id?: string
+  owner_auth_source?: string
+  im_platform?: string
+  archived_at?: string | null
   is_pinned?: boolean
   host_workspace_dir?: string
 }
 
-type MenuMode = 'menu' | 'delete' | 'grants'
+type MenuMode = 'menu' | 'grants'
 
 const props = defineProps<{
   session: ChatHeaderSession | null
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const deploymentCapabilities = useDeploymentCapabilitiesStore()
+const ownsSession = computed(() => Boolean(props.session && authStore.currentUserId
+  && props.session.user_id === authStore.currentUserId && String(props.session.tenant_id) === String(authStore.effectiveTenantId)))
+const canArchive = computed(() => props.session && isPersonalWebSession(props.session, authStore.effectiveTenantId, authStore.currentUserId))
 const busyAction = ref('')
 const menuVisible = ref(false)
 const menuMode = ref<MenuMode>('menu')
@@ -209,10 +201,6 @@ const menuOverlayClass = computed(() => (
 
 function onMenuVisibleChange(visible: boolean): void {
   if (!visible) menuMode.value = 'menu'
-}
-
-function enterConfirmMode(mode: 'delete'): void {
-  menuMode.value = mode
 }
 
 const grants = ref<AgentGrant[]>([])
@@ -263,13 +251,8 @@ function onMenuAction(value: string): void {
   if (value === 'copyMarkdown') void copyMarkdown()
 }
 
-async function copyText(text: string): Promise<void> {
-  const ok = await copyToClipboard(text)
-  if (!ok) throw new Error('clipboard unavailable')
-}
-
 function startTitleEdit(): void {
-  if (!props.session || busyAction.value) return
+  if (!props.session || !ownsSession.value || busyAction.value) return
   menuVisible.value = false
   titleDraft.value = props.session.title || ''
   titleEditing.value = true
@@ -315,31 +298,7 @@ async function copyMarkdown(): Promise<void> {
   if (!session || busyAction.value) return
   busyAction.value = 'markdown'
   try {
-    const messages = await collectAllSessionMessages(async (beforeTime, limit) => {
-      const response: any = await getMessageList({
-        session_id: session.id,
-        created_at: beforeTime,
-        limit,
-      })
-      if (!response?.success || !Array.isArray(response.data)) {
-        throw new Error(response?.message || 'failed to load session messages')
-      }
-      return response.data
-    })
-    const markdown = buildSessionMarkdown({
-      sessionId: session.id,
-      title: session.title || t('menu.newSession'),
-      messages,
-      labels: {
-        sessionId: t('chatHeader.markdown.sessionId'),
-        exportedAt: t('chatHeader.markdown.exportedAt'),
-        user: t('chatHeader.markdown.user'),
-        assistant: t('chatHeader.markdown.assistant'),
-        attachments: t('chatHeader.markdown.attachments'),
-        references: t('chatHeader.markdown.references'),
-      },
-    })
-    await copyText(markdown)
+    await copySessionMarkdown(session.id, session.title || t('menu.newSession'), t)
     MessagePlugin.success(t('chatHeader.markdownCopied'))
   } catch {
     MessagePlugin.error(t('chatHeader.markdownCopyFailed'))
@@ -348,17 +307,15 @@ async function copyMarkdown(): Promise<void> {
   }
 }
 
-async function submitDeleteSession(): Promise<void> {
+async function changeArchive(archived: boolean): Promise<void> {
   const session = props.session
-  if (!session || busyAction.value) return
-  busyAction.value = 'delete'
+  if (!session || !canArchive.value || busyAction.value) return
+  menuVisible.value = false
+  busyAction.value = 'archive'
   try {
-    await removeSession(session.id)
-    menuVisible.value = false
-    menuMode.value = 'menu'
-    MessagePlugin.success(t('chatHeader.deleteSuccess'))
+    await setSessionArchived(session.id, archived)
   } catch {
-    MessagePlugin.error(t('chat.deleteSessionFailed'))
+    MessagePlugin.error(t('sessionManagement.archiveFailed'))
   } finally {
     busyAction.value = ''
   }
@@ -470,6 +427,31 @@ async function submitDeleteSession(): Promise<void> {
 .chat-header__pin {
   flex: 0 0 auto;
   color: var(--td-text-color-placeholder);
+}
+
+.chat-header__archive {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 2px 6px;
+  border-radius: var(--app-radius-xs);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+  white-space: nowrap;
+
+  button {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--td-brand-color);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover:not(:disabled) { text-decoration: underline; }
+    &:disabled { opacity: 0.5; }
+  }
 }
 
 .chat-header__menu-btn {
@@ -602,15 +584,6 @@ async function submitDeleteSession(): Promise<void> {
     opacity: 0.55;
   }
 
-  &.is-danger {
-    border-color: transparent;
-    color: #fff;
-    background: var(--td-error-color-6);
-
-    &:hover:not(:disabled) {
-      background: var(--td-error-color-5);
-    }
-  }
 }
 
 </style>

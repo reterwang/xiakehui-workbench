@@ -117,12 +117,10 @@
                                     :message-id="session.id"
                                     :created-at="session.created_at"
                                     :can-fork="!embeddedMode && forkAffordanceOf(session.id).canFork"
-                                    :can-rewind="canRewindMessage(session.id)"
                                     :steer-failed="Boolean(session._steerFailed)"
                                     @retry-steer="handleRetrySteer(session.steer_id)"
                                     @remove-steer="handleRemoveSteer(session.steer_id)"
-                                    @fork="handleFork"
-                                    @rewind="handleRewind">
+                                    @fork="handleFork">
                                 </usermsg>
                             </div>
                             <div v-if="session.role == 'assistant' && (shouldRenderAssistantMessage(session) || isAgentAnswerUnavailable(session))"
@@ -133,10 +131,8 @@
                                     :isFirstEnter="isFirstEnter" :embeddedMode="embeddedMode"
                                     :follow-up-loading="Boolean(session.suggestionLoading && !session.suggestionSet?.questions?.length)"
                                     :can-fork="!embeddedMode && forkAffordanceOf(session.id).canFork"
-                                    :can-rewind="canRewindMessage(session.id)"
                                     :can-ask-assistant="!embeddedMode"
                                     @fork="handleFork"
-                                    @rewind="handleRewind"
                                     @ask-assistant="handleAskAssistant"
                                     @render-complete-change="(ready) => handleAnswerRenderComplete(session, ready)">
                                 </botmsg>
@@ -144,7 +140,7 @@
                                     <span>{{ $t('chat.agentAnswerUnavailable') }}</span>
                                     <t-button v-if="!embeddedMode && !isAutomationSession && retrySourceAt(index)"
                                         size="small" variant="outline" theme="default"
-                                        :disabled="composerLocked || outgoingWorkBlocksRewind"
+                                        :disabled="composerLocked || hasOutgoingWork"
                                         @click="retryOriginalQuestion(index, session)">
                                         {{ $t('chat.retryOriginalQuestion') }}
                                     </t-button>
@@ -256,10 +252,8 @@ import {
 } from './components/hostApproval';
 import botmsg from './components/botmsg.vue';
 import usermsg from './components/usermsg.vue';
-import { getMessageList, getSession, forkSession, rewindSession } from "@/api/chat/index";
+import { getMessageList, getSession, forkSession } from "@/api/chat/index";
 import { resolveForkAffordance } from './forkPoint';
-import { rewindSkipMessage } from './rewindNotice';
-import { rewindPrefillText, rewindBlockedByOutgoingWork, canReplaceRewindTranscript, shouldApplyRewindLocally, rewindHistoryHasMore, keepMessagesThroughRewindPoint, rewindableMessageIds, rewindHttpConflictCode, rewindConflictI18nKey } from './rewindView';
 import { getSuggestedQuestions } from "@/api/agent/index";
 import { questionOriginFromSuggestion } from '@/utils/questionOrigin';
 import { deleteTemporaryAttachment, uploadTemporaryAttachment } from '@/api/chat/temporary-attachments';
@@ -512,28 +506,13 @@ function forkAffordanceOf(messageId) {
     return resolveForkAffordance(messagesList, messageId)
 }
 
-// One pass over the transcript per render instead of two per rendered row:
-// the template asks this for every message and re-asks on every streamed token.
-const rewindableIds = computed(() => rewindableMessageIds(messagesList, {
-    embeddedMode: props.embeddedMode,
-    outgoingWork: outgoingWorkBlocksRewind.value,
-}))
-
-function canRewindMessage(messageId) {
-    return !isAutomationSession.value && Boolean(messageId) && rewindableIds.value.has(String(messageId))
-}
-
 const FORK_PREFILL_KEY = 'weknora:fork-prefill'
 let forkInFlight = false
-const rewindInFlight = ref(false)
-const rewindLockSessionId = ref('')
 const composerApprovals = computed(() =>
     pendingComposerApprovals.value.filter((item) => item && !item.resolved && isHostApprovalEvent(item))
 )
 
-const composerLocked = computed(() =>
-    isAutomationSession.value || (rewindInFlight.value && String(session_id.value || '') === rewindLockSessionId.value)
-)
+const composerLocked = isAutomationSession
 
 function stashForkLanding(sessionId, text) {
     const payload = JSON.stringify({ sessionId, text })
@@ -622,102 +601,6 @@ async function handleFork(messageId) {
     }
 }
 
-async function handleRewind(messageId) {
-    if (props.embeddedMode) return
-    if (forkInFlight || composerLocked.value) return
-    if (rewindBlockedByOutgoingWork({
-        isReplying: isReplying.value,
-        isStreaming: isStreaming.value,
-        isRecovering: isImRecovering.value,
-    })) return
-    if (!messageId || !session_id.value) return
-    const source = messagesList.find((m) => m.id === messageId || persistedAssistantId(m) === messageId)
-    if (!source) return
-    const sourceSessionId = session_id.value
-    const sourceRole = source.role
-    const sourceContent = source.content
-
-    rewindInFlight.value = true
-    rewindLockSessionId.value = sourceSessionId
-    try {
-        const res = await rewindSession(sourceSessionId, { message_id: messageId })
-        const data = res?.data
-        if (!data) return
-        if (!shouldApplyRewindLocally(String(session_id.value || ''), sourceSessionId)) return
-
-        let batch
-        let reloadFailed = false
-        try {
-            const history = await fetchMessageList({
-                session_id: sourceSessionId,
-                created_at: '',
-                limit: limit.value,
-            })
-            batch = history?.data
-            if (!Array.isArray(batch)) {
-                throw new Error('rewind history reload returned no list')
-            }
-        } catch {
-            reloadFailed = true
-        }
-        if (!shouldApplyRewindLocally(String(session_id.value || ''), sourceSessionId)) return
-
-        steerQueue.value = []
-        historyLoading.value = false
-        if (reloadFailed) {
-            const kept = keepMessagesThroughRewindPoint(
-                [...messagesList],
-                messageId,
-                sourceRole,
-                (m) => m.id === messageId || persistedAssistantId(m) === messageId,
-            )
-            messagesList.splice(0, messagesList.length, ...kept)
-            // created_at still points at the oldest message we actually hold.
-            // Clearing it here would send the next scroll-up back to the newest
-            // page, which this prefix already contains, instead of older ones.
-            MessagePlugin.warning(t('chat.rewind.reloadFailed'))
-        } else {
-            if (!canReplaceRewindTranscript(String(session_id.value || ''), sourceSessionId, undefined)) return
-            messagesList.splice(0)
-            created_at.value = ''
-            if (batch.length) {
-                created_at.value = batch[0].created_at
-                hasMoreHistory.value = rewindHistoryHasMore(batch.length, limit.value)
-                await handleMsgList(batch, false)
-            } else {
-                hasMoreHistory.value = false
-            }
-        }
-
-        const prefill = rewindPrefillText(sourceRole, sourceContent)
-        if (prefill) {
-            inputFieldRef.value?.prefill(prefill)
-        }
-
-        if (reloadFailed) {
-            return
-        }
-        if (data.workspace_reset) {
-            MessagePlugin.success(t('chat.rewind.success'))
-            return
-        }
-        const skip = rewindSkipMessage(String(data.reason || ''), t)
-        if (skip) {
-            MessagePlugin.info(skip)
-        }
-    } catch (err) {
-        const conflictCode = rewindHttpConflictCode(err)
-        if (conflictCode || err?.status === 409 || err?.$httpStatus === 409) {
-            MessagePlugin.warning(t(rewindConflictI18nKey(conflictCode)))
-            return
-        }
-        MessagePlugin.error(t('chat.rewind.failed'))
-    } finally {
-        rewindInFlight.value = false
-        rewindLockSessionId.value = ''
-    }
-}
-
 const sessionArtifacts = computed(() => collectSessionArtifacts(messagesList));
 // The panel already deleted the file server side; flag it in the loaded
 // history so the computed drops it without reloading the conversation.
@@ -750,11 +633,7 @@ let recoverPollTimer = null;
 // the same "generating" typing indicator the normal reply path shows, so the wait
 // isn't a silent gap. IM-only: false everywhere else, so other flows are unchanged.
 const isImRecovering = ref(false);
-const outgoingWorkBlocksRewind = computed(() => rewindBlockedByOutgoingWork({
-    isReplying: isReplying.value,
-    isStreaming: isStreaming.value,
-    isRecovering: isImRecovering.value,
-}))
+const hasOutgoingWork = computed(() => isReplying.value || isStreaming.value || isImRecovering.value)
 const scrollLock = ref(false);
 const isFirstEnter = ref(true);
 const loading = ref(false);
@@ -992,7 +871,7 @@ function retrySourceAt(index) {
 }
 
 async function retryOriginalQuestion(index, message) {
-    if (props.embeddedMode || composerLocked.value || outgoingWorkBlocksRewind.value) return;
+    if (props.embeddedMode || composerLocked.value || hasOutgoingWork.value) return;
     const original = retrySourceAt(index);
     if (!original || !isAgentAnswerUnavailable(message)) return;
     const text = String(original.content || '');
@@ -1942,14 +1821,6 @@ const handleSessionMutation = (event) => {
             ...detail.patch,
         };
     }
-    if (detail.messagesCleared) {
-        messagesList.splice(0);
-        steerQueue.value = [];
-        created_at.value = '';
-        hasMoreHistory.value = true;
-        historyLoadingMore.value = false;
-        fetchSuggestedQuestionsIfNeeded();
-    }
 };
 
 onBeforeMount(async () => {
@@ -2465,59 +2336,5 @@ onBeforeRouteUpdate((to, from, next) => {
 .sq-fade-enter-from,
 .sq-fade-leave-to {
     opacity: 0;
-}
-</style>
-
-<style lang="less">
-.chat-rewind-popconfirm {
-    .t-popconfirm__content {
-        width: 280px;
-        max-width: calc(100vw - 24px);
-        padding: 14px 16px 12px;
-        box-sizing: border-box;
-    }
-
-    .t-popconfirm__body {
-        gap: 8px;
-    }
-
-    .t-popconfirm__body > .t-icon {
-        flex-shrink: 0;
-        margin: 0;
-        padding: 3px 0 0;
-        font-size: var(--app-text-xl);
-    }
-
-    .t-popconfirm__inner {
-        flex: 1;
-        min-width: 0;
-        max-width: none;
-        white-space: normal;
-    }
-
-    .chat-rewind-confirm__title {
-        font-size: var(--app-text-base);
-        font-weight: 500;
-        line-height: 22px;
-        color: var(--td-text-color-primary);
-    }
-
-    .chat-rewind-confirm__body {
-        margin-top: 2px;
-        font-size: var(--app-text-md);
-        line-height: 20px;
-        color: var(--td-text-color-secondary);
-    }
-
-    .t-popconfirm__buttons {
-        display: flex;
-        justify-content: flex-end;
-        gap: 8px;
-        margin-top: 12px;
-
-        .t-popconfirm__confirm {
-            margin-left: 0;
-        }
-    }
 }
 </style>

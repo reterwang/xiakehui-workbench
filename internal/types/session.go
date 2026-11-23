@@ -110,7 +110,9 @@ type Session struct {
 	// IsPinned indicates whether the session is pinned in the list.
 	IsPinned bool `json:"is_pinned" gorm:"default:false" extensions:"x-agent,x-agent-response"`
 	// PinnedAt records when the session was pinned; nil when not pinned.
-	PinnedAt *time.Time `json:"pinned_at,omitempty"`
+	PinnedAt   *time.Time `json:"pinned_at,omitempty"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	FolderID   *string    `json:"folder_id,omitempty" gorm:"type:varchar(36)"`
 
 	// LastRequestState records the input-bar state used the last time this
 	// session sent a question (agent, model, KB scope, web search, MCPs).
@@ -287,14 +289,17 @@ func SanitizeClientSessionDescription(incoming, existing string) string {
 // (e.g. "feishu", "wechat"). IM and embed sources are also Admin+ only.
 // AgentID currently only filters sessions that have an IM channel mapping.
 type SessionListQuery struct {
-	Kind     string
-	TenantID uint64
-	UserID   string
-	Keyword  string
-	Source   string
-	AgentID  string
-	Page     int
-	PageSize int
+	Kind           string
+	TenantID       uint64
+	UserID         string
+	Keyword        string
+	Source         string
+	AgentID        string
+	Page           int
+	PageSize       int
+	Archived       bool
+	FolderID       *string
+	SearchMessages bool
 }
 
 // SessionListItem is a session row enriched with its IM origin (when any).
@@ -302,12 +307,21 @@ type SessionListQuery struct {
 // and are empty for Web-created sessions.
 type SessionListItem struct {
 	Session
-	IMPlatform  string `json:"im_platform,omitempty"   gorm:"column:im_platform"`
-	IMChatID    string `json:"im_chat_id,omitempty"    gorm:"column:im_chat_id"`
-	IMThreadID  string `json:"im_thread_id,omitempty"  gorm:"column:im_thread_id"`
-	IMUserID    string `json:"im_user_id,omitempty"    gorm:"column:im_user_id"`
-	IMAgentID   string `json:"im_agent_id,omitempty"   gorm:"column:im_agent_id"`
-	IMChannelID string `json:"im_channel_id,omitempty" gorm:"column:im_channel_id"`
+	IMPlatform     string `json:"im_platform,omitempty"   gorm:"column:im_platform"`
+	IMChatID       string `json:"im_chat_id,omitempty"    gorm:"column:im_chat_id"`
+	IMThreadID     string `json:"im_thread_id,omitempty"  gorm:"column:im_thread_id"`
+	IMUserID       string `json:"im_user_id,omitempty"    gorm:"column:im_user_id"`
+	IMAgentID      string `json:"im_agent_id,omitempty"   gorm:"column:im_agent_id"`
+	IMChannelID    string `json:"im_channel_id,omitempty" gorm:"column:im_channel_id"`
+	MatchedContent string `json:"-" gorm:"column:matched_content"`
+	MatchExcerpt   string `json:"match_excerpt,omitempty" gorm:"-"`
+}
+
+type SessionFolder struct {
+	ID       string `json:"id" gorm:"type:varchar(36);primaryKey"`
+	TenantID uint64 `json:"-"`
+	UserID   string `json:"-"`
+	Name     string `json:"name" gorm:"type:varchar(80)"`
 }
 
 // StringArray represents a list of strings

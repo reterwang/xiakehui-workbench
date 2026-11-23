@@ -3,6 +3,7 @@ package router
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
 )
@@ -17,7 +18,7 @@ func RegisterMessageRoutes(r *gin.RouterGroup, handler *handler.MessageHandler, 
 	// Message history is tenant-wide and not attributable to a KB, so it is
 	// a full-access surface for API keys by default. The narrow
 	// exceptions are explicit capabilities:
-	//   - chat: load/delete messages inside the caller's own session, where
+	//   - chat: load messages inside the caller's own session, where
 	//     ownership is enforced by the message service.
 	//   - message_history: search/read tenant chat-history metadata without
 	//     granting every other full-access API.
@@ -28,7 +29,7 @@ func RegisterMessageRoutes(r *gin.RouterGroup, handler *handler.MessageHandler, 
 		historyMessages.POST("/search", g.Viewer(), handler.SearchMessages)
 		historyMessages.GET("/chat-history-stats", g.Viewer(), handler.GetChatHistoryKBStats)
 		chatMessages.GET("/:session_id/load", g.Viewer(), handler.LoadMessages)
-		chatMessages.DELETE("/:session_id/:id", g.Viewer(), handler.DeleteMessage)
+		chatMessages.DELETE("/:session_id/:id", g.Viewer(), rejectSessionHistoryDeletion)
 	}
 }
 
@@ -51,15 +52,17 @@ func RegisterSessionRoutes(
 	sessions := g.apiKeyGroup(r.Group("/sessions", g.Viewer()), apiKeyChat(apiKeyFullAccess()))
 	{
 		sessions.POST("", handler.CreateSession)
-		sessions.DELETE("/batch", handler.BatchDeleteSessions)
+		sessions.DELETE("/batch", rejectSessionHistoryDeletion)
 		// Chat-box voice input: not session-bound so the new-chat page can dictate
 		// before a session exists. The agent's ASR switch gates it in the handler.
 		sessions.POST("/transcriptions", handler.TranscribeVoiceInput)
 		sessions.GET("/:id", handler.GetSession)
 		sessions.GET("", handler.GetSessionsByTenant)
 		sessions.PUT("/:id", handler.UpdateSession)
-		sessions.DELETE("/:id", handler.DeleteSession)
-		sessions.DELETE("/:id/messages", handler.ClearSessionMessages)
+		sessions.DELETE("/:id", rejectSessionHistoryDeletion)
+		sessions.DELETE("/:id/messages", rejectSessionHistoryDeletion)
+		sessions.PUT("/:id/archive", handler.SetSessionArchived)
+		sessions.PUT("/:id/folder", handler.MoveSessionToFolder)
 		sessions.POST("/:session_id/generate_title", handler.GenerateTitle)
 		sessions.POST("/:session_id/attachments", handler.UploadTemporaryDocument)
 		sessions.GET("/:id/attachments", handler.ListTemporaryDocuments)
@@ -68,7 +71,7 @@ func RegisterSessionRoutes(
 		sessions.DELETE("/:id/attachments/:attachment_id", handler.DeleteTemporaryDocument)
 		sessions.POST("/:session_id/stop", handler.StopSession)
 		sessions.POST("/:session_id/fork", handler.ForkSession)
-		sessions.POST("/:session_id/rewind", handler.RewindSession)
+		sessions.POST("/:session_id/rewind", rejectSessionHistoryDeletion)
 		sessions.POST("/:session_id/sandbox/terminal-ticket", handler.IssueSandboxTerminalTicket)
 		sessions.POST("/:session_id/sandbox/desktop-ticket", handler.IssueSandboxDesktopTicket)
 		sessions.POST("/:session_id/sandbox/desktop/activity", handler.ReportSandboxDesktopActivity)
@@ -123,6 +126,13 @@ func RegisterSessionRoutes(
 		// download above it does not honour shared-agent read access.
 		sessions.DELETE("/:id/messages/:message_id/artifacts/:index", handler.DeleteMessageArtifact)
 	}
+	folders := g.apiKeyGroup(r.Group("/session-folders", g.Viewer()), apiKeyFullAccess())
+	{
+		folders.GET("", handler.ListSessionFolders)
+		folders.POST("", handler.CreateSessionFolder)
+		folders.PUT("/:id", handler.RenameSessionFolder)
+		folders.DELETE("/:id", handler.DeleteSessionFolder)
+	}
 
 	// Cross-session artifact library. Same guards as /sessions: the rows come
 	// from the caller's own sessions, and downloads go back through the
@@ -135,6 +145,11 @@ func RegisterSessionRoutes(
 		// a path would have to repeat the /sessions tree under a second prefix.
 		artifacts.DELETE("", handler.DeleteLibraryArtifact)
 	}
+}
+
+func rejectSessionHistoryDeletion(c *gin.Context) {
+	c.Abort()
+	c.Error(errors.NewForbiddenError("conversation history cannot be deleted; archive the conversation instead"))
 }
 
 // RegisterChatRoutes 注册路由。Chat endpoints are tenant-member usage

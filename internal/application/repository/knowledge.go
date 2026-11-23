@@ -27,6 +27,13 @@ func escapeLikeKeyword(keyword string) string {
 	return keyword
 }
 
+func containsLikePredicate(column string, postgres bool) string {
+	if postgres {
+		return column + " ILIKE ? ESCAPE ?"
+	}
+	return "LOWER(" + column + ") LIKE LOWER(?) ESCAPE ?"
+}
+
 // omitFieldsOnUpdate defines fields to omit when updating knowledge.
 //
 // PendingSubtasksCount is deliberately omitted from every full-row Save:

@@ -501,26 +501,6 @@
                     <ChatActionIcon name="git-branch" />
                   </t-button>
                 </t-tooltip>
-                <t-popconfirm
-                  v-if="canRewind"
-                  :confirm-btn="{ content: t('chat.rewind.confirmButton'), theme: 'danger', size: 'small' }"
-                  :cancel-btn="{ content: t('chat.rewind.cancelButton'), size: 'small' }"
-                  theme="warning"
-                  placement="top"
-                  :show-arrow="false"
-                  overlay-class-name="wk-popover chat-rewind-popconfirm"
-                  @confirm="emitRewind"
-                >
-                  <template #content>
-                    <div class="chat-rewind-confirm__title">{{ t('chat.rewind.confirmTitle') }}</div>
-                    <div class="chat-rewind-confirm__body">{{ t('chat.rewind.confirmBody') }}</div>
-                  </template>
-                  <t-tooltip :content="rewindTooltip">
-                    <t-button size="small" variant="outline" shape="round" @click.stop>
-                      <ChatActionIcon name="rollback" />
-                    </t-button>
-                  </t-tooltip>
-                </t-popconfirm>
                 <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer(event)"
                   :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
                   <ChatActionIcon name="copy" />
@@ -1211,7 +1191,6 @@ const props = defineProps<{
   ragMode?: boolean;
   followUpLoading?: boolean;
   canFork?: boolean;
-  canRewind?: boolean;
   // The main chat draws the approval above the composer. Embed and skill
   // install have no composer slot, so they render the MCP card inline.
   deferToolApprovals?: boolean;
@@ -1220,20 +1199,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'render-complete-change', ready: boolean): void;
   (event: 'fork', messageId: string): void;
-  (event: 'rewind', messageId: string): void;
 }>();
 
 const canFork = computed(() => props.canFork === true && !props.embeddedMode)
-const canRewind = computed(() => props.canRewind === true && !props.embeddedMode)
 const forkTooltip = '从这条回答继续分叉'
-const rewindTooltip = computed(() => t('chat.rewind.tooltip'))
 const emitFork = () => {
   const messageId = persistedAssistantId(props.session) || String(props.session?.id || '')
   if (messageId) emit('fork', messageId)
-}
-const emitRewind = () => {
-  const messageId = persistedAssistantId(props.session) || String(props.session?.id || '')
-  if (messageId) emit('rewind', messageId)
 }
 
 const embedAuthProps = computed(() => ({

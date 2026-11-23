@@ -16,14 +16,19 @@ export const API_EXTERNAL_USER_SESSION_OWNER_PREFIX = 'api_external_user:'
 
 export interface SessionForGrouping {
   id: string
-  kind?: '' | 'assistant'
+  kind?: string
   title?: string
   is_pinned?: boolean
+  archived_at?: string | null
+  folder_id?: string | null
+  match_excerpt?: string
   created_at?: string
   updated_at?: string
   im_platform?: string
   description?: string
   user_id?: string
+  tenant_id?: number | string
+  owner_auth_source?: string
   parent_session_id?: string
   originalIndex?: number
 }
@@ -118,6 +123,17 @@ export function originGroupKey(origin: SessionOrigin): string {
     case 'api':
       return 'api'
   }
+}
+
+export function isPersonalWebSession(
+  session: Pick<SessionForGrouping, 'im_platform' | 'user_id' | 'description' | 'tenant_id' | 'kind' | 'owner_auth_source'>,
+  tenantId: number | string | null,
+  userId: string | undefined,
+): boolean {
+  return Boolean(tenantId && userId && session.user_id === userId && String(session.tenant_id) === String(tenantId)
+    && !session.kind && ['', 'web', 'unknown', 'internal'].includes(session.owner_auth_source || '')
+    && !(session.description || '').startsWith('skill_maintenance:')
+    && resolveSessionOrigin({ ...session, id: '' }).kind === 'web')
 }
 
 function labelForOrigin(

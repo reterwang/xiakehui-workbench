@@ -1,10 +1,13 @@
 import {
-  clearSessionMessages,
-  delSession,
+  getMessageList,
   pinSession,
   unpinSession,
   updateSession,
+  updateSessionArchive,
+  updateSessionFolder,
 } from '@/api/chat'
+import { copyToClipboard } from '@/utils/clipboard'
+import { buildSessionMarkdown, collectAllSessionMessages } from '@/utils/sessionMarkdown'
 
 export const SESSION_MUTATION_EVENT = 'weknora:session-mutation'
 
@@ -12,13 +15,13 @@ export interface SessionMutationPatch {
   title?: string
   is_pinned?: boolean
   pinned_at?: string | null
+  archived_at?: string | null
+  folder_id?: string | null
 }
 
 export interface SessionMutationDetail {
   sessionId: string
   patch?: SessionMutationPatch
-  messagesCleared?: boolean
-  removed?: boolean
 }
 
 export function notifySessionMutation(detail: SessionMutationDetail): void {
@@ -55,12 +58,34 @@ export async function setSessionPinned(sessionId: string, pinned: boolean): Prom
   })
 }
 
-export async function clearSession(sessionId: string): Promise<void> {
-  ensureSuccess(await clearSessionMessages(sessionId))
-  notifySessionMutation({ sessionId, messagesCleared: true })
+export async function setSessionArchived(sessionId: string, archived: boolean): Promise<void> {
+  const response = ensureSuccess(await updateSessionArchive(sessionId, archived))
+  notifySessionMutation({ sessionId, patch: { archived_at: response.data.archived_at } })
 }
 
-export async function removeSession(sessionId: string): Promise<void> {
-  ensureSuccess(await delSession(sessionId))
-  notifySessionMutation({ sessionId, removed: true })
+export async function moveSessionToFolder(sessionId: string, folderId: string): Promise<void> {
+  ensureSuccess(await updateSessionFolder(sessionId, folderId))
+  notifySessionMutation({ sessionId, patch: { folder_id: folderId || null } })
+}
+
+export async function copySessionMarkdown(sessionId: string, title: string, translate: (key: string) => string): Promise<void> {
+  const messages = await collectAllSessionMessages(async (beforeTime, limit) => {
+    const response = ensureSuccess(await getMessageList({ session_id: sessionId, created_at: beforeTime, limit }))
+    if (!Array.isArray(response.data)) throw new Error('failed to load session messages')
+    return response.data
+  })
+  const markdown = buildSessionMarkdown({
+    sessionId,
+    title,
+    messages,
+    labels: {
+      sessionId: translate('chatHeader.markdown.sessionId'),
+      exportedAt: translate('chatHeader.markdown.exportedAt'),
+      user: translate('chatHeader.markdown.user'),
+      assistant: translate('chatHeader.markdown.assistant'),
+      attachments: translate('chatHeader.markdown.attachments'),
+      references: translate('chatHeader.markdown.references'),
+    },
+  })
+  if (!await copyToClipboard(markdown)) throw new Error('clipboard unavailable')
 }

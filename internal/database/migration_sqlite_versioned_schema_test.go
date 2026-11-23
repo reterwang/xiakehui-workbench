@@ -48,6 +48,7 @@ var versionedSQLiteTables = []string{
 	"notifications",
 	"session_sandbox_assignments",
 	"sandbox_user_machines",
+	"session_folders",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -73,6 +74,7 @@ var versionedSQLiteColumns = map[string][]string{
 		"sandbox_config_tenant_id", // 000027
 		"host_workspace_dir",       // 000029
 		"owner_auth_source",        // 000046
+		"archived_at", "folder_id",
 	},
 	"session_sandbox_assignments": {"released_at", "cleanup_due_at"},    // 000047
 	"tenant_invitations":          {"token", "accepted_count"},          // 000054
@@ -92,7 +94,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 70
+const expectedSQLiteMigrationVersion = 71
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -236,6 +238,52 @@ func TestSQLiteMigrationsUpgradeV16AddsSessionForkColumns(t *testing.T) {
 		)
 	}
 	require.True(t, sqliteColumnExists(t, db, "messages", "sandbox_checkpoint"))
+}
+
+func TestSQLiteSessionManagementUpgradeKeepsArchivedAndActiveTranscripts(t *testing.T) {
+	repoRoot := sqliteRepoRoot(t)
+	chdirAndRestore(t, copySQLiteMigrationsThrough(t, repoRoot, 70))
+	dbPath := filepath.Join(t.TempDir(), "sessions-v70.db")
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
+	db := openSQLiteDB(t, dbPath+"?_foreign_keys=on")
+	version, dirty := sqliteMigrationState(t, db)
+	require.Equal(t, 70, version)
+	require.False(t, dirty)
+	_, err := db.Exec(`INSERT INTO tenants (id, name, business) VALUES (1, 'test-tenant', 'session-management')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO sessions (id, tenant_id, user_id, title, is_pinned, updated_at)
+		VALUES ('web-active', 1, 'alice', 'Active', 1, '2025-01-01 10:00:00'),
+		       ('web-archived', 1, 'alice', 'Archived', 0, '2025-01-02 10:00:00')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO messages (id, request_id, session_id, role, content)
+		VALUES ('message-active', 'request-active', 'web-active', 'user', 'keep this'),
+		       ('message-archived', 'request-archived', 'web-archived', 'assistant', 'keep this too')`)
+	require.NoError(t, err)
+
+	chdirAndRestore(t, repoRoot)
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
+	version, dirty = sqliteMigrationState(t, db)
+	require.Equal(t, expectedSQLiteMigrationVersion, version)
+	require.False(t, dirty)
+	_, err = db.Exec(`INSERT INTO session_folders (id, tenant_id, user_id, name) VALUES ('folder', 1, 'alice', 'Project')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE sessions SET folder_id = 'folder'`)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE sessions SET archived_at = '2025-01-03 10:00:00' WHERE id = 'web-archived'`)
+	require.NoError(t, err)
+	_, err = db.Exec(`DELETE FROM session_folders WHERE id = 'folder'`)
+	require.NoError(t, err)
+
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE folder_id IS NULL AND
+		((id = 'web-active' AND archived_at IS NULL AND is_pinned = 1 AND updated_at = '2025-01-01 10:00:00') OR
+		 (id = 'web-archived' AND archived_at = '2025-01-03 10:00:00' AND updated_at = '2025-01-02 10:00:00'))`).Scan(&count))
+	require.Equal(t, 2, count)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM messages WHERE deleted_at IS NULL
+		AND ((id = 'message-active' AND content = 'keep this') OR (id = 'message-archived' AND content = 'keep this too'))`).Scan(&count))
+	require.Equal(t, 2, count)
+	_, err = db.Exec(`UPDATE sessions SET folder_id = 'missing' WHERE id = 'web-active'`)
+	require.Error(t, err)
 }
 
 // The allocation migration must come back off cleanly: both tables disappear,

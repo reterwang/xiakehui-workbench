@@ -285,15 +285,14 @@ func (h *MessageHandler) LoadMessages(c *gin.Context) {
 }
 
 // DeleteMessage godoc
-// @Summary      删除消息
-// @Description  从会话中删除指定消息
+// @Summary      删除消息（已禁用）
+// @Description  对外接口禁止删除会话中的消息。
 // @Tags         消息
 // @Accept       json
 // @Produce      json
 // @Param        session_id  path      string  true  "会话ID"
 // @Param        id          path      string  true  "消息ID"
-// @Success      200         {object}  handler.MessageResponse  "删除成功"
-// @Failure      500         {object}  errors.AppError         "服务器错误"
+// @Failure      403         {object}  errors.AppError         "禁止删除消息"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /messages/{session_id}/{id} [delete]

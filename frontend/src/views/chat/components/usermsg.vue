@@ -1,5 +1,5 @@
 <template>
-    <div class="user_msg_container" ref="containerRef" :class="{ 'is-embedded': embeddedMode, 'is-actions-pinned': rewindConfirmOpen }">
+    <div class="user_msg_container" ref="containerRef" :class="{ 'is-embedded': embeddedMode }">
         <!-- 显示@的知识库和文件 -->
         <div v-if="mentioned_items && mentioned_items.length > 0" class="mentioned_items">
             <span v-for="item in mentioned_items" :key="item.id" class="mentioned_tag" :class="[
@@ -33,11 +33,11 @@
         <div class="user_msg">
             {{ content }}
         </div>
-        <div v-if="timestamp || content || canFork || canRewind" class="user_msg_meta">
+        <div v-if="timestamp || content || canFork" class="user_msg_meta">
             <time v-if="timestamp" class="user_msg_time" :datetime="timestamp.datetime" :title="fullTimestamp">
                 {{ timestamp.kind === 'today' ? timestamp.time : fullTimestamp }}
             </time>
-            <div v-if="content || canFork || canRewind" class="user_msg_actions">
+            <div v-if="content || canFork" class="user_msg_actions">
                 <t-tooltip v-if="content" :content="t('agent.copy')">
                     <button type="button" class="user_msg_action" :aria-label="t('agent.copy')" @click="handleCopy">
                         <ChatActionIcon name="copy" />
@@ -48,27 +48,6 @@
                         <ChatActionIcon name="git-branch" />
                     </button>
                 </t-tooltip>
-                <t-popconfirm
-                    v-if="canRewind"
-                    :confirm-btn="{ content: t('chat.rewind.confirmButton'), theme: 'danger', size: 'small' }"
-                    :cancel-btn="{ content: t('chat.rewind.cancelButton'), size: 'small' }"
-                    theme="warning"
-                    placement="top"
-                    :show-arrow="false"
-                    overlay-class-name="wk-popover chat-rewind-popconfirm"
-                    @visible-change="(visible) => (rewindConfirmOpen = visible)"
-                    @confirm="emit('rewind', messageId)"
-                >
-                    <template #content>
-                        <div class="chat-rewind-confirm__title">{{ t('chat.rewind.confirmTitle') }}</div>
-                        <div class="chat-rewind-confirm__body">{{ t('chat.rewind.confirmBody') }}</div>
-                    </template>
-                    <t-tooltip :content="rewindTooltip">
-                        <button type="button" class="user_msg_action" :class="{ 'is-active': rewindConfirmOpen }" :aria-label="rewindTooltip" @click.stop>
-                            <ChatActionIcon name="rollback" />
-                        </button>
-                    </t-tooltip>
-                </t-popconfirm>
             </div>
         </div>
         <div v-if="steerFailed" class="steer-failure" role="status">
@@ -91,7 +70,7 @@ import { isPreviewableAttachment, resolveAttachmentFileType } from '@/utils/atta
 import { SKILL_ICON } from '@/types/mention';
 import { copyWithToast } from '@/utils/clipboard';
 import { formatMessageTimestamp, getConversationTimestampModel } from '@/utils/messageTimestamp';
-const emit = defineEmits(['retry-steer', 'remove-steer', 'fork', 'rewind']);
+const emit = defineEmits(['retry-steer', 'remove-steer', 'fork']);
 
 const { t } = useI18n();
 
@@ -152,21 +131,14 @@ const props = defineProps({
     canFork: {
         type: Boolean,
         default: false
-    },
-    canRewind: {
-        type: Boolean,
-        default: false
     }
 });
 
 const canFork = computed(() => props.canFork === true && !props.embeddedMode);
-const canRewind = computed(() => props.canRewind === true && !props.embeddedMode);
 const forkTooltip = '从这里分叉出新会话';
 const timestamp = computed(() => getConversationTimestampModel(props.createdAt));
 const fullTimestamp = computed(() => formatMessageTimestamp(props.createdAt));
 const handleCopy = () => copyWithToast(props.content, 'common.copySuccess', 'common.copyFailed');
-const rewindTooltip = computed(() => t('chat.rewind.tooltip'));
-const rewindConfirmOpen = ref(false);
 
 const attachmentPreviewDrawer = useChatAttachmentPreviewDrawer();
 
@@ -433,8 +405,7 @@ html[theme-mode="dark"] {
 }
 
 .user_msg_container:hover .user_msg_meta,
-.user_msg_container:focus-within .user_msg_meta,
-.user_msg_container.is-actions-pinned .user_msg_meta {
+.user_msg_container:focus-within .user_msg_meta {
     opacity: 1;
     pointer-events: auto;
 }
@@ -461,8 +432,7 @@ html[theme-mode="dark"] {
     flex-shrink: 0;
 }
 
-.user_msg_action:hover,
-.user_msg_action.is-active {
+.user_msg_action:hover {
     color: var(--td-text-color-secondary);
     background: var(--td-bg-color-container-hover);
 }

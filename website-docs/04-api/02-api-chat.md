@@ -50,11 +50,18 @@ curl -X POST $BASE/api/v1/sessions -H "X-API-Key: $API_KEY" \
 | `kind` | string | 否 | 缺省或空值仅返回普通会话，适用于所有来源；`assistant` 仅返回调用者本人的助手会话（管理员也不能跨用户），按 `updated_at DESC` 排序；其他值返回 400 |
 | `source` | string | 否 | 来源过滤（web/embed/api/feishu/wechat/slack/...） |
 | `agent_id` | string | 否 | 按 Agent 过滤（IM 会话） |
+| `archived` | bool | 否 | `true` 仅返回已归档会话；默认只返回未归档会话 |
+| `folder_id` | string | 否 | 指定个人文件夹；`unfiled` 表示未分类，省略表示不限文件夹 |
+| `search_messages` | bool | 否 | `true` 时，`keyword` 同时匹配标题和用户、助手的可见正文 |
 
 响应：200 `{"success":true,"data":[SessionListItem],"total","page","page_size"}`
 
+归档、文件夹筛选和正文搜索仅对登录用户在当前工作区自己的普通网页会话生效（`source=web`，不设 `kind`）。搜索跨全部分页，每个会话只返回一次；标题命中优先，同类按最近活动排序，有正文命中时返回 `match_excerpt`。没有关键词时，归档列表按最近归档时间排序。
+
 ```bash
 curl "$BASE/api/v1/sessions?page=1" -H "Authorization: Bearer $TOKEN"
+curl -G "$BASE/api/v1/sessions" -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'source=web' --data-urlencode 'keyword=采购' --data-urlencode 'search_messages=true'
 ```
 
 ### GET /api/v1/sessions/:id
@@ -78,36 +85,25 @@ curl -X PUT $BASE/api/v1/sessions/s-1 -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"title":"重命名"}'
 ```
 
-### DELETE /api/v1/sessions/:id
+### PUT /api/v1/sessions/:id/archive
 
-用途：删除会话。
+设置归档状态。请求体 `{"archived":true}` 归档，`{"archived":false}` 恢复。响应 `200 {"success":true,"data":{"archived_at":<时间或 null>}}`。归档只改变列表可见性，不会停止运行中的回答，不改置顶和文件夹，不删除消息或附件；继续回复不会自动恢复会话。
 
-响应：200 `{"success":true,"message":"Session deleted successfully"}`
+### 个人会话文件夹
 
-```bash
-curl -X DELETE $BASE/api/v1/sessions/s-1 -H "Authorization: Bearer $TOKEN"
-```
+文件夹和归档都仅支持当前工作区的本人普通网页会话，包括从网页发起的智能体对话。飞书、企微、API、嵌入及独立助手沿用现有入口；无法通过这些接口管理其他用户的会话或文件夹。名称去除首尾空格后须为 1～80 字符，同一工作区下的本人文件夹不能同名（重复返回 409）。文件夹仅一层，一条会话最多归入一个文件夹。
 
-### DELETE /api/v1/sessions/batch
+| 方法和路径 | 请求体 | 说明 |
+| --- | --- | --- |
+| `GET /api/v1/session-folders` | — | 列出本人文件夹，返回 `data` 数组 |
+| `POST /api/v1/session-folders` | `{"name":"采购"}` | 创建文件夹，返回 201 和 `data` |
+| `PUT /api/v1/session-folders/:id` | `{"name":"供应商"}` | 重命名 |
+| `DELETE /api/v1/session-folders/:id` | — | 删除文件夹；其中的未归档、已归档会话移至「未分类」，保留原状态 |
+| `PUT /api/v1/sessions/:id/folder` | `{"folder_id":"文件夹 ID"}` | 移动会话，空字符串表示移至「未分类」 |
 
-用途：批量删除会话。`delete_all:true` 保留助手会话；指定 ID 删除仍按原有归属规则处理。请求体：`{"ids":["s-1"],"delete_all":false}`（二选一：`ids` 或 `delete_all:true`）。
+### 禁止删除会话历史
 
-响应：200 `{"success":true,"message":"Sessions deleted successfully"}`
-
-```bash
-curl -X DELETE $BASE/api/v1/sessions/batch -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"ids":["s-1","s-2"]}'
-```
-
-### DELETE /api/v1/sessions/:id/messages
-
-用途：清空会话消息。
-
-响应：200 `{"success":true,"message":"Session messages cleared successfully"}`
-
-```bash
-curl -X DELETE $BASE/api/v1/sessions/s-1/messages -H "Authorization: Bearer $TOKEN"
-```
+用户没有删除会话或消息的权限。`DELETE /api/v1/sessions/:id`、`DELETE /api/v1/sessions/batch`（含清除全部）、`DELETE /api/v1/sessions/:id/messages` 均返回 403。请使用归档整理网页会话。
 
 ### POST /api/v1/sessions/:session_id/generate_title
 
@@ -168,28 +164,7 @@ curl -X POST $BASE/api/v1/sessions/s-1/fork -H "Authorization: Bearer $TOKEN" \
 
 ### POST /api/v1/sessions/:session_id/rewind
 
-用途：把当前会话原地回退到某条消息。只有会话归属人可以回退。Handler: `internal/handler/session/rewind.go`
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `message_id` | string | 是 | 回退点。用户消息：删除它本身及之后的消息；助手消息：保留这条回答，删除之后的消息 |
-
-被删除消息的生成文件、追问建议和聊天历史索引会一并清理。会话绑定沙箱时，系统同时把 `/workspace` 重置到保留历史中最后一轮的检查点；工作区重置失败时整个操作失败，消息不会被删除。
-
-响应：200 `{"success":true,"data":{"deleted_messages":N,"workspace_reset":true,"reason":""}}`。`workspace_reset` 为 false 时，`reason` 说明只回退了对话的原因：`NO_SANDBOX`（会话未绑定沙箱）或 `NO_CHECKPOINT`（保留的历史没有检查点）。
-
-| 状态码 | `code` | 含义 |
-| --- | --- | --- |
-| 409 | `REWIND_SOURCE_BUSY` | 会话正在生成，或回退点是未完成的回答 |
-| 409 | `REWIND_NO_CHECKPOINT` | 沙箱仍在，但保留的历史找不到可用检查点；为避免文件领先于对话而拒绝 |
-| 409 | `REWIND_SANDBOX_REPLACED` | 检查点属于已更换的旧沙箱 |
-| 404 | — | 会话或消息不存在 |
-| 500 | — | 工作区重置失败，可重试 |
-
-```bash
-curl -X POST $BASE/api/v1/sessions/s-1/rewind -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"message_id":"m-3"}'
-```
+此操作会截断会话历史，对外已禁用（403）。如需从历史消息继续另一个话题，可以使用分叉，保留原会话。
 
 ### 向运行中的回答追加消息（steer） {#steer}
 
@@ -523,9 +498,7 @@ curl "$BASE/api/v1/messages/s-1/load?limit=20" -H "X-API-Key: $API_KEY"
 
 ### DELETE /api/v1/messages/:session_id/:id
 
-用途：删除单条消息。权限：Viewer+（handler 校验会话归属）；API key `chat`/full。
-
-响应：200 `{"success":true,"message":"Message deleted successfully"}`
+对外已禁用（403）；不会删除会话中的消息。
 
 ```bash
 curl -X DELETE $BASE/api/v1/messages/s-1/m-1 -H "Authorization: Bearer $TOKEN"

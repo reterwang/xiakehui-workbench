@@ -953,6 +953,56 @@ definitions:
       updated_at:
         type: string
     type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveRequest:
+    properties:
+      archived:
+        type: boolean
+    required:
+    - archived
+    type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveState:
+    properties:
+      archived_at:
+        type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sessionFolderMoveRequest:
+    properties:
+      folder_id:
+        maxLength: 36
+        type: string
+    required:
+    - folder_id
+    type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sessionFolderNameRequest:
+    properties:
+      name:
+        type: string
+    required:
+    - name
+    type: object
+  ? github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-array_github_com_Tencent_WeKnora_internal_types_SessionFolder
+  : properties:
+      data:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SessionFolder'
+        type: array
+      success:
+        type: boolean
+    type: object
+  ? github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_handler_session_sessionArchiveState
+  : properties:
+      data:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveState'
+      success:
+        type: boolean
+    type: object
+  ? github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionFolder
+  : properties:
+      data:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SessionFolder'
+      success:
+        type: boolean
+    type: object
   github_com_Tencent_WeKnora_internal_im.IMChannel:
     properties:
       agent_id:
@@ -7994,6 +8044,8 @@ definitions:
     type: object
   github_com_Tencent_WeKnora_internal_types.Session:
     properties:
+      archived_at:
+        type: string
       created_at:
         type: string
         x-agent: true
@@ -8002,6 +8054,8 @@ definitions:
         $ref: '#/definitions/gorm.DeletedAt'
       description:
         description: Description
+        type: string
+      folder_id:
         type: string
       forked_from_message_id:
         description: |-
@@ -8098,6 +8152,13 @@ definitions:
           external-user principals, and embed visitor principals all use this column.
         type: string
     type: object
+  github_com_Tencent_WeKnora_internal_types.SessionFolder:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_types.SessionLastRequestState:
     properties:
       agent_enabled:
@@ -8139,6 +8200,8 @@ definitions:
     type: object
   github_com_Tencent_WeKnora_internal_types.SessionListItem:
     properties:
+      archived_at:
+        type: string
       created_at:
         type: string
         x-agent: true
@@ -8147,6 +8210,8 @@ definitions:
         $ref: '#/definitions/gorm.DeletedAt'
       description:
         description: Description
+        type: string
+      folder_id:
         type: string
       forked_from_message_id:
         description: |-
@@ -8202,6 +8267,8 @@ definitions:
           that reopening the session can restore the original request context to
           the chat UI. Stored in the legacy sessions.agent_config JSONB column to
           avoid a new migration; the shape used today is `SessionLastRequestState`.
+      match_excerpt:
+        type: string
       owner_auth_source:
         description: |-
           OwnerAuthSource records, server-side, how UserID was authenticated when
@@ -14546,17 +14613,6 @@ definitions:
         description: '"kb", "file", "tag", "mcp", "skill"'
         type: string
     type: object
-  internal_handler_session.RewindSessionRequest:
-    properties:
-      message_id:
-        description: |-
-          MessageID is the message to rewind to. A user message deletes itself and
-          everything after (the client prefills that question). An assistant
-          message keeps itself and deletes everything after.
-        type: string
-    required:
-    - message_id
-    type: object
   internal_handler_session.SearchKnowledgeRequest:
     properties:
       disable_keywords_match:
@@ -14668,15 +14724,6 @@ definitions:
       total:
         type: integer
         x-agent: true
-    type: object
-  internal_handler_session.batchDeleteRequest:
-    properties:
-      delete_all:
-        type: boolean
-      ids:
-        items:
-          type: string
-        type: array
     type: object
   internal_handler_session.sessionListResponse:
     properties:
@@ -23932,7 +23979,7 @@ paths:
     delete:
       consumes:
       - application/json
-      description: 从会话中删除指定消息
+      description: 对外接口禁止删除会话中的消息。
       parameters:
       - description: 会话ID
         in: path
@@ -23947,18 +23994,14 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: 删除成功
-          schema:
-            $ref: '#/definitions/internal_handler.MessageResponse'
-        "500":
-          description: 服务器错误
+        "403":
+          description: 禁止删除消息
           schema:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - Bearer: []
       - ApiKeyAuth: []
-      summary: 删除消息
+      summary: 删除消息（已禁用）
       tags:
       - 消息
   /messages/{session_id}/load:
@@ -26256,6 +26299,131 @@ paths:
       summary: Release a shared user sandbox
       tags:
       - SandboxConfig
+  /session-folders:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-array_github_com_Tencent_WeKnora_internal_types_SessionFolder'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 列出当前空间的个人会话文件夹
+      tags:
+      - 会话
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 文件夹名称
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionFolderNameRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionFolder'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 新建个人会话文件夹
+      tags:
+      - 会话
+  /session-folders/{id}:
+    delete:
+      parameters:
+      - description: 文件夹 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 删除个人会话文件夹；保留其中的会话并移回未分类
+      tags:
+      - 会话
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 文件夹 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 文件夹名称
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionFolderNameRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 重命名个人会话文件夹
+      tags:
+      - 会话
   /sessions:
     get:
       consumes:
@@ -26298,6 +26466,18 @@ paths:
         in: query
         name: agent_id
         type: string
+      - description: 仅列出已归档的网页会话；默认只列出未归档会话
+        in: query
+        name: archived
+        type: boolean
+      - description: 网页会话的文件夹 ID；unfiled 表示未分类，省略表示所有文件夹
+        in: query
+        name: folder_id
+        type: string
+      - description: 网页会话的关键字同时匹配消息正文；标题命中优先
+        in: query
+        name: search_messages
+        type: boolean
       produces:
       - application/json
       responses:
@@ -26356,7 +26536,7 @@ paths:
     delete:
       consumes:
       - application/json
-      description: 删除指定的会话
+      description: 对外接口始终拒绝删除；网页会话可使用归档。
       parameters:
       - description: 会话ID
         in: path
@@ -26366,19 +26546,14 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: 删除成功
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: 会话不存在
+        "403":
+          description: 禁止删除会话
           schema:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - Bearer: []
       - ApiKeyAuth: []
-      summary: 删除会话
+      summary: 删除会话（已禁用）
       tags:
       - 会话
     get:
@@ -26443,11 +26618,92 @@ paths:
       summary: 更新会话
       tags:
       - 会话
+  /sessions/{id}/archive:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 会话 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 归档状态
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_handler_session_sessionArchiveState'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 设置网页会话的归档状态
+      tags:
+      - 会话
+  /sessions/{id}/folder:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 会话 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 目标文件夹
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionFolderMoveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 移动网页会话；空字符串表示未分类
+      tags:
+      - 会话
   /sessions/{id}/messages:
     delete:
       consumes:
       - application/json
-      description: 删除会话中的所有消息，同时清除 LLM 上下文和聊天历史知识库条目。会话本身保留。
+      description: 对外接口禁止清空会话消息。
       parameters:
       - description: 会话ID
         in: path
@@ -26457,23 +26713,14 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: 清空成功
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: 请求参数错误
-          schema:
-            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
-        "404":
-          description: 会话不存在
+        "403":
+          description: 禁止清空会话消息
           schema:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - Bearer: []
       - ApiKeyAuth: []
-      summary: 清空会话消息
+      summary: 清空会话消息（已禁用）
       tags:
       - 会话
   /sessions/{id}/pin:
@@ -26794,47 +27041,24 @@ paths:
     post:
       consumes:
       - application/json
-      description: 回滚当前会话到指定用户或助手消息：删除其后消息，可到达时 git reset 工作区。
+      description: 回滚会截断会话历史，对外接口不再提供该操作。
       parameters:
       - description: 会话 ID
         in: path
         name: session_id
         required: true
         type: string
-      - description: 回滚请求
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/internal_handler_session.RewindSessionRequest'
       produces:
       - application/json
       responses:
-        "200":
-          description: 回滚结果
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: 请求参数错误 / 回滚点角色不支持
-          schema:
-            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
-        "404":
-          description: 会话或消息不存在
-          schema:
-            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
-        "409":
-          description: 会话正在生成中 / 无检查点 / 沙箱已更换
-          schema:
-            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
-        "500":
-          description: 工作区回滚失败
+        "403":
+          description: 禁止回滚会话
           schema:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - Bearer: []
       - ApiKeyAuth: []
-      summary: 回滚会话
+      summary: 回滚会话（已禁用）
       tags:
       - 会话
   /sessions/{session_id}/steer:
@@ -27020,30 +27244,18 @@ paths:
     delete:
       consumes:
       - application/json
-      description: 根据ID列表批量删除对话会话，或设置 delete_all=true 删除当前空间的所有会话
-      parameters:
-      - description: 批量删除请求
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/internal_handler_session.batchDeleteRequest'
+      description: 对外接口禁止批量删除会话，包括 delete_all=true。
       produces:
       - application/json
       responses:
-        "200":
-          description: 删除结果
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: 请求参数错误
+        "403":
+          description: 禁止删除会话
           schema:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - Bearer: []
       - ApiKeyAuth: []
-      summary: 批量删除会话
+      summary: 批量删除会话（已禁用）
       tags:
       - 会话
   /sessions/continue-stream/{session_id}:

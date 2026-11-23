@@ -20,9 +20,7 @@
                     :user-query="userQuery" :rag-mode="true" :follow-up-loading="followUpLoading"
                     :embedded-mode="embeddedMode" defer-tool-approvals
                     :can-fork="canFork"
-                    :can-rewind="canRewind"
                     @fork="emit('fork', $event)"
-                    @rewind="emit('rewind', $event)"
                     @render-complete-change="emit('render-complete-change', $event)" />
             </div>
             <template v-else>
@@ -37,9 +35,7 @@
                     v-if="session.isAgentMode" :follow-up-loading="followUpLoading"
                     :embedded-mode="embeddedMode" defer-tool-approvals
                     :can-fork="canFork"
-                    :can-rewind="canRewind"
                     @fork="emit('fork', $event)"
-                    @rewind="emit('rewind', $event)"
                     @render-complete-change="emit('render-complete-change', $event)" />
             </template>
             <deepThink :deepSession="session" v-if="session.showThink && !session.isAgentMode"></deepThink>
@@ -60,26 +56,6 @@
                         <ChatActionIcon name="git-branch" />
                     </t-button>
                 </t-tooltip>
-                <t-popconfirm
-                    v-if="canRewind"
-                    :confirm-btn="{ content: t('chat.rewind.confirmButton'), theme: 'danger', size: 'small' }"
-                    :cancel-btn="{ content: t('chat.rewind.cancelButton'), size: 'small' }"
-                    theme="warning"
-                    placement="top"
-                    :show-arrow="false"
-                    overlay-class-name="wk-popover chat-rewind-popconfirm"
-                    @confirm="emitRewind"
-                >
-                    <template #content>
-                        <div class="chat-rewind-confirm__title">{{ t('chat.rewind.confirmTitle') }}</div>
-                        <div class="chat-rewind-confirm__body">{{ t('chat.rewind.confirmBody') }}</div>
-                    </template>
-                    <t-tooltip :content="rewindTooltip">
-                        <t-button size="small" variant="outline" shape="round" @click.stop>
-                            <ChatActionIcon name="rollback" />
-                        </t-button>
-                    </t-tooltip>
-                </t-popconfirm>
                 <AssistantActionsButton v-if="canAskAssistant" icon-only :label="askAssistantTitle"
                     :actions="answerAssistantActions" @before-open="emitAskAssistant" />
                 <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer"
@@ -211,7 +187,7 @@ const mentionTagIcon = (item) => {
     return 'file';
 };
 
-const emit = defineEmits(['scroll-bottom', 'render-complete-change', 'fork', 'rewind', 'ask-assistant'])
+const emit = defineEmits(['scroll-bottom', 'render-complete-change', 'fork', 'ask-assistant'])
 const { t } = useI18n()
 const uiStore = useUIStore();
 let parentMd = ref()
@@ -253,10 +229,6 @@ const props = defineProps({
         type: Boolean,
         default: false
     },
-    canRewind: {
-        type: Boolean,
-        default: false
-    },
     canAskAssistant: {
         type: Boolean,
         default: false
@@ -269,16 +241,10 @@ const { float: citationFloat, rebind: rebindCitations, cancelClose: cancelCitati
 });
 
 const canFork = computed(() => props.canFork === true && !props.embeddedMode)
-const canRewind = computed(() => props.canRewind === true && !props.embeddedMode)
 const forkTooltip = '从这条回答继续分叉'
-const rewindTooltip = computed(() => t('chat.rewind.tooltip'))
 const emitFork = () => {
     const messageId = persistedAssistantId(props.session) || props.session?.id
     if (messageId) emit('fork', messageId)
-}
-const emitRewind = () => {
-    const messageId = persistedAssistantId(props.session) || props.session?.id
-    if (messageId) emit('rewind', messageId)
 }
 const assistant = useAssistantStore()
 const canAskAssistant = computed(() => props.canAskAssistant === true && !props.embeddedMode)
