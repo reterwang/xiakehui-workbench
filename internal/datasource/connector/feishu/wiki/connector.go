@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,9 @@ func (c *Connector) Type() string {
 func (c *Connector) Validate(ctx context.Context, config *types.DataSourceConfig) error {
 	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
 	if err != nil {
+		return err
+	}
+	if _, err := validateParentSelection(config, config.ResourceIDs); err != nil {
 		return err
 	}
 
@@ -169,13 +173,11 @@ func (c *Connector) ResolveResourceAncestors(
 // Defensive fallback path - the service prefers FetchStream when the connector
 // implements StreamingConnector.
 func (c *Connector) FetchAll(ctx context.Context, config *types.DataSourceConfig, resourceIDs []string) ([]types.FetchedItem, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, ops, err := c.syncClient(config, resourceIDs)
 	if err != nil {
 		return nil, err
 	}
-	client := core.NewClient(feishuConfig)
-	return core.FetchAllEngine(ctx, client, config, resourceIDs,
-		&wikiOps{region: c.region, parseMode: feishuConfig.ParseMode})
+	return core.FetchAllEngine(ctx, client, config, resourceIDs, ops)
 }
 
 // FetchIncremental performs an incremental sync by comparing node edit times
@@ -184,12 +186,10 @@ func (c *Connector) FetchAll(ctx context.Context, config *types.DataSourceConfig
 // failure-doesn't-advance-cursor semantics apply here too (previously this path
 // advanced the cursor before fetching, a latent #2136 bug).
 func (c *Connector) FetchIncremental(ctx context.Context, config *types.DataSourceConfig, cursor *types.SyncCursor) ([]types.FetchedItem, *types.SyncCursor, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, ops, err := c.syncClient(config, config.ResourceIDs)
 	if err != nil {
 		return nil, nil, err
 	}
-	client := core.NewClient(feishuConfig)
-	ops := &wikiOps{region: c.region, parseMode: feishuConfig.ParseMode}
 	if len(config.ResourceIDs) == 0 {
 		return nil, nil, errors.New(ops.EmptyResourceIDsError())
 	}
@@ -208,12 +208,10 @@ func (c *Connector) FetchStream(
 	ctx context.Context, config *types.DataSourceConfig,
 	cursor *types.SyncCursor, h datasource.StreamHandler,
 ) (*types.SyncCursor, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, ops, err := c.syncClient(config, config.ResourceIDs)
 	if err != nil {
 		return nil, err
 	}
-	client := core.NewClient(feishuConfig)
-	ops := &wikiOps{region: c.region, parseMode: feishuConfig.ParseMode}
 	if len(config.ResourceIDs) == 0 {
 		return nil, errors.New(ops.EmptyResourceIDsError())
 	}
@@ -225,16 +223,26 @@ func (c *Connector) FetchFullStream(
 	ctx context.Context, config *types.DataSourceConfig,
 	cursor *types.SyncCursor, h datasource.StreamHandler,
 ) (*types.SyncCursor, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, ops, err := c.syncClient(config, config.ResourceIDs)
 	if err != nil {
 		return nil, err
 	}
-	client := core.NewClient(feishuConfig)
-	ops := &wikiOps{region: c.region, parseMode: feishuConfig.ParseMode}
 	if len(config.ResourceIDs) == 0 {
 		return nil, errors.New(ops.EmptyResourceIDsError())
 	}
 	return core.FetchFullStreamEngine(ctx, client, config, cursor, h, ops)
+}
+
+func (c *Connector) syncClient(config *types.DataSourceConfig, resourceIDs []string) (*core.Client, *wikiOps, error) {
+	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	if err != nil {
+		return nil, nil, err
+	}
+	parentLink, err := validateParentSelection(config, resourceIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return core.NewClient(feishuConfig), &wikiOps{region: c.region, parseMode: feishuConfig.ParseMode, parentLink: parentLink}, nil
 }
 
 // wikiOps adapts the wiki Connector to the generic sync engine. It carries the
@@ -246,9 +254,10 @@ func (c *Connector) FetchFullStream(
 // being synced; Fetch reads it. runSync processes one resource at a time, so
 // the mutation is race-free.
 type wikiOps struct {
-	region    core.Region
-	parseMode string
-	dirPaths  map[string]string
+	region     core.Region
+	parseMode  string
+	parentLink bool
+	dirPaths   map[string]string
 	// spacePrefixes caches spaceID → sanitized folder prefix for the run, so
 	// syncing K selected spaces costs one ListWikiSpaces paging pass total
 	// instead of one per space (failures cache "" and do not retry mid-run).
@@ -284,7 +293,11 @@ func (o *wikiOps) spaceDirPrefix(ctx context.Context, client *core.Client, space
 
 func (o *wikiOps) List(ctx context.Context, client *core.Client, resourceID string) ([]core.WikiNode, error, error) {
 	spaceID, nodeToken := parseWikiResourceID(resourceID)
-	nodes, err := client.ListWikiNodesWithShortcuts(ctx, spaceID, nodeToken)
+	list := client.ListWikiNodesWithShortcuts
+	if o.parentLink {
+		list = client.ListWikiNodesRecursiveFrom
+	}
+	nodes, err := list(ctx, spaceID, nodeToken)
 	if err != nil {
 		var partial *core.PartialWikiNodeListError
 		if !errors.As(err, &partial) {
@@ -296,10 +309,15 @@ func (o *wikiOps) List(ctx context.Context, client *core.Client, resourceID stri
 	}
 	// On a partial listing the original's descendants may be missing even
 	// when the original node itself is present. Keep the accessible shortcut.
-	if err == nil {
+	if err == nil && !o.parentLink {
 		nodes = filterShortcutSubtrees(nodes)
 	}
-	o.prepareDirPaths(nodes, o.spaceDirPrefix(ctx, client, spaceID))
+	if o.parentLink {
+		o.prepareDirPaths(nodes, "")
+		nodes = slices.DeleteFunc(nodes, func(node core.WikiNode) bool { return node.NodeToken == nodeToken })
+	} else {
+		o.prepareDirPaths(nodes, o.spaceDirPrefix(ctx, client, spaceID))
+	}
 	if err != nil {
 		return nodes, err, nil
 	}

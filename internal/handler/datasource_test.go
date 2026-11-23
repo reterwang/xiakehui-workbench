@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -14,8 +15,9 @@ import (
 
 type stubDataSourceService struct {
 	interfaces.DataSourceService
-	getSyncLogs   func(ctx context.Context, dsID string, limit int, offset int) ([]*types.SyncLog, error)
-	getDataSource func(ctx context.Context, id string) (*types.DataSource, error)
+	getSyncLogs        func(ctx context.Context, dsID string, limit int, offset int) ([]*types.SyncLog, error)
+	getDataSource      func(ctx context.Context, id string) (*types.DataSource, error)
+	validateWikiParent func(link string, source *types.DataSource, credentials map[string]interface{}) (types.Resource, error)
 }
 
 func (s *stubDataSourceService) GetSyncLogs(ctx context.Context, dsID string, limit int, offset int) ([]*types.SyncLog, error) {
@@ -30,6 +32,12 @@ func (s *stubDataSourceService) GetDataSource(ctx context.Context, id string) (*
 		return s.getDataSource(ctx, id)
 	}
 	return nil, nil
+}
+
+func (stub *stubDataSourceService) ValidateFeishuWikiParent(
+	_ context.Context, link string, source *types.DataSource, credentials map[string]interface{},
+) (types.Resource, error) {
+	return stub.validateWikiParent(link, source, credentials)
 }
 
 type stubKBServiceForDS struct {
@@ -55,7 +63,56 @@ func newDataSourceTestRouter(h *DataSourceHandler) *gin.Engine {
 		c.Next()
 	})
 	r.GET("/datasource/:id/logs", h.GetSyncLogs)
+	r.POST("/datasource/validate-feishu-wiki-parent", h.ValidateFeishuWikiParent)
 	return r
+}
+
+func TestValidateFeishuWikiParentChecksSavedSourceOwnership(t *testing.T) {
+	const parentURL = "https://example.feishu.cn/wiki/parent-node"
+	for _, tc := range []struct {
+		name       string
+		tenantID   uint64
+		payload    string
+		wantStatus int
+	}{
+		{"owned source", 7, `,"data_source_id":"wiki-source"`, http.StatusOK},
+		{"other tenant", 8, `,"data_source_id":"wiki-source"`, http.StatusForbidden},
+		{"anonymous", 0, `,"data_source_id":"wiki-source"`, http.StatusUnauthorized},
+		{"new credentials", 7, `,"credentials":{"app_id":"example"}`, http.StatusOK},
+		{"no authorization", 7, "", http.StatusBadRequest},
+		{"ambiguous authorization", 7, `,"data_source_id":"wiki-source","credentials":{"app_id":"example"}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var checked bool
+			handler := &DataSourceHandler{
+				service: &stubDataSourceService{
+					getDataSource: func(_ context.Context, id string) (*types.DataSource, error) {
+						return &types.DataSource{ID: id, KnowledgeBaseID: "private-kb", Type: types.ConnectorTypeFeishu}, nil
+					},
+					validateWikiParent: func(link string, source *types.DataSource, credentials map[string]interface{}) (types.Resource, error) {
+						checked = true
+						if link != parentURL || (source == nil) == (len(credentials) == 0) {
+							t.Errorf("expected parent URL and exactly one authorization mode")
+						}
+						return types.Resource{ExternalID: "12345:parent-node", Name: "PRD", URL: link}, nil
+					},
+				},
+				kbService: &stubKBServiceForDS{getByID: func(_ context.Context, id string) (*types.KnowledgeBase, error) {
+					return &types.KnowledgeBase{ID: id, TenantID: 7}, nil
+				}},
+			}
+			router := newDataSourceTestRouter(handler)
+			request := httptest.NewRequest(http.MethodPost, "/datasource/validate-feishu-wiki-parent",
+				strings.NewReader(`{"parent_url":"`+parentURL+`"`+tc.payload+`}`))
+			request = withDSCtx(request, tc.tenantID)
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != tc.wantStatus || checked != (tc.wantStatus == http.StatusOK) {
+				t.Errorf("status = %d, called validator = %t, want status %d: %s", response.Code, checked, tc.wantStatus, response.Body)
+			}
+		})
+	}
 }
 
 func withDSCtx(req *http.Request, tenantID uint64) *http.Request {
