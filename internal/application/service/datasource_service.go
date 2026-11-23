@@ -1405,6 +1405,30 @@ func (s *DataSourceService) ValidateCredentials(ctx context.Context, connectorTy
 	return nil
 }
 
+func (s *DataSourceService) ValidateFeishuWikiParent(
+	ctx context.Context, link string, source *types.DataSource, credentials map[string]interface{},
+) (types.Resource, error) {
+	connector, err := s.connectorRegistry.Get(types.ConnectorTypeFeishu)
+	if err != nil {
+		return types.Resource{}, err
+	}
+	resolver, ok := connector.(datasource.ParentResourceResolver)
+	if !ok {
+		return types.Resource{}, datasource.ErrInvalidConfig
+	}
+	config := &types.DataSourceConfig{Type: types.ConnectorTypeFeishu, Credentials: credentials}
+	if source != nil {
+		if source.Type != types.ConnectorTypeFeishu {
+			return types.Resource{}, datasource.ErrInvalidConfig
+		}
+		config, err = source.ParseConfig()
+		if err != nil || config == nil {
+			return types.Resource{}, datasource.ErrInvalidConfig
+		}
+	}
+	return resolver.ResolveParentResource(ctx, config, link)
+}
+
 // Helper functions
 
 func (s *DataSourceService) validateDataSourceConfig(ctx context.Context, ds *types.DataSource) error {
