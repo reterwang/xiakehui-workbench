@@ -101,6 +101,23 @@ export interface ModelConfig {
   deleted_at?: string | null;
 }
 
+export interface ModelAccountVisibility {
+  mode: 'all' | 'include' | 'exclude'
+  user_ids: string[]
+}
+
+const modelAccountVisibilityUrl = (id: string) =>
+  `/api/v1/system/admin/platform/models/${encodeURIComponent(id)}/account-visibility`
+
+export async function getModelAccountVisibility(id: string): Promise<ModelAccountVisibility> {
+  const response = await get<{ data: ModelAccountVisibility }>(modelAccountVisibilityUrl(id))
+  return response.data
+}
+
+export async function setModelAccountVisibility(id: string, rule: ModelAccountVisibility): Promise<void> {
+  await put(modelAccountVisibilityUrl(id), rule)
+}
+
 // 复制模型。只提交展示名；name 与凭证由服务端从源模型复制。
 export function copyModelConfig(id: string, displayName: string): Promise<ModelConfig> {
   return new Promise((resolve, reject) => {

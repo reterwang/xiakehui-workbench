@@ -10,14 +10,15 @@ import { pluralRules } from './pluralizationRules.ts'
 import { toolShareMessages } from './toolShare.ts'
 import { mcpToolViewerMessages } from './mcpToolViewer.ts'
 import { zloopConnectionMessages } from './zloopConnection.ts'
+import { modelAccountVisibilityMessages } from './modelAccountVisibility.ts'
 
 const messages = {
-  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh },
-  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'], zloopConnection: zloopConnectionMessages.zh },
-  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'], zloopConnection: zloopConnectionMessages.en },
-  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'], zloopConnection: zloopConnectionMessages.en },
-  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'], zloopConnection: zloopConnectionMessages.en },
-  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'], zloopConnection: zloopConnectionMessages.en }
+  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
+  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
+  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en }
 }
 
 // User's explicit past choice wins; otherwise use the deployment default.

@@ -23,9 +23,11 @@ func setAutomationModels(f *automationFixture) *automationModels {
 	models := &automationModels{models: map[string]*types.Model{
 		"one": {
 			ID: "one", TenantID: automationTenant, Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive,
+			AccountVisibility: types.ModelAccountVisibility{Mode: types.ModelAccountVisibilityAll},
 		},
 		"two": {
 			ID: "two", TenantID: automationTenant, Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive,
+			AccountVisibility: types.ModelAccountVisibility{Mode: types.ModelAccountVisibilityAll},
 		},
 	}}
 	f.svc.models = models
@@ -57,6 +59,7 @@ func TestAutomationModelOverrideRejectsUnavailableModels(t *testing.T) {
 	models := setAutomationModels(f)
 	models.models["other"] = &types.Model{
 		ID: "other", TenantID: automationTenant + 1, Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive,
+		AccountVisibility: types.ModelAccountVisibility{Mode: types.ModelAccountVisibilityAll},
 	}
 	models.models["embedding"] = &types.Model{
 		ID: "embedding", TenantID: automationTenant, Type: types.ModelTypeEmbedding, Status: types.ModelStatusActive,
@@ -65,7 +68,7 @@ func TestAutomationModelOverrideRejectsUnavailableModels(t *testing.T) {
 		ID: "inactive", TenantID: automationTenant,
 		Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusDownloading,
 	}
-	require.NoError(t, f.svc.validateModel(f.ctx, "other", automationTenant), "platform models are available across tenants")
+	require.NoError(t, f.svc.validateModel(f.ctx, "other", true), "platform models are available across tenants")
 	a := f.create(t, types.AutomationPatch{ModelID: ptr("one")})
 	for _, id := range []string{"missing", "embedding", "inactive"} {
 		_, err := f.svc.Update(f.ctx, a.ID, &types.AutomationPatch{ModelID: &id})

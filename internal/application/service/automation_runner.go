@@ -291,7 +291,7 @@ func (s *AutomationService) runOnce(ctx context.Context, run *types.AutomationRu
 			return failed("could not record the run: " + err.Error())
 		}
 	}
-	if err := s.validateModel(ctx, modelID, a.TenantID); err != nil {
+	if err := s.validateModel(ctx, modelID, false); err != nil {
 		return failed(err.Error())
 	}
 	if modelID != "" {

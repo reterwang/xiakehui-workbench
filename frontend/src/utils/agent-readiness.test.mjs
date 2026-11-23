@@ -30,6 +30,13 @@ test('rejects a configured chat model that no longer exists', () => {
   ), false)
 })
 
+test('a filtered model catalog cannot invalidate saved chat and rerank bindings', () => {
+  const config = { model_id: 'hidden-chat', rerank_model_id: 'hidden-rerank' }
+  const options = { isAgentMode: true, isSharedAgent: false, catalogIsFiltered: true }
+  assert.deepEqual(getAgentNotReadyReasonKeys(config, [], options), [])
+  assert.deepEqual(getAgentNotReadyReasonKeys({}, [], options), ['summary_model', 'rerank_model'])
+})
+
 test('requires rerank when search_knowledge has a knowledge-base scope', () => {
   assert.equal(agentRequiresRerankModel({
     kb_selection_mode: 'all',

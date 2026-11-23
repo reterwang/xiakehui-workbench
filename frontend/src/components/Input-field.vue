@@ -1311,6 +1311,7 @@ const selectedModelDisplayName = computed(() => {
   const isSharedAgent = !!settingsStore.selectedAgentSourceTenantId;
   const modelFromAgent = agentModelId.value && agentModelId.value === selectedModelId.value;
   if (isSharedAgent && modelFromAgent) return t('input.sharedAgentModelLabel');
+  if (!mentionAuth.isSystemAdmin && modelFromAgent) return t('modelAccountVisibility.boundModel');
   return t('input.notConfigured');
 });
 
@@ -2785,6 +2786,7 @@ const collectAgentNotReadyReasons = (
   const keys = getAgentNotReadyReasonKeys(agent.config, allModels.value, {
     isAgentMode,
     isSharedAgent,
+    catalogIsFiltered: !mentionAuth.isSystemAdmin,
   });
   return {
     keys,

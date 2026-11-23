@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
@@ -1775,6 +1776,12 @@ func (h *TenantHandler) updateTenantRetrievalConfigInternal(c *gin.Context) {
 		return
 	}
 
+	if tenant.RetrievalConfig == nil || cfg.RerankModelID != tenant.RetrievalConfig.RerankModelID {
+		if err := service.ValidateModelSelection(ctx, h.modelService, cfg.RerankModelID); err != nil {
+			_ = c.Error(err)
+			return
+		}
+	}
 	tenant.RetrievalConfig = &cfg
 	updatedTenant, err := h.service.UpdateTenant(ctx, tenant)
 	if err != nil {
@@ -1871,6 +1878,18 @@ func (h *TenantHandler) updateTenantMemoryConfigInternal(c *gin.Context) {
 		return
 	}
 
+	previous := tenant.MemoryConfig
+	if previous == nil {
+		previous = &types.MemoryConfig{}
+	}
+	for _, selection := range [][2]string{{cfg.EmbeddingModelID, previous.EmbeddingModelID}, {cfg.ExtractModelID, previous.ExtractModelID}} {
+		if selection[0] != selection[1] {
+			if err := service.ValidateModelSelection(ctx, h.modelService, selection[0]); err != nil {
+				_ = c.Error(err)
+				return
+			}
+		}
+	}
 	tenant.MemoryConfig = &cfg
 	updatedTenant, err := h.service.UpdateTenant(ctx, tenant)
 	if err != nil {

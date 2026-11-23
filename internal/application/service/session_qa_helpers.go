@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -179,9 +180,12 @@ func (s *sessionService) resolveChatModelID(
 	}
 
 	summaryModelID = strings.TrimSpace(summaryModelID)
-	if summaryModelID != "" {
+	if summaryModelID != "" && summaryModelID != configuredAgentModelID {
 		if model, err := s.modelService.GetModelByID(ctx, summaryModelID); err == nil && model != nil &&
 			model.Type == types.ModelTypeKnowledgeQA {
+			if !model.AccountVisibility.Allows(ctx) {
+				return "", 0, apperrors.NewBadRequestError("所选对话模型不可用")
+			}
 			logger.Infof(ctx, "Using request's summary model override: %s", summaryModelID)
 			return summaryModelID, tenantID, nil
 		}

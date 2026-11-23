@@ -85,3 +85,28 @@ func TestPlatformModelsScheduledReferenceBlocksDeletion(t *testing.T) {
 	require.True(t, usage.InUse())
 	require.Error(t, NewModelRepository(db).Delete(context.Background(), 1, "chat"))
 }
+
+func TestModelAccountVisibilityRetainsOnlyExistingBindings(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.Model{}, &types.PlatformModelDefaults{}, &types.CustomAgent{}))
+	require.NoError(t, db.Create(&types.PlatformModelDefaults{ID: 1, Prepared: true}).Error)
+	m := types.Model{ID: "chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive,
+		AccountVisibility: types.ModelAccountVisibility{Mode: types.ModelAccountVisibilityAll}}
+	require.NoError(t, db.Create(&m).Error)
+	ctx := types.WithPrincipal(context.Background(), types.Principal{Type: types.PrincipalWebUser, ID: "alice"})
+	agents := NewCustomAgentRepository(db)
+	agent := &types.CustomAgent{ID: "agent", TenantID: 2, Name: "Test agent", Config: types.CustomAgentConfig{ModelID: "chat"}}
+	require.NoError(t, agents.CreateAgent(ctx, agent))
+	require.NoError(t, db.Model(&m).Update("account_visibility", types.ModelAccountVisibility{
+		Mode: types.ModelAccountVisibilityInclude,
+	}).Error)
+	agent.Description = "Keep the stored model"
+	require.NoError(t, agents.UpdateAgent(ctx, agent))
+	agent.Config.VLMModelID = "chat"
+	require.ErrorContains(t, agents.UpdateAgent(ctx, agent), "未向当前账号开放")
+	stored, err := agents.GetAgentByID(ctx, agent.ID, agent.TenantID)
+	require.NoError(t, err)
+	require.Equal(t, "chat", stored.Config.ModelID)
+	require.Empty(t, stored.Config.VLMModelID)
+}

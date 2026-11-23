@@ -169,6 +169,9 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		folderPath = types.NormalizeKnowledgeFolderPath(safeFolderPath)
 	}
 
+	if err := s.validateProcessModelSelections(ctx, nil, processOverrides); err != nil {
+		return nil, err
+	}
 	eff, err := resolveFileImportProcessConfig(ctx, kb, getFileType(safeFilename), processOverrides, enableMultimodel)
 	if err != nil {
 		return nil, err
@@ -428,6 +431,9 @@ func (s *knowledgeService) createKnowledgeFromURL(ctx context.Context,
 
 	// Save knowledge record
 	logger.Infof(ctx, "Saving knowledge record to database, ID: %s", knowledge.ID)
+	if err := s.validateProcessModelSelections(ctx, nil, processOverrides); err != nil {
+		return nil, err
+	}
 	eff, err := ApplyKnowledgeProcessOverrides(ctx, kb, knowledge, processOverrides, []string{"html"}, enableMultimodel)
 	if err != nil {
 		return nil, err
@@ -668,6 +674,9 @@ func (s *knowledgeService) createKnowledgeFromFileURLWithReplacement(
 		knowledge.Title = displayName
 	}
 
+	if err := s.validateProcessModelSelections(ctx, nil, processOverrides); err != nil {
+		return nil, err
+	}
 	eff, err := resolveFileImportProcessConfig(ctx, kb, fileType, processOverrides, enableMultimodel)
 	if err != nil {
 		return nil, err
@@ -845,6 +854,9 @@ func (s *knowledgeService) CreateKnowledgeFromManual(ctx context.Context,
 	}
 
 	if status == types.ManualKnowledgeStatusPublish {
+		if err := s.validateProcessModelSelections(ctx, nil, payload.ProcessConfig); err != nil {
+			return nil, err
+		}
 		if _, err := ApplyKnowledgeProcessOverrides(ctx, kb, knowledge, payload.ProcessConfig, nil, nil); err != nil {
 			return nil, err
 		}
@@ -1122,6 +1134,9 @@ func (s *knowledgeService) UpdateManualKnowledge(ctx context.Context,
 	existing.Description = ""
 	existing.ProcessedAt = nil
 
+	if err := s.validateProcessModelSelections(ctx, existing, payload.ProcessConfig); err != nil {
+		return nil, err
+	}
 	if _, err := ApplyKnowledgeProcessOverrides(ctx, kb, existing, payload.ProcessConfig, nil, nil); err != nil {
 		return nil, err
 	}

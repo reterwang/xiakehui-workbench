@@ -147,10 +147,39 @@ func (h *PlatformManagementHandler) Session(c *gin.Context) {
 }
 
 func (h *PlatformManagementHandler) Defaults(c *gin.Context) {
+	ctx := c.Request.Context()
+	db := h.db.WithContext(ctx)
 	var state types.PlatformModelDefaults
-	if err := h.db.WithContext(c.Request.Context()).First(&state, 1).Error; err != nil {
+	if err := db.First(&state, 1).Error; err != nil {
 		_ = c.Error(err)
 		return
+	}
+	if !types.IsSystemAdminFromContext(ctx) {
+		settings := &state.Settings
+		slots := []*string{&settings.ChatModelID, &settings.UtilityModelID, &settings.EmbeddingModelID,
+			&settings.RerankModelID, &settings.VLMModelID, &settings.ASRModelID}
+		var ids []string
+		for _, slot := range slots {
+			if *slot != "" {
+				ids = append(ids, *slot)
+			}
+		}
+		if len(ids) > 0 {
+			var models []*types.Model
+			if err := db.Select("id", "account_visibility").Where("id IN ?", ids).Find(&models).Error; err != nil {
+				_ = c.Error(err)
+				return
+			}
+			visible := make(map[string]bool, len(models))
+			for _, model := range types.FilterAccountVisibleModels(ctx, models) {
+				visible[model.ID] = true
+			}
+			for _, slot := range slots {
+				if !visible[*slot] {
+					*slot = ""
+				}
+			}
+		}
 	}
 	c.JSON(200, gin.H{"success": true, "data": state.Settings})
 }

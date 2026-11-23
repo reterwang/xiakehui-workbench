@@ -319,7 +319,7 @@ func applyAutomationPatch(a *types.Automation, p *types.AutomationPatch) {
 }
 
 // validate normalizes a and checks it can run; it returns its schedule.
-func (s *AutomationService) validate(ctx context.Context, a *types.Automation) (*automation.Schedule, error) {
+func (s *AutomationService) validate(ctx context.Context, a *types.Automation, previousModelID string) (*automation.Schedule, error) {
 	if a.Name == "" || len([]rune(a.Name)) > 100 {
 		return nil, badAutomation("name is required, at most 100 characters")
 	}
@@ -329,7 +329,7 @@ func (s *AutomationService) validate(ctx context.Context, a *types.Automation) (
 	if _, err := s.runnableAssistant(ctx); err != nil {
 		return nil, apperrors.NewBadRequestError(err.Error())
 	}
-	if err := s.validateModel(ctx, a.ModelID, a.TenantID); err != nil {
+	if err := s.validateModel(ctx, a.ModelID, a.ModelID != previousModelID); err != nil {
 		return nil, apperrors.NewBadRequestError(err.Error())
 	}
 	sched, err := automation.Parse(a.Trigger)
@@ -393,7 +393,7 @@ func (s *AutomationService) runnableAssistant(ctx context.Context) (*types.Custo
 	return assistant, nil
 }
 
-func (s *AutomationService) validateModel(ctx context.Context, id string, tenantID uint64) error {
+func (s *AutomationService) validateModel(ctx context.Context, id string, newSelection bool) error {
 	if id == "" {
 		return nil
 	}
@@ -402,7 +402,8 @@ func (s *AutomationService) validateModel(ctx context.Context, id string, tenant
 	}
 	model, err := s.models.GetModelByID(ctx, id)
 	if err != nil || model == nil || model.DeletedAt.Valid ||
-		model.Type != types.ModelTypeKnowledgeQA || model.Status != types.ModelStatusActive {
+		model.Type != types.ModelTypeKnowledgeQA || model.Status != types.ModelStatusActive ||
+		(newSelection && !model.AccountVisibility.Allows(ctx)) {
 		return errors.New("the selected chat model is unavailable in this workspace")
 	}
 	return nil
@@ -428,7 +429,7 @@ func (s *AutomationService) Create(ctx context.Context, p *types.AutomationPatch
 	if p.Enabled != nil {
 		a.Enabled = *p.Enabled
 	}
-	sched, err := s.validate(ctx, a)
+	sched, err := s.validate(ctx, a, "")
 	if err != nil {
 		return nil, err
 	}
@@ -472,12 +473,13 @@ func (s *AutomationService) Update(
 		return nil, err
 	}
 	before := a.Trigger
+	previousModelID := a.ModelID
 	applyAutomationPatch(a, p)
 	enable := p.Enabled != nil && *p.Enabled && !a.Enabled
 	if p.Enabled != nil {
 		a.Enabled = *p.Enabled
 	}
-	sched, err := s.validate(ctx, a)
+	sched, err := s.validate(ctx, a, previousModelID)
 	if err != nil {
 		return nil, err
 	}

@@ -50,6 +50,8 @@
 
     <t-form :inert="saving || undefined" ref="formRef" :data="formData" :rules="rules" layout="vertical">
 
+      <slot name="account-visibility" />
+
       <section v-if="!isEdit" class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ $t('model.editor.sectionType') }}</h4>
         <div class="model-type-options" role="radiogroup" :aria-label="$t('model.editor.typeLabel')">

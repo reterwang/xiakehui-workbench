@@ -93,6 +93,14 @@ func (s *stubModelService) GetModelByID(_ context.Context, id string) (*types.Mo
 	return s.modelsByID[id], nil
 }
 
+func (s *stubModelService) GetVisibleModelByID(ctx context.Context, id string) (*types.Model, error) {
+	model, err := s.GetModelByID(ctx, id)
+	if err == nil && (model == nil || !model.AccountVisibility.Allows(ctx)) {
+		return nil, ErrModelNotFound
+	}
+	return model, err
+}
+
 func (s *stubModelService) ListModels(context.Context) ([]*types.Model, error) {
 	return s.availableModels, nil
 }

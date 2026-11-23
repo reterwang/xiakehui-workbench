@@ -214,7 +214,8 @@ const DefaultBuiltinModelTenantID uint64 = 10000
 
 // Model represents the AI model
 type Model struct {
-	Enabled bool `json:"enabled" yaml:"enabled" gorm:"not null;default:true"`
+	Enabled           bool                   `json:"enabled" yaml:"enabled" gorm:"not null;default:true"`
+	AccountVisibility ModelAccountVisibility `json:"-" yaml:"-" gorm:"type:jsonb;not null"`
 	// Unique identifier of the model. The actual DB schema width is
 	// varchar(64) on both PostgreSQL and SQLite (see ModelIDMaxLen);
 	// GORM's struct tag is documented to match so AutoMigrate paths

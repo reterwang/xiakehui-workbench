@@ -212,6 +212,41 @@ func ValidateProcessOverrides(
 	return validateEffectiveProcessOverrides(ResolveProcessConfig(kb, overrides), fileTypes)
 }
 
+func processOverrideModelIDs(overrides *types.KnowledgeProcessOverrides) [3]string {
+	var ids [3]string
+	if overrides != nil {
+		if overrides.VLMConfig != nil {
+			ids[0] = overrides.VLMConfig.ModelID
+		}
+		if overrides.ASRConfig != nil {
+			ids[1] = overrides.ASRConfig.ModelID
+		}
+		if overrides.QuestionGenerationConfig != nil {
+			ids[2] = overrides.QuestionGenerationConfig.ModelID
+		}
+	}
+	return ids
+}
+
+func (s *knowledgeService) validateProcessModelSelections(ctx context.Context, knowledge *types.Knowledge, overrides *types.KnowledgeProcessOverrides) error {
+	if overrides == nil {
+		return nil
+	}
+	previous, err := knowledge.ProcessOverrides()
+	if err != nil {
+		return err
+	}
+	oldIDs := processOverrideModelIDs(previous)
+	for slot, id := range processOverrideModelIDs(overrides) {
+		if id != oldIDs[slot] {
+			if err := ValidateModelSelection(ctx, s.modelService, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Validate the final config, including the legacy enableMultimodel argument
 // applied by upload and reparse callers, before persisting or enqueueing it.
 func validateEffectiveProcessOverrides(eff types.EffectiveProcessConfig, fileTypes []string) error {

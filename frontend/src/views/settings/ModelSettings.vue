@@ -13,8 +13,8 @@
                 <p class="builtin-hint-label">{{ $t('modelSettings.builtinModels.title') }}</p>
                 <p class="builtin-hint-text">
                   {{ $t(authStore.isSystemAdmin
-                    ? 'modelSettings.builtinModels.descriptionAdmin'
-                    : 'modelSettings.builtinModels.description') }}
+                    ? 'modelAccountVisibility.builtinAdmin'
+                    : 'modelAccountVisibility.builtin') }}
                 </p>
                 <a class="doc-link" :href="docsUrl('models')" target="_blank"
                   rel="noopener noreferrer">
@@ -141,7 +141,7 @@
               </div>
               <div v-if="authStore.isSystemAdmin" class="model-availability">
                 <t-switch :value="model.enabled !== false" size="small" @change="(value: any) => setEnabled(model, Boolean(value))" />
-                <span>{{ model.enabled === false ? '已停用（保留已有引用）' : '已向所有空间开放' }}</span>
+                <span>{{ model.enabled === false ? '已停用（保留已有引用）' : $t('modelAccountVisibility.enabled') }}</span>
               </div>
               <p class="model-card__subtitle">
                 <span class="model-card__vendor">
@@ -307,7 +307,19 @@
 
     <!-- 模型编辑器抽屉 -->
     <ModelEditorDialog v-model:visible="showDialog" :model-type="currentModelType" :model-data="editingModel"
-      :draft="modelDraft" :save-model="handleModelSave" />
+      :draft="modelDraft" :save-model="handleModelSave">
+      <template v-if="authStore.isSystemAdmin" #account-visibility>
+        <section class="setting-drawer__section">
+          <h4 class="setting-drawer__section-title">{{ $t('modelAccountVisibility.title') }}</h4>
+          <t-button v-if="editingModel?.id" type="button" variant="outline" @click="showAccountVisibility = true">
+            {{ $t('modelAccountVisibility.configure') }}
+          </t-button>
+          <p v-else>{{ $t('modelAccountVisibility.createHint') }}</p>
+        </section>
+      </template>
+    </ModelEditorDialog>
+    <ModelAccountVisibilityDialog v-if="authStore.isSystemAdmin && showDialog && editingModel?.id"
+      v-model:visible="showAccountVisibility" :model-id="editingModel.id" />
     <ModelDebugDrawer v-model:visible="showDebugDrawer" :models="allModels" />
 
   </div>
@@ -325,6 +337,7 @@ import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import { useAssistantStore, type AssistantModelDraft } from '@/stores/assistant'
 import ModelEditorDialog from '@/components/ModelEditorDialog.vue'
 import ModelDebugDrawer from '@/components/ModelDebugDrawer.vue'
+import ModelAccountVisibilityDialog from './ModelAccountVisibilityDialog.vue'
 import {
   listModels,
   createModel,
@@ -368,6 +381,8 @@ type ModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr'
 type FilterType = 'all' | ModelType
 
 const showDialog = ref(false)
+const showAccountVisibility = ref(false)
+watch(showDialog, visible => { if (!visible) showAccountVisibility.value = false })
 const showDebugDrawer = ref(false)
 const showUsageDialog = ref(false)
 const usageConflict = ref<ModelUsageDetails | null>(null)

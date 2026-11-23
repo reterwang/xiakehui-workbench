@@ -230,7 +230,7 @@ func (h *ModelHandler) GetModel(c *gin.Context) {
 	}
 
 	logger.Infof(ctx, "Retrieving model, ID: %s", id)
-	model, err := h.service.GetModelByID(ctx, id)
+	model, err := h.service.GetVisibleModelByID(ctx, id)
 	if err != nil {
 		if err == service.ErrModelNotFound {
 			logger.Warnf(ctx, "Model not found, ID: %s", id)
@@ -252,7 +252,7 @@ func (h *ModelHandler) GetModel(c *gin.Context) {
 
 // ListModels godoc
 // @Summary      获取模型列表
-// @Description  获取当前空间的所有模型
+// @Description  获取当前账号可见的模型
 // @Tags         模型管理
 // @Accept       json
 // @Produce      json
@@ -261,7 +261,7 @@ func (h *ModelHandler) GetModel(c *gin.Context) {
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"model.list","risk":"read","max_items":200}
-// @x-agent-hint "Lists the workspace's models by name, type and provider. An agent's chat model must be of type KnowledgeQA. base_url is shown only to users who may manage integrations and is empty for builtin models; keys are never shown. The provider is an id for model.get_provider."
+// @x-agent-hint "Lists available models by name, type and provider. An agent's chat model must be of type KnowledgeQA. base_url is shown only to users who may manage integrations and is empty for builtin models; keys are never shown. The provider is an id for model.get_provider."
 // @Router       /models [get]
 func (h *ModelHandler) ListModels(c *gin.Context) {
 	ctx := c.Request.Context()

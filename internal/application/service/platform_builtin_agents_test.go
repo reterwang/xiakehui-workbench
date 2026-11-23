@@ -159,8 +159,8 @@ func TestPlatformBuiltinKnowledgeScopeUsesCallerAndCurrentSharing(t *testing.T) 
 
 func TestPlatformBuiltinModelIgnoresStaleClientOverride(t *testing.T) {
 	svc := &sessionService{modelService: &stubModelService{modelsByID: map[string]*types.Model{
-		"global": {ID: "global", Type: types.ModelTypeKnowledgeQA},
-		"old":    {ID: "old", Type: types.ModelTypeKnowledgeQA},
+		"global": {ID: "global", Type: types.ModelTypeKnowledgeQA, AccountVisibility: types.ModelAccountVisibility{Mode: types.ModelAccountVisibilityAll}},
+		"old":    {ID: "old", Type: types.ModelTypeKnowledgeQA, AccountVisibility: types.ModelAccountVisibility{Mode: types.ModelAccountVisibilityAll}},
 	}}}
 	req := &types.QARequest{SummaryModelID: "old", CustomAgent: &types.CustomAgent{
 		ID: types.BuiltinQuickAnswerID, Config: types.CustomAgentConfig{ModelID: "global"},

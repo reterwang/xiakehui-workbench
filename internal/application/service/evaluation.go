@@ -136,6 +136,11 @@ func (e *EvaluationService) Evaluation(ctx context.Context,
 	logger.Info(ctx, "Start evaluation")
 	logger.Infof(ctx, "Dataset ID: %s, Knowledge Base ID: %s, Chat Model ID: %s, Rerank Model ID: %s",
 		datasetID, knowledgeBaseID, chatModelID, rerankModelID)
+	for _, id := range []string{chatModelID, rerankModelID} {
+		if err := ValidateModelSelection(ctx, e.modelService, id); err != nil {
+			return nil, err
+		}
+	}
 
 	// Get tenant ID from context for multi-tenancy support
 	tenantID := types.MustTenantIDFromContext(ctx)

@@ -19,9 +19,10 @@ type ModelService interface {
 	// identifier; displayName is the caller-chosen label. Stored credentials
 	// are copied with the row. An active local model is not downloaded again.
 	CopyModel(ctx context.Context, sourceID, displayName string) (*types.Model, error)
-	// GetModelByID gets a model by ID
+	// GetModelByID resolves a stored binding; catalog reads and new selections use GetVisibleModelByID.
 	GetModelByID(ctx context.Context, id string) (*types.Model, error)
-	// ListModels lists all models
+	GetVisibleModelByID(ctx context.Context, id string) (*types.Model, error)
+	// ListModels lists models visible to the caller
 	ListModels(ctx context.Context) ([]*types.Model, error)
 	// UpdateModel updates a model
 	UpdateModel(ctx context.Context, model *types.Model) error

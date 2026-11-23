@@ -9,17 +9,17 @@ export type AgentNotReadyReasonKey = 'summary_model' | 'rerank_model' | 'allowed
  * model. Merely having some built-in/default model in the tenant must not hide
  * incomplete agent configuration.
  *
- * For shared agents the model belongs to the source tenant, so the caller can
- * require a non-empty ID but must leave existence validation to the backend.
+ * A filtered catalog cannot tell whether a saved binding is still valid.
+ * Require its ID and leave existence validation to the backend in that case.
  */
 export function agentHasConfiguredChatModel(
   config: Pick<CustomAgentConfig, 'model_id'> | undefined,
   models: Pick<ModelConfig, 'id' | 'type'>[],
-  sourceModelIsRemote = false,
+  catalogIsFiltered = false,
 ): boolean {
   const modelID = config?.model_id?.trim()
   if (!modelID) return false
-  if (sourceModelIsRemote) return true
+  if (catalogIsFiltered) return true
   return models.some(model => model.type === 'KnowledgeQA' && model.id === modelID)
 }
 
@@ -51,18 +51,19 @@ export function getAgentNotReadyReasonKeys(
     'model_id' | 'rerank_model_id' | 'kb_selection_mode' | 'allowed_tools' | 'agent_mode'
   > | undefined,
   models: Pick<ModelConfig, 'id' | 'type'>[],
-  options: { isAgentMode: boolean; isSharedAgent: boolean },
+  options: { isAgentMode: boolean; isSharedAgent: boolean; catalogIsFiltered?: boolean },
 ): AgentNotReadyReasonKey[] {
   const reasons: AgentNotReadyReasonKey[] = []
+  const catalogIsFiltered = options.isSharedAgent || options.catalogIsFiltered
 
-  if (!agentHasConfiguredChatModel(config, models, options.isSharedAgent)) {
+  if (!agentHasConfiguredChatModel(config, models, catalogIsFiltered)) {
     reasons.push('summary_model')
   }
 
   if (options.isAgentMode && agentRequiresRerankModel(config)) {
     const rerankModelID = config?.rerank_model_id?.trim()
     const rerankExists = !!rerankModelID && (
-      options.isSharedAgent
+      catalogIsFiltered
       || models.some(model => model.type === 'Rerank' && model.id === rerankModelID)
     )
     if (!rerankExists) {

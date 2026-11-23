@@ -260,6 +260,27 @@ func cloneModelParameters(params types.ModelParameters) (types.ModelParameters, 
 // GetModelByID retrieves a model by its ID
 // Returns an error if the model is not found or is in a non-active state
 func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Model, error) {
+	return s.getModelByID(ctx, id, false)
+}
+
+func (s *modelService) GetVisibleModelByID(ctx context.Context, id string) (*types.Model, error) {
+	return s.getModelByID(ctx, id, true)
+}
+
+func ValidateModelSelection(ctx context.Context, models interfaces.ModelService, id string) error {
+	if id == "" {
+		return nil
+	}
+	if models != nil {
+		model, err := models.GetVisibleModelByID(ctx, id)
+		if err == nil && model != nil && model.Enabled {
+			return nil
+		}
+	}
+	return apperrors.NewBadRequestError("所选模型不可用")
+}
+
+func (s *modelService) getModelByID(ctx context.Context, id string, checkVisibility bool) (*types.Model, error) {
 	// Check if ID is empty
 	if id == "" {
 		logger.Error(ctx, "Model ID is empty")
@@ -279,7 +300,7 @@ func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Mode
 	}
 
 	// Check if model exists
-	if model == nil {
+	if model == nil || (checkVisibility && !model.AccountVisibility.Allows(ctx)) {
 		logger.Error(ctx, "Model not found")
 		return nil, ErrModelNotFound
 	}
@@ -305,7 +326,7 @@ func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Mode
 	return nil, errors.New("abnormal model status")
 }
 
-// ListModels returns all models belonging to the tenant
+// ListModels returns the models visible to the caller.
 func (s *modelService) ListModels(ctx context.Context) ([]*types.Model, error) {
 	logger.Info(ctx, "Start listing models")
 
@@ -320,9 +341,7 @@ func (s *modelService) ListModels(ctx context.Context) ([]*types.Model, error) {
 		})
 		return nil, err
 	}
-	// GetModelByID is left alone: its result is written back by UpdateModel,
-	// and this overlay must never be persisted.
-	// Platform defaults are applied by the repository; tenant defaults are legacy snapshots.
+	models = types.FilterAccountVisibleModels(ctx, models)
 
 	logger.Infof(ctx, "Retrieved %d models successfully", len(models))
 	return models, nil

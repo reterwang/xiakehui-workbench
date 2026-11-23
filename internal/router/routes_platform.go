@@ -31,6 +31,8 @@ func RegisterPlatformManagementRoutes(r *gin.RouterGroup, p RouterParams, g *rba
 	admin.GET("/model-defaults", h.Defaults)
 	admin.PUT("/model-defaults", h.UpdateDefaults)
 	admin.PUT("/models/:id/enabled", h.SetModelEnabled)
+	admin.GET("/models/:id/account-visibility", h.ModelAccountVisibility)
+	admin.PUT("/models/:id/account-visibility", h.SetModelAccountVisibility)
 	scoped := admin.Group("/tenants/:tenant_id", h.Scope)
 	scoped.POST("/ownership-transfer", h.TransferOwnership)
 	scoped.GET("/ownership-copy/:copy_id", h.RootCopyStatus)

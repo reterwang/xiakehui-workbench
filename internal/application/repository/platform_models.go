@@ -119,30 +119,42 @@ func (r *modelRepository) GlobalUsage(ctx context.Context, id string) (types.Mod
 	return d, nil
 }
 
-// resourceModelBindings returns model ID fields recursively, including nested
-// question/synthesis/query-understanding configuration.
-func resourceModelBindings(resource any) map[string]bool {
-	b, _ := json.Marshal(resource)
-	var root any
-	_ = json.Unmarshal(b, &root)
+// newResourceModelBindings returns changed model IDs at their original fields,
+// including nested question/synthesis/query-understanding configuration.
+func newResourceModelBindings(resource, previous any) map[string]bool {
+	decode := func(value any) any {
+		data, _ := json.Marshal(value)
+		var decoded any
+		_ = json.Unmarshal(data, &decoded)
+		return decoded
+	}
 	ids := map[string]bool{}
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
+	var walk func(any, any)
+	walk = func(next, old any) {
+		switch entries := next.(type) {
 		case map[string]any:
-			for k, value := range x {
-				if s, ok := value.(string); ok && (k == "model_id" || strings.HasSuffix(k, "_model_id")) && s != "" {
-					ids[s] = true
+			oldObject, _ := old.(map[string]any)
+			for key, value := range entries {
+				oldValue := oldObject[key]
+				oldID, _ := oldValue.(string)
+				if id, ok := value.(string); ok && id != "" && id != oldID &&
+					(key == "model_id" || strings.HasSuffix(key, "_model_id")) {
+					ids[id] = true
 				}
-				walk(value)
+				walk(value, oldValue)
 			}
 		case []any:
-			for _, value := range x {
-				walk(value)
+			oldItems, _ := old.([]any)
+			for index, value := range entries {
+				var oldValue any
+				if index < len(oldItems) {
+					oldValue = oldItems[index]
+				}
+				walk(value, oldValue)
 			}
 		}
 	}
-	walk(root)
+	walk(decode(resource), decode(previous))
 	return ids
 }
 
@@ -164,6 +176,7 @@ func SaveResourceModels(db *gorm.DB, resource, previous any, save func(*gorm.DB)
 				m.Status = "disabled"
 			}
 		}
+		models = types.FilterAccountVisibleModels(tx.Statement.Context, models)
 		if previous == nil {
 			switch v := resource.(type) {
 			case *types.KnowledgeBase:
@@ -172,11 +185,7 @@ func SaveResourceModels(db *gorm.DB, resource, previous any, save func(*gorm.DB)
 				types.PinAgentModels(v, models)
 			}
 		}
-		oldIDs := resourceModelBindings(previous)
-		for id := range resourceModelBindings(resource) {
-			if oldIDs[id] {
-				continue
-			}
+		for id := range newResourceModelBindings(resource, previous) {
 			usable := false
 			for _, m := range models {
 				if m.ID == id && m.Enabled && m.Status == types.ModelStatusActive {
@@ -185,7 +194,7 @@ func SaveResourceModels(db *gorm.DB, resource, previous any, save func(*gorm.DB)
 				}
 			}
 			if !usable {
-				return apperrors.NewBadRequestError("所选模型不存在或已停用")
+				return apperrors.NewBadRequestError("所选模型不存在、已停用或未向当前账号开放")
 			}
 		}
 		return save(tx)

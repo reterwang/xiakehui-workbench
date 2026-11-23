@@ -2971,6 +2971,9 @@ func (s *knowledgeService) reparseKnowledge(
 	// to metadata so both this call's enqueue and the worker re-read the same
 	// config. nil keeps whatever was stored at upload time.
 	if processOverrides != nil {
+		if err := s.validateProcessModelSelections(ctx, existing, processOverrides); err != nil {
+			return nil, err
+		}
 		if err := ValidateProcessOverrides(ctx, kb, processOverrides, reparseFileTypes(existing)); err != nil {
 			return nil, err
 		}

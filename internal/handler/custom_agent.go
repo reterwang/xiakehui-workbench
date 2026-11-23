@@ -282,6 +282,10 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 			c.Error(errors.NewBadRequestError(err.Error()))
 			return
 		}
+		if appErr, ok := errors.IsAppError(err); ok {
+			_ = c.Error(appErr)
+			return
+		}
 		// Reached only after the typed sentinels and *errors.AppError
 		// above, so whatever lands here is a raw repository/driver error.
 		// Its text (SQLSTATE, column types) must not reach the client;
@@ -750,6 +754,10 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 		case service.ErrAgentKBScopeNotShareable:
 			_ = c.Error(errors.NewForbiddenError(err.Error()))
 		default:
+			if appErr, ok := errors.IsAppError(err); ok {
+				_ = c.Error(appErr)
+				return
+			}
 			// Reached only after the typed sentinels and *errors.AppError above, so
 			// whatever lands here is a raw repository/driver error. Its text
 			// (SQLSTATE, column names) must not reach the client; the full detail

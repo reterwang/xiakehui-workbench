@@ -3392,6 +3392,10 @@ func (s *installModelService) GetModelByID(context.Context, string) (*types.Mode
 	return nil, nil
 }
 
+func (s *installModelService) GetVisibleModelByID(ctx context.Context, id string) (*types.Model, error) {
+	return s.GetModelByID(ctx, id)
+}
+
 func (s *installModelService) ListModels(context.Context) ([]*types.Model, error) {
 	return []*types.Model{{
 		ID:        "model-1",

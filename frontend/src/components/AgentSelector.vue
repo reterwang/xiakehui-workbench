@@ -200,6 +200,7 @@ import {
 } from '@/utils/agent-readiness';
 import { formatLocalizedList } from '@/utils/format-list';
 import { useChatResourcesStore } from '@/stores/chatResources';
+import { useAuthStore } from '@/stores/auth';
 import {
   isAgentWebSearchEnabled,
   isAgentWebSearchReady,
@@ -210,6 +211,7 @@ const router = useRouter();
 const orgStore = useOrganizationStore();
 const settingsStore = useSettingsStore();
 const chatResources = useChatResourcesStore();
+const authStore = useAuthStore();
 
 const props = defineProps<{
   visible: boolean;
@@ -393,6 +395,7 @@ const getAgentNotReadyReasonKeysFor = (agent: CustomAgent, sourceTenantId?: stri
   return getAgentNotReadyReasonKeys(agent.config, modelsList.value, {
     isAgentMode,
     isSharedAgent,
+    catalogIsFiltered: !authStore.isSystemAdmin,
   });
 };
 

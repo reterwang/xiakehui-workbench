@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/application/service"
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/assets"
 	"github.com/Tencent/WeKnora/internal/config"
@@ -1824,7 +1825,7 @@ func (h *InitializationHandler) fillSecretsFromStoredModel(ctx context.Context, 
 		return
 	}
 	stored, err := h.modelService.GetModelByID(ctx, req.ModelID)
-	if err != nil || stored == nil {
+	if err != nil || stored == nil || !stored.AccountVisibility.Allows(ctx) {
 		logger.Warnf(ctx, "test-connection: stored model %s not found, leaving secrets empty: %v",
 			utils.SanitizeForLog(req.ModelID), err)
 		return
@@ -2640,6 +2641,10 @@ func (h *InitializationHandler) ExtractTextRelations(c *gin.Context) {
 	}
 
 	// 根据模型ID获取chat模型
+	if err := service.ValidateModelSelection(ctx, h.modelService, req.ModelID); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	chatModel, err := h.modelService.GetChatModel(ctx, req.ModelID)
 	if err != nil {
 		logger.Error(ctx, "获取模型失败", err)
@@ -2723,6 +2728,10 @@ func (h *InitializationHandler) FabriText(c *gin.Context) {
 		return
 	}
 
+	if err := service.ValidateModelSelection(ctx, h.modelService, req.ModelID); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	chatModel, err := h.modelService.GetChatModel(ctx, req.ModelID)
 	if err != nil {
 		logger.Error(ctx, "获取模型失败", err)

@@ -258,6 +258,31 @@ func TestResolveChatModelIDIgnoresOverrideForSharedAgents(t *testing.T) {
 	assert.Equal(t, "agent-chat", modelID)
 }
 
+func TestModelAccountVisibilityForConversationOverrides(t *testing.T) {
+	svc := &sessionService{modelService: &stubModelService{modelsByID: map[string]*types.Model{
+		"legacy": {ID: "legacy", Type: types.ModelTypeKnowledgeQA},
+		"restricted": {
+			ID: "restricted", Type: types.ModelTypeKnowledgeQA,
+			AccountVisibility: types.ModelAccountVisibility{Mode: types.ModelAccountVisibilityInclude, UserIDs: []string{"alice"}},
+		},
+	}}}
+	req := &types.QARequest{
+		CustomAgent:    &types.CustomAgent{ID: "agent", Config: types.CustomAgentConfig{ModelID: "legacy"}},
+		SummaryModelID: "restricted",
+	}
+	alice := types.WithPrincipal(context.Background(), types.Principal{Type: types.PrincipalWebUser, ID: "alice"})
+	bob := types.WithPrincipal(context.Background(), types.Principal{Type: types.PrincipalWebUser, ID: "bob"})
+	modelID, _, err := svc.resolveChatModelID(alice, req, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "restricted", modelID)
+	_, _, err = svc.resolveChatModelID(bob, req, nil, nil)
+	require.ErrorContains(t, err, "所选对话模型不可用")
+	req.CustomAgent.Config.ModelID = "restricted"
+	modelID, _, err = svc.resolveChatModelID(bob, req, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "restricted", modelID, "the already-bound model is not a new selection")
+}
+
 // Quick-answer mode follows the same rule as agent mode: the request switch
 // only opts a turn in and cannot enable search the agent turns off.
 func TestResolveWebSearchEnabled(t *testing.T) {

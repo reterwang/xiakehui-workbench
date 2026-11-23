@@ -18,6 +18,7 @@ import { writeLocaleModule } from './localeSerialize.ts'
 import { toolShareMessages } from './toolShare.ts'
 import { mcpToolViewerMessages } from './mcpToolViewer.ts'
 import { zloopConnectionMessages } from './zloopConnection.ts'
+import { modelAccountVisibilityMessages } from './modelAccountVisibility.ts'
 
 import enUS from './locales/en-US.ts'
 import jaJP from './locales/ja-JP.ts'
@@ -27,12 +28,12 @@ import zhCN from './locales/zh-CN.ts'
 import zhTW from './locales/zh-TW.ts'
 
 export const LOCALE_BUNDLES = {
-  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'], zloopConnection: zloopConnectionMessages.en },
-  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh },
-  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'], zloopConnection: zloopConnectionMessages.zh },
-  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'], zloopConnection: zloopConnectionMessages.en },
-  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'], zloopConnection: zloopConnectionMessages.en },
-  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'], zloopConnection: zloopConnectionMessages.en },
+  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
+  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
+  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
 } as const
 
 export type LocaleName = keyof typeof LOCALE_BUNDLES

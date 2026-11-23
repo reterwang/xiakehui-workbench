@@ -28,7 +28,7 @@ func resolveRerankModelID(
 ) (string, string, error) {
 	if requested != "" {
 		model, err := modelService.GetModelByID(ctx, requested)
-		if err != nil || model == nil {
+		if err != nil || model == nil || !model.AccountVisibility.Allows(ctx) {
 			return "", "", apperrors.NewBadRequestError(
 				fmt.Sprintf("rerank model %q not found or not active", requested))
 		}

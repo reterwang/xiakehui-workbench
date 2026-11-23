@@ -336,8 +336,17 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	// in. For a shared agent, or the wiki fixer moved into a shared KB's
 	// workspace, that is the owner's, where it could select any of the owner's
 	// models; it would also be stored as the message's model for follow-ups.
-	if effectiveTenantID != 0 && effectiveTenantID != c.GetUint64(types.TenantIDContextKey.String()) {
+	request.SummaryModelID = strings.TrimSpace(request.SummaryModelID)
+	if sharedAgentReadOnly || (effectiveTenantID != 0 && effectiveTenantID != c.GetUint64(types.TenantIDContextKey.String())) ||
+		(customAgent != nil && (types.IsPlatformBuiltinAgent(customAgent.ID) || customAgent.PlatformProvided ||
+			request.SummaryModelID == strings.TrimSpace(customAgent.Config.ModelID))) {
 		request.SummaryModelID = ""
+	}
+	if request.SummaryModelID != "" {
+		model, err := h.modelService.GetVisibleModelByID(ctx, request.SummaryModelID)
+		if err != nil || model == nil || model.Type != types.ModelTypeKnowledgeQA || !model.Enabled {
+			return nil, nil, errors.NewBadRequestError("所选对话模型不可用")
+		}
 	}
 
 	if request.LocalBrowserEnabled && (customAgent == nil || !customAgent.IsAgentMode()) {
