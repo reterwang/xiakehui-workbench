@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/compaction"
@@ -13,6 +15,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 )
+
+var errEmptyFinalAnswer = errors.New("the model returned no final answer")
 
 // streamFinalAnswerToEventBus streams the final answer generation through EventBus
 func (e *AgentEngine) streamFinalAnswerToEventBus(
@@ -61,9 +65,9 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 
 	var llmResult *streamLLMResult
 	var err error
-	// This phase has its own single overflow retry. The last tool results and
-	// the tool-free synthesis request differ from the preceding ReAct round.
-	for attempt := 0; attempt < 2; attempt++ {
+	var fullAnswer string
+	overflowRetried, emptyRetried := false, false
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -141,24 +145,45 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		if err == nil || attempt == 1 || !overflow {
-			break
+		if err == nil {
+			fullAnswer = strings.TrimSpace(agenttools.StripThinkBlocks(llmResult.Content))
+			if fullAnswer != "" {
+				break
+			}
+			if emptyRetried || llmResult.FinishReason == "content_filter" {
+				err = errEmptyFinalAnswer
+			} else {
+				emptyRetried = true
+				logger.Warnf(ctx, "[Agent][FinalAnswer] No answer text; retrying synthesis once")
+				runtimeNotice += "\n<runtime_event>{\"source\":\"runtime\",\"type\":\"empty_response_retry\",\"message\":" +
+					"\"The previous synthesis produced no visible answer. Continue the current task using the " +
+					"evidence already collected and write the answer in the response body now. If evidence is " +
+					"insufficient, explain what could be verified and what is missing.\"}</runtime_event>"
+			}
+		} else {
+			if overflowRetried || !overflow {
+				break
+			}
+			overflowRetried = true
+			logger.Warnf(ctx, "[Agent][FinalAnswer] Context overflow; compacting before one retry: %v", err)
+			compacted, changed := e.compactFinalAnswerContext(ctx, messages, state.CurrentRound+1,
+				runtimeNotice, compaction.ReasonOverflow)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if !changed {
+				break
+			}
+			messages = compacted
 		}
-		logger.Warnf(ctx, "[Agent][FinalAnswer] Context overflow; compacting before one retry: %v", err)
-		compacted, changed := e.compactFinalAnswerContext(ctx, messages, state.CurrentRound+1,
-			runtimeNotice, compaction.ReasonOverflow)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if !changed {
-			break // Sending the same rejected context again cannot recover.
-		}
-		messages = compacted
 		if answerStreamed {
 			_ = e.eventBus.Emit(ctx, event.Event{
 				ID: answerID, Type: event.EventAgentFinalAnswer, SessionID: sessionID,
 				Data: event.AgentFinalAnswerData{Replace: true},
 			})
+		}
+		if errors.Is(err, errEmptyFinalAnswer) {
+			break
 		}
 		answerStreamed, providerDone, terminalContent = false, false, ""
 		splitter = agenttools.NewThinkStreamSplitter()
@@ -177,8 +202,6 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 		Data: event.AgentFinalAnswerData{Content: terminalContent + tail, Done: true},
 	})
 
-	// Safety net: strip any residual <think> blocks that may have leaked through
-	fullAnswer := agenttools.StripThinkBlocks(llmResult.Content)
 	logger.Infof(ctx, "[Agent][FinalAnswer] Final answer generated: %d characters", len(fullAnswer))
 	common.PipelineInfo(ctx, "Agent", "final_answer_done", map[string]interface{}{
 		"session_id": sessionID,
@@ -263,8 +286,11 @@ func (e *AgentEngine) handleMaxIterations(
 		common.PipelineError(ctx, "Agent", "final_answer_failed", map[string]interface{}{
 			"error": err.Error(),
 		})
-		state.FinalAnswer = "Sorry, I was unable to generate a complete answer."
-		state.IsComplete = true
+		if ctx.Err() == nil {
+			state.FinalAnswer = "Sorry, I was unable to generate a complete answer."
+			state.IsComplete = true
+			state.AnswerFailed = true
+		}
 		return fmt.Errorf("failed to synthesize final answer after max iterations: %w", err)
 	}
 	state.IsComplete = true
@@ -315,8 +341,12 @@ func (e *AgentEngine) emitCompletionEvent(
 	}
 	if state.Suspended != nil {
 		data.Suspended = state.Suspended
+	} else if errors.Is(ctx.Err(), context.Canceled) && !state.IsComplete {
+		data.RunState = types.MessageRunStateStopped
+	} else if state.AnswerFailed || strings.TrimSpace(state.FinalAnswer) == "" {
+		data.RunState = types.MessageRunStateAnswerFailed
 	}
-	e.eventBus.Emit(ctx, event.Event{
+	e.eventBus.Emit(context.WithoutCancel(ctx), event.Event{
 		ID:        generateEventID("complete"),
 		Type:      event.EventAgentComplete,
 		SessionID: sessionID,

@@ -662,6 +662,7 @@ func (e *AgentEngine) finishStalledTurn(
 		answerID = response.AnswerEventID
 	}
 	if strings.TrimSpace(answer) == "" {
+		state.AnswerFailed = true
 		answer = stalledAnswerFallback
 		if truncated {
 			answer = truncatedAnswerFallback
@@ -735,7 +736,7 @@ func (e *AgentEngine) executeLoop(
 			return
 		}
 		completionEmitted = true
-		e.emitCompletionEvent(context.WithoutCancel(ctx), state, sessionID, messageID, startTime)
+		e.emitCompletionEvent(ctx, state, sessionID, messageID, startTime)
 	}
 	defer emitCompletion()
 	if e.collaboration != nil {
@@ -777,13 +778,6 @@ loop:
 		case <-ctx.Done():
 			logger.Warnf(ctx, "[Agent] Context cancelled at round %d: %v",
 				state.CurrentRound+1, ctx.Err())
-			// Try to salvage existing results
-			if totalTC := countTotalToolCalls(state.RoundSteps); totalTC > 0 {
-				logger.Infof(ctx, "[Agent] Synthesizing final answer from %d existing tool results",
-					totalTC)
-				_ = e.streamFinalAnswerToEventBus(ctx, query, state, sessionID, messages)
-				state.IsComplete = true
-			}
 			return state, ctx.Err()
 		default:
 		}
@@ -1237,6 +1231,7 @@ func (e *AgentEngine) runReActIteration(
 			})
 			state.FinalAnswer = fallback
 			state.IsComplete = true
+			state.AnswerFailed = true
 			state.RoundSteps = append(state.RoundSteps, verdict.step)
 			e.closeAnswerStream(ctx, sessionID, verdict.answerID, verdict.truncated)
 			return iterOutcomeBreak, nil

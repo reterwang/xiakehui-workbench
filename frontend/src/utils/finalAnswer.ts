@@ -98,3 +98,15 @@ export function thinkingEqualsAnswer(thinking: string, answer: string): boolean 
   if (!a || !b) return false;
   return a === b;
 }
+
+export function isAgentAnswerUnavailable(message: Record<string, unknown> | undefined): boolean {
+  if (!message?.is_completed || message.steerForked || message.isRagMode || message.persistence_error) return false;
+  if (message.run_state === 'answer_failed') return true;
+  if (message.run_state) return false;
+  if (!message.isAgentMode && !message.agent_id) return false;
+  if (normaliseForComparison(String(message.content || ''))) return false;
+  const artifacts = Array.isArray(message.artifacts) ? message.artifacts : [];
+  if (artifacts.some(artifact => artifact && !artifact.deleted_at)) return false;
+  const events = Array.isArray(message.agentEventStream) ? message.agentEventStream : [];
+  return !events.some(event => event?.type === 'stop');
+}

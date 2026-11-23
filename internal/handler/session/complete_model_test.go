@@ -51,3 +51,30 @@ func TestCompletionEventOmitsAnUnknownModel(t *testing.T) {
 
 	require.NotContains(t, last.Data, "model_id")
 }
+
+func TestFailedAnswerStateIsPersistedBeforeCompletion(t *testing.T) {
+	messages := &imageCompletionMessages{}
+	stream := &imageCompletionStream{onComplete: func() {
+		require.NotNil(t, messages.saved)
+		require.Equal(t, types.MessageRunStateAnswerFailed, messages.saved.RunState)
+	}}
+	ctx := types.WithExecutionTenant(t.Context(), 1)
+	handler := &Handler{messageService: messages, streamManager: stream}
+	message := &types.Message{ID: "m", SessionID: "s", Role: "assistant"}
+	bus := event.NewEventBus()
+	streamHandler := handler.setupStreamHandler(ctx, "s", "m", "req", 1, time.Now(), message, bus)
+	steps := []types.AgentStep{{Iteration: 0, Thought: "Checking sources"}}
+	require.NoError(t, bus.Emit(ctx, event.Event{
+		ID: "complete", Type: event.EventAgentComplete,
+		Data: event.AgentCompleteData{MessageID: "m", AgentSteps: steps, RunState: types.MessageRunStateAnswerFailed},
+	}))
+	require.Empty(t, stream.events)
+	handler.completeStreamAssistantMessage(ctx, &sseStreamContext{
+		eventBus: bus, streamHandler: streamHandler, assistantMessage: message,
+	}, "the original question", "user-message")
+	require.True(t, messages.saved.IsCompleted)
+	require.Equal(t, types.AgentSteps(steps), messages.saved.AgentSteps)
+	require.Len(t, stream.events, 1)
+	require.Equal(t, types.ResponseTypeComplete, stream.events[0].Type)
+	require.Equal(t, types.MessageRunStateAnswerFailed, stream.events[0].Data["run_state"])
+}

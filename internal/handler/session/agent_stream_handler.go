@@ -878,7 +878,7 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 		if suspended != nil {
 			h.assistantMessage.RunState = types.MessageRunStateAwaitingInput
 		} else {
-			h.assistantMessage.RunState = ""
+			h.assistantMessage.RunState = data.RunState
 			h.assistantMessage.IsCompleted = true
 		}
 		h.assistantMessage.AgentDurationMs = data.TotalDurationMs
@@ -1063,6 +1063,9 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 		"total_steps":       data.TotalSteps,
 		"total_duration_ms": data.TotalDurationMs,
 		"final_content":     h.assistantMessage.Content,
+	}
+	if h.assistantMessage.RunState != "" {
+		completeData["run_state"] = h.assistantMessage.RunState
 	}
 	// Attach the freshly-collected artifacts so the frontend can render the
 	// download button without waiting for a page refresh. We strip the

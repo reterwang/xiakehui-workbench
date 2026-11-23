@@ -181,6 +181,107 @@ func finalSynthesisInputTokens(e *AgentEngine, messages []chat.Message, opts *ch
 	)
 }
 
+func TestFinalSynthesisRetriesReasoningOnlyResponseWithExistingEvidence(t *testing.T) {
+	model := &finalSynthesisChat{}
+	engine := newTestEngine(t, model, withMaxIterations(1))
+	messages := []chat.Message{
+		{Role: "user", Content: "Explain how to list an item."},
+		{Role: "assistant", ToolCalls: []chat.ToolCall{{
+			ID: "search", Type: "function", Function: chat.FunctionCall{Name: "wiki_search", Arguments: `{}`},
+		}}},
+		{Role: "tool", ToolCallID: "search", Content: "Enter the item details and verify the price."},
+	}
+	model.synthesize = func(
+		_ context.Context, request []chat.Message, opts *chat.ChatOptions,
+	) (<-chan types.StreamResponse, error) {
+		require.Equal(t, "none", opts.ToolChoice)
+		require.Empty(t, opts.Tools)
+		require.Equal(t, messages[2].Content, request[2].Content)
+		if len(model.finals) == 1 {
+			return finalSynthesisChunks(
+				types.StreamResponse{ResponseType: types.ResponseTypeThinking, Content: "Reviewing sources"},
+				types.StreamResponse{ResponseType: types.ResponseTypeAnswer, FinishReason: "stop", Done: true},
+			), nil
+		}
+		require.Contains(t, opts.RuntimeNotice, "no visible answer")
+		return finalSynthesisChunks(types.StreamResponse{
+			ResponseType: types.ResponseTypeAnswer, Content: messages[2].Content, FinishReason: "stop", Done: true,
+		}), nil
+	}
+	var streamed string
+	var doneCount int
+	engine.eventBus.On(event.EventAgentFinalAnswer, func(_ context.Context, evt event.Event) error {
+		answer := evt.Data.(event.AgentFinalAnswerData)
+		streamed += answer.Content
+		if answer.Done {
+			doneCount++
+		}
+		return nil
+	})
+	state := &types.AgentState{CurrentRound: 1}
+	_, err := engine.executeLoop(t.Context(), state, messages[0].Content, messages, nil, "session", "message")
+	require.NoError(t, err)
+	require.Len(t, model.finals, 2)
+	require.Equal(t, messages[2].Content, state.FinalAnswer)
+	require.Equal(t, state.FinalAnswer, streamed)
+	require.Equal(t, 1, doneCount)
+}
+
+func TestFinalSynthesisExhaustsEmptyRetryWithoutPublishingAnAnswer(t *testing.T) {
+	model := &finalSynthesisChat{}
+	engine := newTestEngine(t, model, withMaxIterations(1))
+	model.synthesize = func(
+		context.Context, []chat.Message, *chat.ChatOptions,
+	) (<-chan types.StreamResponse, error) {
+		return finalSynthesisChunks(types.StreamResponse{
+			ResponseType: types.ResponseTypeAnswer, Content: "<think>Only reasoning.</think>\u3000",
+			FinishReason: "stop", Done: true,
+		}), nil
+	}
+	var answers []event.AgentFinalAnswerData
+	engine.eventBus.On(event.EventAgentFinalAnswer, func(_ context.Context, evt event.Event) error {
+		answers = append(answers, evt.Data.(event.AgentFinalAnswerData))
+		return nil
+	})
+	var completions []event.AgentCompleteData
+	engine.eventBus.On(event.EventAgentComplete, func(_ context.Context, evt event.Event) error {
+		completions = append(completions, evt.Data.(event.AgentCompleteData))
+		return nil
+	})
+	state := &types.AgentState{CurrentRound: 1}
+	_, err := engine.executeLoop(t.Context(), state, "Summarize", emptyMessages(), nil, "session", "message")
+	require.ErrorIs(t, err, errEmptyFinalAnswer)
+	require.Len(t, model.finals, 2)
+	require.Empty(t, answers)
+	require.Len(t, completions, 1)
+	require.Equal(t, types.MessageRunStateAnswerFailed, completions[0].RunState)
+}
+
+func TestFinalSynthesisCancellationDoesNotRetryOrMarkAnswerFailed(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	model := &finalSynthesisChat{}
+	engine := newTestEngine(t, model, withMaxIterations(1))
+	model.synthesize = func(
+		context.Context, []chat.Message, *chat.ChatOptions,
+	) (<-chan types.StreamResponse, error) {
+		cancel()
+		return nil, context.Canceled
+	}
+	var completions []event.AgentCompleteData
+	engine.eventBus.On(event.EventAgentComplete, func(_ context.Context, evt event.Event) error {
+		completions = append(completions, evt.Data.(event.AgentCompleteData))
+		return nil
+	})
+	state := &types.AgentState{CurrentRound: 1}
+	_, err := engine.executeLoop(ctx, state, "Summarize", emptyMessages(), nil, "session", "message")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, model.finals, 1)
+	require.Empty(t, state.FinalAnswer)
+	require.Len(t, completions, 1)
+	require.Equal(t, types.MessageRunStateStopped, completions[0].RunState)
+}
+
 func TestFinalSynthesisCompactsBeforeSendingOversizedInput(t *testing.T) {
 	model := &finalSynthesisChat{}
 	engine := newTestEngine(t, model, withMaxContextTokens(24000), withMaxCompletionTokens(2048))

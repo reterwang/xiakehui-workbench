@@ -573,10 +573,11 @@ func (s *AgentStep) GetObservations() []string {
 type AgentState struct {
 	PendingSteerMessages []string              `json:"-"`
 	PendingBackground    []BackgroundInjection `json:"-"`
-	CurrentRound         int                   `json:"current_round"`  // Current round number
-	RoundSteps           []AgentStep           `json:"round_steps"`    // All steps taken so far in the current round
-	IsComplete           bool                  `json:"is_complete"`    // Whether agent has finished
-	FinalAnswer          string                `json:"final_answer"`   // The final answer to the query
+	CurrentRound         int                   `json:"current_round"` // Current round number
+	RoundSteps           []AgentStep           `json:"round_steps"`   // All steps taken so far in the current round
+	IsComplete           bool                  `json:"is_complete"`   // Whether agent has finished
+	FinalAnswer          string                `json:"final_answer"`  // The final answer to the query
+	AnswerFailed         bool                  `json:"-"`
 	KnowledgeRefs        []*SearchResult       `json:"knowledge_refs"` // Collected knowledge references
 	TurnUsage            TokenUsage            `json:"turn_usage"`     // LLM usage accumulated across this turn
 	// Suspended is set when the run ended waiting on a user prompt.

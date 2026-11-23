@@ -105,7 +105,7 @@
                     -->
                         <div v-for="(session, index) in messagesList"
                             :key="session.id || `${session.role}-${session.created_at}-${index}`" class="msg-item-wrapper"
-                            :class="{ 'is-steer-prefix': session.steerForked, 'is-empty-segment': session.role === 'assistant' && !shouldRenderAssistantMessage(session) }">
+                            :class="{ 'is-steer-prefix': session.steerForked, 'is-empty-segment': session.role === 'assistant' && !shouldRenderAssistantMessage(session) && !isAgentAnswerUnavailable(session) }">
                             <MessageTimestamp v-if="shouldShowConversationTimestamp(messagesList, index)"
                                 :value="session.created_at" />
 
@@ -125,7 +125,7 @@
                                     @rewind="handleRewind">
                                 </usermsg>
                             </div>
-                            <div v-if="session.role == 'assistant' && shouldRenderAssistantMessage(session)"
+                            <div v-if="session.role == 'assistant' && (shouldRenderAssistantMessage(session) || isAgentAnswerUnavailable(session))"
                                 class="message-row"
                                 :data-message-id="session.id || undefined">
                                 <botmsg :content="session.content" :session="session" :session-id="session_id"
@@ -140,7 +140,16 @@
                                     @ask-assistant="handleAskAssistant"
                                     @render-complete-change="(ready) => handleAnswerRenderComplete(session, ready)">
                                 </botmsg>
-                                <FollowUpSuggestions v-if="!isAutomationSession && session.answerFullyRendered && !session.steerForked && !session.suggestionsDismissed"
+                                <div v-if="isAgentAnswerUnavailable(session)" class="chat-answer-unavailable" role="status">
+                                    <span>{{ $t('chat.agentAnswerUnavailable') }}</span>
+                                    <t-button v-if="!embeddedMode && !isAutomationSession && retrySourceAt(index)"
+                                        size="small" variant="outline" theme="default"
+                                        :disabled="composerLocked || outgoingWorkBlocksRewind"
+                                        @click="retryOriginalQuestion(index, session)">
+                                        {{ $t('chat.retryOriginalQuestion') }}
+                                    </t-button>
+                                </div>
+                                <FollowUpSuggestions v-else-if="!isAutomationSession && session.answerFullyRendered && !session.steerForked && !session.suggestionsDismissed"
                                     :suggestion-set="session.suggestionSet"
                                     :loading="session.suggestionLoading"
                                     :allow-regenerate="session.suggestionSet?.allow_regenerate"
@@ -269,6 +278,7 @@ import { useKnowledgeBaseCreationNavigation } from '@/hooks/useKnowledgeBaseCrea
 import { useChatStreamHandler, isAwaitingInput, isPromptCard } from '@/composables/useChatStreamHandler';
 import { useChatScrollFollow } from '@/composables/useChatScrollFollow';
 import { clearCitationChunkCache } from '@/utils/citationChunkCache';
+import { isAgentAnswerUnavailable } from '@/utils/finalAnswer';
 import ChatReferencesDrawer from '@/components/ChatReferencesDrawer.vue';
 import ChatAttachmentPreviewDrawer from '@/components/ChatAttachmentPreviewDrawer.vue';
 import FollowUpSuggestions from '@/components/chat/FollowUpSuggestions.vue';
@@ -884,7 +894,7 @@ const handleAnswerRenderComplete = (message, ready) => {
 };
 
 const loadFollowUpSuggestions = async (message, ensure = false, regenerate = false) => {
-    if (isAutomationSession.value) return;
+    if (isAutomationSession.value || isAgentAnswerUnavailable(message)) return;
     const messageId = resolveAssistantMessageId(message);
     const targetSessionId = session_id.value;
     if (!messageId || !targetSessionId || message.suggestionsDismissed) return;
@@ -974,6 +984,33 @@ const getUserQuery = (index) => {
     }
     return '';
 };
+
+function retrySourceAt(index) {
+    const original = messagesList[index - 1];
+    if (original?.role !== 'user') return null;
+    return original.content?.trim() || original.attachments?.length || original.images?.length ? original : null;
+}
+
+async function retryOriginalQuestion(index, message) {
+    if (props.embeddedMode || composerLocked.value || outgoingWorkBlocksRewind.value) return;
+    const original = retrySourceAt(index);
+    if (!original || !isAgentAnswerUnavailable(message)) return;
+    const text = String(original.content || '');
+    const files = original.attachments || [];
+    if (original.images?.length || files.some(file => !file.id)) {
+        inputFieldRef.value?.prefill(text);
+        inputFieldRef.value?.focusInput();
+        MessagePlugin.warning(t('chat.retryReattachFiles'));
+        return;
+    }
+    const attachments = files.map(file => ({
+        documentId: file.id,
+        name: file.file_name,
+        size: file.file_size,
+        status: 'ready',
+    }));
+    await sendMsg(text, message.model_id || '', original.mentioned_items || [], [], attachments);
+}
 
 watch([() => route.params], async (newvalue) => {
     // The host owns an embedded view's session; the route belongs to the page behind it.
@@ -2368,6 +2405,16 @@ onBeforeRouteUpdate((to, from, next) => {
         flex-direction: column;
         width: 100%;
 
+    }
+
+    .chat-answer-unavailable {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        margin-top: 8px;
+        color: var(--td-text-color-secondary);
+        font-size: 14px;
     }
 
     .botanswer_laoding_gif {

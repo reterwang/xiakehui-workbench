@@ -391,7 +391,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
 
   const shouldRenderAssistantMessage = (session: ChatMessage) => {
     if (!session?.isAgentMode) return true
-    if (!session.is_completed) return true
+    if (!session.is_completed || session.run_state === 'answer_failed') return true
     if (session.collaborationStatus?.tasks.length) return true
     const stream = session.agentEventStream
     if (Array.isArray(stream) && stream.length > 0) return true
@@ -483,6 +483,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     isFallback = false,
     agentDurationMs = 0,
     usage?: unknown,
+    wasStopped = false,
   ) => {
     const events: ChatMessage[] = []
 
@@ -586,7 +587,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       // half-written answer looks finished.
       if (agentStepsAreTruncated(agentSteps)) answerEvent.truncated = true
       events.push(answerEvent)
-    } else if (isCompleted) {
+    } else if (isCompleted && wasStopped) {
       events.push({
         type: 'stop',
         timestamp: Date.now(),
@@ -661,6 +662,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           Boolean(item.is_fallback),
           Number(item.agent_duration_ms) || 0,
           item.usage,
+          item.run_state === 'stopped',
         )
         item.agentEventStream = willContinueStream ? restoredEvents : markRaw(restoredEvents)
         item.hideContent = true
@@ -1491,6 +1493,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
         if (dataId) replaySegments.delete(dataId)
         log('[Agent] Complete event received')
         applyFinalArtifactContent(message, (dataPayload as any)?.final_content)
+        if (typeof dataPayload?.run_state === 'string') message.run_state = dataPayload.run_state
         loading.value = false
         isReplying.value = false
         message.is_completed = true
@@ -1741,8 +1744,9 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       return item.id === data.id
     })
     if (data.response_type === 'complete' && existingMessage) {
-      if (existingMessage.is_completed) return
       const metadata = data.data as ChatMessage | undefined
+      if (typeof metadata?.run_state === 'string') existingMessage.run_state = metadata.run_state
+      if (existingMessage.is_completed) return
       applyFinalArtifactContent(existingMessage, metadata?.final_content)
       if (Array.isArray(metadata?.artifacts)) existingMessage.artifacts = metadata.artifacts
       const usage = metadata?.usage || data.usage

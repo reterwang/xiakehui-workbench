@@ -1,4 +1,5 @@
 *.sh text eol=lf
+deploy/zloop-adapter/base/requirements.txt -text whitespace=cr-at-eol
 
 # Force LF on Go source + JSON golden fixtures so Windows checkouts
 # (with default core.autocrlf=true) don't trip byte-equal comparisons in

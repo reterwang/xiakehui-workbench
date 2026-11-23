@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { thinkingEqualsAnswer } from './finalAnswer.ts'
+import { isAgentAnswerUnavailable, thinkingEqualsAnswer } from './finalAnswer.ts'
 
 const context = 'The reviewed request includes the complete supporting documents and all of the information needed for a decision. '
 const conclusion = ' The next step is to record the decision in the case history and notify the requester using the established process.'
@@ -49,4 +49,24 @@ test('does not treat empty content or different short answers as duplicates', ()
   assert.equal(thinkingEqualsAnswer(' \n\t ', 'Approved.'), false)
   assert.equal(thinkingEqualsAnswer('<think>Reviewing.</think>', ''), false)
   assert.equal(thinkingEqualsAnswer('Approved.', 'Rejected.'), false)
+})
+
+test('recognizes failed and legacy empty agent answers after reload', () => {
+  const message = { isAgentMode: true, is_completed: true, role: 'assistant' }
+  assert.equal(isAgentAnswerUnavailable({ ...message, run_state: 'answer_failed' }), true)
+  assert.equal(isAgentAnswerUnavailable({ ...message, content: '<answer>\n</answer>' }), true)
+  assert.equal(isAgentAnswerUnavailable({ ...message, content: '<think>Only reasoning.</think>' }), true)
+  assert.equal(isAgentAnswerUnavailable({ ...message, content: 'The sources do not establish the final step.' }), false)
+  assert.equal(isAgentAnswerUnavailable({ ...message, content: '![Evidence](image.png)' }), false)
+})
+
+test('leaves running, paused, stopped, intermediate and artifact-only turns alone', () => {
+  const message = { isAgentMode: true, is_completed: true, role: 'assistant', content: '' }
+  for (const overrides of [
+    { is_completed: false }, { run_state: 'awaiting_input' }, { run_state: 'stopped' },
+    { agentEventStream: [{ type: 'stop' }] }, { steerForked: true }, { isRagMode: true },
+    { artifacts: [{ name: 'answer.png' }] }, { persistence_error: 'write failed' },
+  ]) {
+    assert.equal(isAgentAnswerUnavailable({ ...message, ...overrides }), false)
+  }
 })

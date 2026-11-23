@@ -397,7 +397,7 @@ func (e *AgentEngine) analyzeResponse(
 		})
 
 		answer := response.Content
-		if answer == "" {
+		if strings.TrimSpace(answer) == "" {
 			answer = "Sorry, this request was blocked by the content safety policy. Please try rephrasing your question."
 		}
 
@@ -447,7 +447,7 @@ func (e *AgentEngine) analyzeResponse(
 		// "the answer is finished" and would finalize (or cancel) while the
 		// retry is still running (#2906). When retries are exhausted the
 		// caller emits the fallback as the sole terminal answer.
-		if response.Content == "" {
+		if strings.TrimSpace(response.Content) == "" {
 			return responseVerdict{
 				isDone:       true,
 				finalAnswer:  "",

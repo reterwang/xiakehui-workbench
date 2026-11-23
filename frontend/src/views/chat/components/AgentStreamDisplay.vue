@@ -295,8 +295,8 @@
             <div class="action-card">
               <div class="action-header no-results">
                 <div class="action-title">
-                  <ChatTimelineIcon class="action-title-icon" name="check-circle" />
-                  <span class="action-name">{{ t(wasUserStopped ? 'input.messages.stopSuccess' : 'common.finish') }}</span>
+                  <ChatTimelineIcon class="action-title-icon" :name="answerUnavailable ? 'close-circle' : 'check-circle'" />
+                  <span class="action-name">{{ t(completionLabel) }}</span>
                 </div>
               </div>
             </div>
@@ -824,7 +824,7 @@ import {
   installArtifactLinkRenderer,
 } from '@/utils/sandboxArtifactRefs';
 import type { ProtectedFileAccessContext } from '@/utils/protectedFileAccess';
-import { unwrapFinalAnswerWrappers, thinkingEqualsAnswer } from '@/utils/finalAnswer';
+import { unwrapFinalAnswerWrappers, thinkingEqualsAnswer, isAgentAnswerUnavailable } from '@/utils/finalAnswer';
 import { getAgentToolIconName } from '@/utils/agent-tool-icons';
 import { getMcpToolDisplayType, getMcpToolTitle, mcpToolResultOutput } from '@/utils/mcpToolDisplay';
 import { getCatalogToolDisplayType, getCatalogToolTitle } from '@/utils/catalogToolDisplay';
@@ -1926,7 +1926,12 @@ watch(answerFullyRendered, (ready) => {
   });
 }, { immediate: true });
 
-const wasUserStopped = computed(() => eventStream.value.some((e: any) => e.type === 'stop'));
+const wasUserStopped = computed(() => props.session?.run_state === 'stopped' || eventStream.value.some((e: any) => e.type === 'stop'));
+const answerUnavailable = computed(() => !props.ragMode && isAgentAnswerUnavailable(props.session));
+const completionLabel = computed(() => {
+  if (wasUserStopped.value) return 'input.messages.stopSuccess';
+  return answerUnavailable.value ? 'chat.noAnswerContent' : 'common.finish';
+});
 
 // Whether any currently visible step is actively pending (a running tool, or a
 // blocking approval/OAuth prompt). A pending step shimmers on its own, so we
@@ -2346,6 +2351,8 @@ const displayEvents = computed(() => {
     return result;
   }
 
+  if (answerUnavailable.value && !hasArtifacts.value) return [];
+
   // All completed steps, including child task entry points, belong to the
   // collapsible timeline. Only the final answer remains outside it.
   const foregroundEvents = result.filter((e: any) => e.type === 'answer');
@@ -2357,7 +2364,7 @@ const displayEvents = computed(() => {
   // are already rendered there. Showing anything else here would duplicate
   // them. This covers both the user-stopped case and any completion path
   // that didn't produce an answer event.
-  if (shouldShowCollapsedSteps.value) {
+  if (shouldShowCollapsedSteps.value || answerUnavailable.value) {
     return [];
   }
 

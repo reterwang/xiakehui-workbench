@@ -126,7 +126,7 @@ func (e *AgentEngine) Resume(
 			if e.collaboration != nil {
 				e.collaboration.End(true)
 			}
-			e.emitCompletionEvent(context.WithoutCancel(ctx), state, sessionID, messageID, startTime)
+			e.emitCompletionEvent(ctx, state, sessionID, messageID, startTime)
 			return state, nil
 		}
 		state.RoundSteps = append(state.RoundSteps, step)

@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as finalContent from '../utils/finalArtifactContent.ts'
+import { isAgentAnswerUnavailable } from '../utils/finalAnswer.ts'
 import * as history from '../utils/rag-pipeline-history.ts'
 import * as timestamps from '../utils/messageTimestamp.ts'
 import * as steering from '../utils/steerStreamFork.ts'
@@ -14,7 +15,7 @@ import * as hostApproval from '../views/chat/components/hostApproval.ts'
 import { useProtectedImageRecovery } from './useProtectedImageRecovery.ts'
 import { clearProtectedFileFailureCache, hydrateProtectedFileImages } from '../utils/security.ts'
 import { setDefaultProtectedFileAccess } from '../utils/protectedFileAccess.ts'
-import type { useChatStreamHandler as StreamHandler } from './useChatStreamHandler.ts'
+import type { ChatMessage, useChatStreamHandler as StreamHandler } from './useChatStreamHandler.ts'
 
 // Load the entire production SSE handler, not a sliced switch branch. Only
 // useI18n needs a setup-context stub; every state transition/helper is real.
@@ -107,6 +108,7 @@ function setup(t: TestContext, mode: 'ordinary' | 'quick-timeline' | 'agent') {
   }
   return {
     message, loading, isReplying, currentAssistantMessageId, replies, turns, errors, img, requests, answer, send, revealed,
+    messagesList, loadHistory: handler.handleMsgList,
     persist: () => { persisted = true },
     render: () => hydrateProtectedFileImages(root, access()),
     flush: async () => {
@@ -181,6 +183,40 @@ test('a live host approval reaches the composer while the tool is still running'
   h.send('tool_approval_resolved', '', true, { pending_id: 'pending-1', approved: true, scope: 'once' })
   await h.flush()
   assert.deepEqual(hostApproval.pendingComposerApprovals.value.map((item) => item.pending_id), ['pending-2'])
+})
+
+test('agent completion preserves a failed answer state after a transient error event', async t => {
+  const h = setup(t, 'agent')
+  h.send('thinking', 'Checking sources')
+  h.send('error', 'No answer text from the model', true, { stage: 'agent_execution' })
+  h.send('complete', '', true, { final_content: '', run_state: 'answer_failed' })
+  await h.flush()
+  assert.equal(h.message.is_completed, true)
+  assert.equal(h.message.run_state, 'answer_failed')
+  assert.equal(h.isReplying.value, false)
+})
+
+test('loading agent history distinguishes an empty answer from stopping or awaiting input', async t => {
+  const h = setup(t, 'agent')
+  const cases = [
+    { id: 'legacy-empty', unavailable: true },
+    { id: 'failed', state: 'answer_failed', unavailable: true },
+    { id: 'stopped', state: 'stopped', unavailable: false },
+    { id: 'awaiting', state: 'awaiting_input', unavailable: false },
+    { id: 'answered', content: 'Here is the answer.', unavailable: false },
+  ]
+  await h.loadHistory(cases.map(({ id, state, content }) => ({
+    id, role: 'assistant', is_completed: true, run_state: state,
+    content: content || '', agent_steps: [{ iteration: 0, reasoning_content: 'Checking sources' }],
+  })))
+  for (const entry of cases) {
+    const message = h.messagesList.find(row => row.id === entry.id)
+    assert.ok(message, entry.id)
+    const events = message.agentEventStream as ChatMessage[]
+    assert.equal(isAgentAnswerUnavailable(message), entry.unavailable, entry.id)
+    assert.equal(events.some(event => event.type === 'stop'), entry.state === 'stopped', entry.id)
+    assert.equal(events.find(event => event.type === 'answer')?.content, entry.content, entry.id)
+  }
 })
 
 test('ordinary completion waits for the buffered typewriter before recovering images', async t => {
