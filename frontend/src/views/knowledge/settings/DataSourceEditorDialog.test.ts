@@ -31,10 +31,6 @@ async function fixture({
   settings = { projects: [{ project_id: '123', paths: [] }] },
   resources = [],
   dataSource = null,
-  resourceIds = [],
-  wikiParentCheck = async (url: string) => ({
-    data: { external_id: '12345:' + new URL(url).pathname.split('/').at(-1), name: '侠客汇 PRD', url, has_children: true },
-  }),
 }: {
   configured?: boolean
   create?: boolean
@@ -42,8 +38,6 @@ async function fixture({
   settings?: Record<string, unknown>
   resources?: any[]
   dataSource?: any
-  resourceIds?: string[]
-  wikiParentCheck?: (url: string) => Promise<unknown>
 } = {}) {
   const calls: Array<{ method: string; args: any[] }> = []
   const warnings: string[] = []
@@ -57,10 +51,6 @@ async function fixture({
       calls.push({ method: 'validateConnection', args: [id] })
       if (storedToken !== 'rotated-token') throw new Error('gitlab API /user: status 401')
     },
-    async validateFeishuWikiParent(url: string, authorization: Record<string, unknown>) {
-      calls.push({ method: 'validateFeishuWikiParent', args: [url, JSON.parse(JSON.stringify(authorization))] })
-      return wikiParentCheck(url)
-    },
     async updateDataSource(id: string, data: any) {
       calls.push({ method: 'updateDataSource', args: [id, JSON.parse(JSON.stringify(data))] })
       // The main update endpoint deliberately preserves stored credentials.
@@ -72,9 +62,6 @@ async function fixture({
     async createDataSource(data: any) {
       calls.push({ method: 'createDataSource', args: [JSON.parse(JSON.stringify(data))] })
       return { data: { id: 'source-temp' } }
-    },
-    async triggerSync(id: string) {
-      calls.push({ method: 'triggerSync', args: [id] })
     },
     // Lazy picker: the first call lists roots, later calls list one level.
     async listResources(id: string, parentId?: string) {
@@ -91,7 +78,7 @@ async function fixture({
     dataSource: create ? null : dataSource || {
       id: 'source-one', name: 'GitLab', type,
       credentials: { credentials: { configured } },
-      config: { resource_ids: resourceIds, settings },
+      config: { resource_ids: [], settings },
       sync_schedule: '0 0 */6 * * *', sync_mode: 'incremental',
       conflict_strategy: 'overwrite', sync_deletions: true,
     },
@@ -458,7 +445,7 @@ test('Cloud hierarchy limitation stays visible after an empty space expansion', 
 for (const type of ['feishu', 'lark', 'feishu_drive', 'lark_drive']) {
   test(`${type} preserves inherited parse mode when saving unrelated settings`, async () => {
     const settings = { timezone: 'Asia/Shanghai', resync_required: true }
-    const f = await fixture({ type, settings, resourceIds: type === 'feishu' ? ['12345:legacy-parent'] : [] })
+    const f = await fixture({ type, settings })
     try {
       assert.equal(f.vm.feishuParseMode, '')
       assert.equal(f.vm.form.config.settings.parse_mode, undefined)
@@ -496,110 +483,6 @@ test('new Feishu sources keep the blocks default and do not leak it to another c
   } finally { f.close() }
 })
 
-const wikiParentURL = 'https://example.feishu.cn/wiki/parent-node'
-const wikiAppCredentials = { app_id: 'test-app', app_secret: 'test-secret' }
-
-async function newWikiSource(wikiParentCheck?: (url: string) => Promise<unknown>) {
-  const dialog = await fixture({ create: true, wikiParentCheck })
-  dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'feishu'))
-  dialog.vm.step = 1
-  dialog.vm.form.config.credentials = { ...wikiAppCredentials }
-  return dialog
-}
-
-test('Feishu requires a readable Wiki parent link on the credentials step', async () => {
-  const dialog = await newWikiSource(async () => { throw new Error('app cannot list children') })
-  try {
-    assert.equal(dialog.vm.displayedCredentialFields.some((field: any) => field.key === 'base_url'), false)
-    await dialog.vm.nextStep()
-    assert.equal(dialog.vm.step, 1)
-    assert.equal(dialog.vm.testErrorMsg, 'datasource.wikiParent.required')
-    assert.equal(dialog.calls.length, 0)
-
-    dialog.vm.wikiParentLink = wikiParentURL
-    await dialog.vm.nextStep()
-    assert.equal(dialog.vm.step, 1)
-    assert.equal(dialog.vm.testErrorMsg, 'app cannot list children')
-    assert.equal(dialog.vm.validatedWikiParent, null)
-    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent'])
-  } finally { dialog.close() }
-})
-
-test('Feishu validates without a draft or resource picker and saves only the parent scope', async () => {
-  const dialog = await newWikiSource()
-  try {
-    dialog.vm.wikiParentLink = ` ${wikiParentURL} `
-    await dialog.vm.testConnection()
-    assert.equal(dialog.vm.validatedWikiParent.name, '侠客汇 PRD')
-    assert.equal(dialog.vm.step, 1)
-    assert.deepEqual([...dialog.calls], [{
-      method: 'validateFeishuWikiParent', args: [wikiParentURL, { credentials: wikiAppCredentials }],
-    }])
-
-    await dialog.vm.nextStep()
-    assert.equal(dialog.vm.step, 3)
-    assert.equal(dialog.vm.stepTitles.some((item: { id: number }) => item.id === 2), false)
-    dialog.vm.prevStep()
-    assert.equal(dialog.vm.step, 1)
-    await dialog.vm.nextStep()
-    await dialog.vm.handleSubmit()
-
-    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent', 'createDataSource', 'triggerSync'])
-    const saved = dialog.calls[1].args[0]
-    assert.equal(saved.sync_deletions, false)
-    assert.equal(saved.sync_mode, 'incremental')
-    assert.equal(saved.conflict_strategy, 'overwrite')
-    assert.deepEqual(saved.config.resource_ids, ['12345:parent-node'])
-    assert.equal(saved.config.settings.wiki_parent_url, wikiParentURL)
-  } finally { dialog.close() }
-})
-
-test('a changed Feishu link or credential invalidates the result, including an in-flight check', async () => {
-  let completeCheck: (result: unknown) => void = () => {}
-  const dialog = await newWikiSource(() => new Promise(resolve => { completeCheck = resolve }))
-  try {
-    dialog.vm.wikiParentLink = wikiParentURL
-    const pendingCheck = dialog.vm.testConnection()
-    const newLink = wikiParentURL + '-new'
-    dialog.vm.wikiParentLink = newLink
-    completeCheck({ data: { external_id: '12345:parent-node', url: wikiParentURL } })
-    await pendingCheck
-    assert.equal(dialog.vm.validatedWikiParent, null)
-
-    const next = dialog.vm.nextStep()
-    completeCheck({ data: { external_id: '12345:parent-node-new', url: newLink } })
-    await next
-    assert.equal(dialog.vm.step, 3)
-    dialog.vm.prevStep()
-    dialog.vm.form.config.credentials.app_secret = 'replacement'
-    assert.equal(dialog.vm.testResult, '')
-    assert.equal(dialog.vm.validatedWikiParent, null)
-    await dialog.vm.handleSubmit()
-    assert.equal(dialog.vm.step, 1)
-    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent', 'validateFeishuWikiParent'])
-  } finally { dialog.close() }
-})
-
-test('existing Feishu sources keep their legacy scope until a parent link is verified', async () => {
-  const dialog = await fixture({ type: 'feishu', settings: {}, resourceIds: ['12345:legacy-parent', '12345:legacy-other'] })
-  try {
-    assert.equal(dialog.vm.keepingLegacyWikiScope, true)
-    await dialog.vm.nextStep()
-    assert.equal(dialog.vm.step, 3)
-    assert.equal(dialog.calls.length, 0)
-    assert.deepEqual(JSON.parse(JSON.stringify(dialog.vm.form.config.resource_ids)), ['12345:legacy-parent', '12345:legacy-other'])
-
-    dialog.vm.prevStep()
-    dialog.vm.wikiParentLink = wikiParentURL
-    await dialog.vm.nextStep()
-    assert.equal(dialog.vm.step, 3)
-    await dialog.vm.handleSubmit()
-    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent', 'updateDataSource'])
-    assert.deepEqual(dialog.calls[0].args, [wikiParentURL, { data_source_id: 'source-one' }])
-    assert.deepEqual(dialog.calls[1].args[1].config.resource_ids, ['12345:parent-node'])
-    assert.equal(dialog.calls[1].args[1].sync_deletions, false)
-  } finally { dialog.close() }
-})
 
 test('Confluence PAT permits connection testing and saving without Basic credentials', async () => {
   const f = await fixture({ create: true, configured: false, settings: {} })

@@ -8,7 +8,6 @@ import {
   triggerSync,
   validateConnection,
   validateCredentials,
-  validateFeishuWikiParent,
   listResources,
   resolveResourceAncestors,
   deleteDataSource,
@@ -105,7 +104,7 @@ function cancelReplaceCredentials() {
   pendingRemoveCredentials.value = false
   form.value.config.credentials = {}
   rssAuthHeaders.value = []
-  testResult.value = credentialsConfigured.value && (!isFeishuWiki.value || keepingLegacyWikiScope.value) ? 'success' : ''
+  testResult.value = credentialsConfigured.value ? 'success' : ''
   testErrorMsg.value = ''
 }
 
@@ -267,14 +266,6 @@ const driveFolderTokenError = ref('')
 const driveRootLoaded = ref(false)
 const isDriveConnector = (type: string) => type === 'feishu_drive' || type === 'lark_drive'
 const isGitLabConnector = (type: string) => type === 'gitlab'
-const isFeishuWiki = computed(() => form.value.type === 'feishu')
-const wikiParentLink = ref('')
-const validatedWikiParent = ref<Resource | null>(null)
-const keepingLegacyWikiScope = computed(() =>
-  isFeishuWiki.value && isEdit.value && !wikiParentLink.value.trim() &&
-  !props.dataSource?.config?.settings?.wiki_parent_url && !!props.dataSource?.config?.resource_ids?.length,
-)
-let wikiParentValidationVersion = 0
 // Feishu/Lark wiki + Drive connectors share the docx parse-mode setting.
 const isFeishuFamilyConnector = (type: string) =>
   type === 'feishu' || type === 'lark' || type === 'feishu_drive' || type === 'lark_drive'
@@ -620,6 +611,7 @@ const connectorDefs = computed<ConnectorDef[]>(() => [
     fields: [
       { key: 'app_id', labelKey: 'datasource.field.appId', placeholder: 'cli_xxxx' },
       { key: 'app_secret', labelKey: 'datasource.field.appSecret', placeholder: '', secret: true },
+      { key: 'base_url', labelKey: 'datasource.field.baseUrl', placeholder: 'https://open.feishu.cn', optional: true, hintKey: 'datasource.field.baseUrlHint' },
     ],
   },
   {
@@ -841,7 +833,6 @@ watch(visible, async (v) => {
     return
   }
   step.value = isEdit.value ? 1 : 0
-  testing.value = false
   testResult.value = ''
   testErrorMsg.value = ''
   tempDsId.value = ''
@@ -856,8 +847,6 @@ watch(visible, async (v) => {
   driveFolderToken.value = ''
   driveFolderTokenError.value = ''
   driveRootLoaded.value = false
-  wikiParentLink.value = ''
-  validatedWikiParent.value = null
   rssAuthHeaders.value = []
   gitlabProjects.value = []
 
@@ -886,10 +875,6 @@ watch(visible, async (v) => {
       sync_deletions: props.dataSource.sync_deletions,
     }
     selectedResourceIds.value = form.value.config?.resource_ids || []
-    if (isFeishuWiki.value) {
-      wikiParentLink.value = String(form.value.config.settings.wiki_parent_url || '')
-      if (wikiParentLink.value) testResult.value = ''
-    }
     if (isGitLabConnector(form.value.type)) {
       const savedProjects = Array.isArray(form.value.config.settings.projects) ? form.value.config.settings.projects : []
       gitlabProjects.value = savedProjects.map((project: any) => ({
@@ -926,23 +911,6 @@ watch(visible, async (v) => {
 })
 
 watch(
-  [
-    () => wikiParentLink.value.trim(),
-    credentialsConfigured,
-    replaceCredentialsMode,
-    () => form.value.config.credentials,
-  ],
-  () => {
-    if (!isFeishuWiki.value) return
-    wikiParentValidationVersion++
-    validatedWikiParent.value = null
-    testResult.value = ''
-    testErrorMsg.value = ''
-  },
-  { deep: true, flush: 'sync' },
-)
-
-watch(
   () => form.value.config.credentials,
   () => {
     if (needsConnectionTest()) {
@@ -977,8 +945,6 @@ watch(
 
 function selectType(def: ConnectorDef) {
   if (!def.available) return
-  testResult.value = ''
-  testErrorMsg.value = ''
   form.value.type = def.type
   form.value.name = t(`datasource.connector.${def.type}`)
   form.value.config.credentials = def.type === "confluence" ? { edition: "server" } : {}
@@ -1005,7 +971,6 @@ function selectType(def: ConnectorDef) {
 
 // --- Test connection ---
 async function testConnection() {
-  if (testing.value) return
   syncRssAuthHeadersToCredentials()
   syncConfluencePublicFieldsToSettings()
   if (!validateRssFeedUrls()) return
@@ -1020,19 +985,6 @@ async function testConnection() {
     }
   }
 
-  const testingFeishuWiki = isFeishuWiki.value
-  const checkWikiParent = testingFeishuWiki && !keepingLegacyWikiScope.value
-  const parentLink = wikiParentLink.value.trim()
-  if (checkWikiParent && !parentLink) {
-    testResult.value = 'error'
-    testErrorMsg.value = t('datasource.wikiParent.required')
-    return
-  }
-  const session = drawerSession
-  const validationVersion = wikiParentValidationVersion
-  const isCurrent = () => session === drawerSession && (
-    !testingFeishuWiki || (isFeishuWiki.value && validationVersion === wikiParentValidationVersion)
-  )
   testing.value = true
   testResult.value = ''
   testErrorMsg.value = ''
@@ -1040,24 +992,11 @@ async function testConnection() {
     // The main update endpoint ignores credentials. Only use the saved
     // connection when keeping its credentials; test replacements directly
     // without persisting them until the user saves the data source.
-    if (checkWikiParent) {
-      validatedWikiParent.value = null
-      const authorization = needsConnectionTest()
-        ? { credentials: { ...form.value.config.credentials } }
-        : { data_source_id: tempDsId.value }
-      const response = await validateFeishuWikiParent(parentLink, authorization)
-      if (!isCurrent()) return
-      if (!response?.data?.external_id || !response.data.url) {
-        throw new Error(t('datasource.connectionFailed'))
-      }
-      validatedWikiParent.value = response.data
-    } else if (isEdit.value && tempDsId.value && !needsConnectionTest()) {
-      if (!isFeishuWiki.value) {
-        await updateDataSource(tempDsId.value, {
-          ...form.value,
-          knowledge_base_id: props.kbId,
-        } as any)
-      }
+    if (isEdit.value && tempDsId.value && !needsConnectionTest()) {
+      await updateDataSource(tempDsId.value, {
+        ...form.value,
+        knowledge_base_id: props.kbId,
+      } as any)
       await validateConnection(tempDsId.value)
     } else {
       const creds = { ...form.value.config.credentials }
@@ -1067,17 +1006,14 @@ async function testConnection() {
       }
       await validateCredentials(form.value.type, creds)
     }
-    if (!isCurrent()) return
     testResult.value = 'success'
     MessagePlugin.success(t('datasource.testSuccess'))
   } catch (e: any) {
-    if (!isCurrent()) return
     testResult.value = 'error'
     testErrorMsg.value = e?.message || e?.error || ''
     MessagePlugin.error(t('datasource.testFailed'))
-  } finally {
-    if (session === drawerSession) testing.value = false
   }
+  testing.value = false
 }
 
 // --- Load resources ---
@@ -1358,18 +1294,9 @@ function validateStep1Fields(): boolean {
 async function nextStep() {
   if (step.value === 1) {
     if (!validateStep1Fields()) return
-    if (isFeishuWiki.value && !keepingLegacyWikiScope.value) {
-      if (!validatedWikiParent.value) await testConnection()
-      if (validatedWikiParent.value) step.value = 3
-      return
-    }
     if (needsConnectionTest() && testResult.value !== 'success') {
       await testConnection()
       if ((testResult.value as string) !== 'success') return
-    }
-    if (isFeishuWiki.value) {
-      step.value = 3
-      return
     }
   }
   if (step.value === 2 && isDriveConnector(form.value.type)) {
@@ -1415,10 +1342,6 @@ async function nextStep() {
 }
 
 function prevStep() {
-  if (isFeishuWiki.value && step.value === 3) {
-    step.value = 1
-    return
-  }
   step.value--
 }
 
@@ -1467,18 +1390,7 @@ async function commitCredentialsIfNeeded(dsId: string): Promise<boolean> {
 
 // --- Final submit ---
 async function handleSubmit() {
-  if (isFeishuWiki.value && !keepingLegacyWikiScope.value) {
-    const parent = validatedWikiParent.value
-    if (!parent) {
-      step.value = 1
-      return
-    }
-    form.value.config.resource_ids = [parent.external_id]
-    form.value.config.settings.wiki_parent_url = parent.url
-    form.value.sync_deletions = false
-  } else {
-    form.value.config.resource_ids = selectedResourceIds.value
-  }
+  form.value.config.resource_ids = selectedResourceIds.value
   submitting.value = true
   try {
     let dataSourceId = tempDsId.value
@@ -1607,17 +1519,17 @@ function resourceRowState(id: string): CheckState {
 }
 
 const stepTitles = computed(() => [
-  { id: 0, title: t('datasource.step.selectType') },
-  { id: 1, title: t('datasource.step.credentials') },
-  { id: 2, title: t('datasource.step.resources') },
-  { id: 3, title: t('datasource.step.strategy') },
-].filter(item => item.id !== 2 || !isFeishuWiki.value))
+  t('datasource.step.selectType'),
+  t('datasource.step.credentials'),
+  t('datasource.step.resources'),
+  t('datasource.step.strategy'),
+])
 
 const drawerTitle = computed(() =>
   isEdit.value ? t('datasource.editTitle') : t('datasource.createTitle'),
 )
 
-const drawerDescription = computed(() => stepTitles.value.find(item => item.id === step.value)?.title ?? '')
+const drawerDescription = computed(() => stepTitles.value[step.value] ?? '')
 
 const drawerConfirmText = computed(() => {
   if (step.value === 3) {
@@ -1651,7 +1563,7 @@ const drawerConfirmText = computed(() => {
     </template>
 
     <template v-if="step === 1" #footer-left>
-      <t-button v-if="!isEdit" variant="outline" :disabled="testing" @click="step = 0">
+      <t-button v-if="!isEdit" variant="outline" @click="step = 0">
         {{ t('datasource.back') }}
       </t-button>
       <t-button variant="outline" :loading="testing" @click="testConnection">
@@ -1676,7 +1588,7 @@ const drawerConfirmText = computed(() => {
       >
         {{
           testResult === 'success'
-            ? (validatedWikiParent ? t('datasource.wikiParent.verified') : t('datasource.connected'))
+            ? t('datasource.connected')
             : (testErrorMsg || t('datasource.connectionFailed'))
         }}
       </span>
@@ -1691,15 +1603,15 @@ const drawerConfirmText = computed(() => {
     <!-- Step indicator -->
     <div class="ds-steps">
       <div
-        v-for="(item, index) in stepTitles"
-        :key="item.id"
-        :class="['ds-step', { active: step === item.id, done: step > item.id }]"
+        v-for="(title, i) in stepTitles"
+        :key="i"
+        :class="['ds-step', { active: step === i, done: step > i }]"
       >
         <span class="ds-step-num">
-          <t-icon v-if="step > item.id" name="check" class="ds-step-check" />
-          <template v-else>{{ index + 1 }}</template>
+          <t-icon v-if="step > i" name="check" class="ds-step-check" />
+          <template v-else>{{ i + 1 }}</template>
         </span>
-        <span class="ds-step-title">{{ item.title }}</span>
+        <span class="ds-step-title">{{ title }}</span>
       </div>
     </div>
 
@@ -1971,26 +1883,6 @@ const drawerConfirmText = computed(() => {
             </t-button>
           </div>
         </template>
-        <div v-if="isFeishuWiki" class="form-item">
-          <label for="datasource-wiki-parent-link" class="form-label" :class="{ required: !keepingLegacyWikiScope }">
-            {{ t('datasource.wikiParent.label') }}
-          </label>
-          <t-input
-            id="datasource-wiki-parent-link"
-            v-model="wikiParentLink"
-            placeholder="https://example.feishu.cn/wiki/…"
-            :status="!keepingLegacyWikiScope && testResult === 'error' ? 'error' : 'default'"
-            :tips="!keepingLegacyWikiScope && testResult === 'error' ? testErrorMsg : ''"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <p class="form-desc">{{ t('datasource.wikiParent.hint') }}</p>
-          <p v-if="keepingLegacyWikiScope" class="form-desc">{{ t('datasource.wikiParent.legacyHint') }}</p>
-          <p v-if="validatedWikiParent" class="form-desc" role="status">
-            {{ t('datasource.wikiParent.resolved', { name: validatedWikiParent.name }) }}
-            {{ validatedWikiParent.has_children ? '' : t('datasource.wikiParent.empty') }}
-          </p>
-        </div>
       </section>
     </template>
 
@@ -2303,10 +2195,7 @@ const drawerConfirmText = computed(() => {
           <p class="form-desc">{{ t('datasource.parseModeHint') }}</p>
         </div>
 
-        <p v-if="isFeishuWiki && !keepingLegacyWikiScope" class="form-desc">
-          {{ t('datasource.wikiParent.keepImported') }}
-        </p>
-        <div v-else class="form-item form-item--flat">
+        <div class="form-item form-item--flat">
           <t-checkbox v-model="form.sync_deletions">{{ t('datasource.syncDeletions') }}</t-checkbox>
         </div>
       </section>

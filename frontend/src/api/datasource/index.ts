@@ -121,16 +121,6 @@ export function validateCredentials(type: string, credentials: Record<string, an
   return post('/api/v1/datasource/validate-credentials', { type, credentials })
 }
 
-export function validateFeishuWikiParent(
-  parentUrl: string,
-  authorization: { data_source_id: string } | { credentials: Record<string, any> },
-) {
-  return post<{ data: Resource }>('/api/v1/datasource/validate-feishu-wiki-parent', {
-    parent_url: parentUrl,
-    ...authorization,
-  }, { timeout: 120000 })
-}
-
 // listResources lists selectable resources for a data source. Pass parentId to
 // lazily load the direct children of a resource (e.g. expanding a Feishu wiki
 // space/node), which avoids traversing the whole tree up front.

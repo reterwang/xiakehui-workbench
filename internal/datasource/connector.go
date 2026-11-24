@@ -6,10 +6,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-type ParentResourceResolver interface {
-	ResolveParentResource(ctx context.Context, config *types.DataSourceConfig, link string) (types.Resource, error)
-}
-
 // Connector is the interface that all external data source connectors must implement.
 // Each connector (Feishu, Notion, Confluence, etc.) provides an implementation of this interface.
 type Connector interface {

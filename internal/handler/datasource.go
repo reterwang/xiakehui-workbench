@@ -342,39 +342,6 @@ func (h *DataSourceHandler) ValidateCredentials(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "connected"})
 }
 
-func (h *DataSourceHandler) ValidateFeishuWikiParent(c *gin.Context) {
-	tenantID := h.getTenantID(c)
-	if tenantID == 0 {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	var req struct {
-		ParentURL    string                 `json:"parent_url" binding:"required"`
-		DataSourceID string                 `json:"data_source_id"`
-		Credentials  map[string]interface{} `json:"credentials"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || (req.DataSourceID != "") == (len(req.Credentials) > 0) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "a parent link and either credentials or a data source ID are required"})
-		return
-	}
-	ctx := c.Request.Context()
-	var source *types.DataSource
-	if req.DataSourceID != "" {
-		owned, status, message := h.getOwnedDataSource(ctx, tenantID, req.DataSourceID)
-		if status != http.StatusOK {
-			c.JSON(status, gin.H{"error": message})
-			return
-		}
-		source = owned
-	}
-	resource, err := h.service.ValidateFeishuWikiParent(ctx, req.ParentURL, source, req.Credentials)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": resource})
-}
-
 // @Summary List available resources in data source
 // @Description List resources available for sync in the external system. Pass parent_id to lazily load the direct children of a resource (used for large hierarchical sources such as Feishu wiki).
 // @Tags DataSource
