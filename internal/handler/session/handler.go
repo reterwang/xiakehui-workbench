@@ -307,6 +307,9 @@ func (h *Handler) GetSession(c *gin.Context) {
 // @Param        keyword    query     string  false  "标题模糊搜索"  extensions(x-agent)
 // @Param        source     query     string  false  "来源过滤：web / embed / api / feishu / wechat / slack / ...（api、embed、IM 渠道需 Admin+）"
 // @Param        agent_id   query     string  false  "按 Agent 过滤（仅对 IM 会话生效）"
+// @Param        archived   query     bool    false  "仅列出已归档的网页会话；默认只列出未归档会话"
+// @Param        folder_id  query     string  false  "网页会话的文件夹 ID；unfiled 表示未分类，省略表示所有文件夹"
+// @Param        search_messages query bool  false  "网页会话的关键字同时匹配消息正文；标题命中优先"
 // @Success      200        {object}  sessionListResponse  "会话列表"
 // @Failure      400        {object}  errors.AppError         "请求参数错误"
 // @Security     Bearer
@@ -329,21 +332,39 @@ func (h *Handler) GetSessionsByTenant(c *gin.Context) {
 		c.Error(errors.NewBadRequestError(err.Error()))
 		return
 	}
+	var management struct {
+		Archived       bool   `form:"archived"`
+		FolderID       string `form:"folder_id" binding:"max=36"`
+		SearchMessages bool   `form:"search_messages"`
+	}
+	if err := c.ShouldBindQuery(&management); err != nil {
+		c.Error(errors.NewBadRequestError("invalid session filters"))
+		return
+	}
+	var folderID *string
+	if management.FolderID != "" {
+		if management.FolderID == "unfiled" {
+			management.FolderID = ""
+		}
+		folderID = &management.FolderID
+	}
 
 	// Response items always include pin state and (when available) IM origin
 	// fields so the frontend can render pin icons / source badges without a
 	// second roundtrip. An omitted kind selects normal conversations.
 	result, err := h.sessionService.ListSessions(ctx, &types.SessionListQuery{
-		Kind:     kind,
-		Keyword:  c.Query("keyword"),
-		Source:   c.Query("source"),
-		AgentID:  c.Query("agent_id"),
-		Page:     pagination.Page,
-		PageSize: pagination.PageSize,
+		Kind:           kind,
+		Keyword:        c.Query("keyword"),
+		Source:         c.Query("source"),
+		AgentID:        c.Query("agent_id"),
+		Page:           pagination.Page,
+		PageSize:       pagination.PageSize,
+		Archived:       management.Archived,
+		FolderID:       folderID,
+		SearchMessages: management.SearchMessages,
 	})
 	if err != nil {
-		logger.ErrorWithFields(ctx, err, nil)
-		c.Error(errors.NewInternalServerError(err.Error()))
+		writeSessionManagementError(c, err)
 		return
 	}
 
@@ -438,14 +459,13 @@ func (h *Handler) UpdateSession(c *gin.Context) {
 }
 
 // DeleteSession godoc
-// @Summary      删除会话
-// @Description  删除指定的会话
+// @Summary      删除会话（已禁用）
+// @Description  对外接口始终拒绝删除；网页会话可使用归档。
 // @Tags         会话
 // @Accept       json
 // @Produce      json
 // @Param        id   path      string  true  "会话ID"
-// @Success      200  {object}  map[string]interface{}  "删除成功"
-// @Failure      404  {object}  errors.AppError         "会话不存在"
+// @Failure      403  {object}  errors.AppError         "禁止删除会话"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id} [delete]
@@ -482,15 +502,13 @@ func (h *Handler) DeleteSession(c *gin.Context) {
 }
 
 // ClearSessionMessages godoc
-// @Summary      清空会话消息
-// @Description  删除会话中的所有消息，同时清除 LLM 上下文和聊天历史知识库条目。会话本身保留。
+// @Summary      清空会话消息（已禁用）
+// @Description  对外接口禁止清空会话消息。
 // @Tags         会话
 // @Accept       json
 // @Produce      json
 // @Param        id   path      string  true  "会话ID"
-// @Success      200  {object}  map[string]interface{}  "清空成功"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "会话不存在"
+// @Failure      403  {object}  errors.AppError         "禁止清空会话消息"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id}/messages [delete]
@@ -531,14 +549,12 @@ type batchDeleteRequest struct {
 }
 
 // BatchDeleteSessions godoc
-// @Summary      批量删除会话
-// @Description  根据ID列表批量删除对话会话，或设置 delete_all=true 删除当前空间的所有会话
+// @Summary      批量删除会话（已禁用）
+// @Description  对外接口禁止批量删除会话，包括 delete_all=true。
 // @Tags         会话
 // @Accept       json
 // @Produce      json
-// @Param        request  body      batchDeleteRequest  true  "批量删除请求"
-// @Success      200      {object}  map[string]interface{}  "删除结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
+// @Failure      403      {object}  errors.AppError         "禁止删除会话"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/batch [delete]

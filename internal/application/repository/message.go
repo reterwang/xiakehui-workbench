@@ -379,10 +379,7 @@ func (r *messageRepository) SearchMessagesByKeyword(
 	// so mirror the session-list search with LOWER() on both sides. ESCAPE ?
 	// pairs with escapeLikeKeyword: SQLite has no default LIKE escape
 	// character, so without it \% and \_ would never match a literal wildcard.
-	contentLikeExpr := "LOWER(messages.content) LIKE LOWER(?) ESCAPE ?"
-	if r.db.Name() == "postgres" {
-		contentLikeExpr = "messages.content ILIKE ? ESCAPE ?"
-	}
+	contentLikeExpr := containsLikePredicate("messages.content", r.db.Name() == "postgres")
 
 	var results []*types.MessageWithSession
 

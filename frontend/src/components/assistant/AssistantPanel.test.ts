@@ -70,9 +70,7 @@ async function fixture(
   const sent: Array<{ sessionId: string; query: string; scope: any }> = []
   const menuEntries: unknown[] = []
   const errors: string[] = []
-  const dialogs: any[] = []
   const listCalls: any[][] = []
-  const deleted: string[] = []
   const emptyComponent = vue.defineComponent({ inheritAttrs: false, render: () => null })
   const ChatView = vue.defineComponent({
     inheritAttrs: false,
@@ -100,7 +98,6 @@ async function fixture(
     'vue-router': { useRoute: () => route },
     'tdesign-vue-next': {
       MessagePlugin: { error: (message: string) => errors.push(message) },
-      DialogPlugin: { confirm: (options: any) => { dialogs.push(options); return { destroy() {} } } },
     },
     '@/views/chat/index.vue': ChatView,
     '@/views/chat/components/ChildAgentTabBar.vue': emptyComponent,
@@ -129,13 +126,6 @@ async function fixture(
       assert.deepEqual(Array.from(options.areas), ['workspace'])
       workspaceChanged = callback
     } },
-    '@/components/sessionMutations': {
-      SESSION_MUTATION_EVENT: 'session-mutation',
-      removeSession: async (id: string) => {
-        if (api.removeSession) await api.removeSession(id)
-        deleted.push(id)
-      },
-    },
   }, { window: viewport }).default
   type HostNode = { children: HostNode[]; parent?: HostNode; tag?: string; props: Record<string, any>; style: Record<string, any>; text?: string }
   const node = (tag?: string): HostNode => ({ children: [], tag, props: {}, style: {} })
@@ -185,7 +175,7 @@ async function fixture(
     await flush()
   }
   await flush()
-  return { workspaceChanged: () => workspaceChanged?.(), workspaceRefreshes: () => workspaceRefreshes, route, auth, assistant, mounted, sent, menuEntries, sessionStorage, localStorage, findAll, click, listCalls, deleted, dialogs, errors, close: () => app.unmount() }
+  return { workspaceChanged: () => workspaceChanged?.(), workspaceRefreshes: () => workspaceRefreshes, route, auth, assistant, mounted, sent, menuEntries, sessionStorage, localStorage, findAll, click, listCalls, errors, close: () => app.unmount() }
 }
 
 test('welcome descriptions and questions change with pages and toolbox tabs without starting a conversation', async () => {
@@ -592,7 +582,7 @@ test('history loads, paginates, highlights and switches the current session', as
   } finally { f.close() }
 })
 
-test('deleting the current history session requires confirmation and returns to welcome', async () => {
+test('standalone assistant history opens existing conversations without offering deletion', async () => {
   const f = await fixture(undefined, undefined, {
     getSessionsList: async () => ({ success: true, total: 1, data: [{ id: 'current', title: 'Current' }] }),
   })
@@ -600,14 +590,13 @@ test('deleting the current history session requires confirmation and returns to 
     f.assistant.setSession('current')
     await flush()
     await f.click('assistant.history')
-    await f.click('common.delete')
-    assert.equal(f.deleted.length, 0)
-    await f.dialogs[0].onConfirm()
+    assert.equal(f.findAll(node => node.props['aria-label'] === 'common.delete').length, 0)
+    const [session] = f.findAll(node => node.props.class === 'assistant-history__select')
+    assert.ok(session)
+    session.props.onClick()
     await flush()
-    assert.deepEqual(f.deleted, ['current'])
-    assert.equal(f.assistant.sessionId, '')
-    assert.equal(f.sessionStorage.getItem('weknora:assistant-session:user-a:1'), null)
-    assert.equal(f.findAll(n => n.props.class === 'assistant-welcome').length, 1)
+    assert.equal(f.assistant.sessionId, 'current')
+    assert.equal(f.sessionStorage.getItem('weknora:assistant-session:user-a:1'), 'current')
   } finally { f.close() }
 })
 
@@ -670,39 +659,6 @@ test('a history response from the previous workspace is discarded', async () => 
     resolve({ success: true, total: 1, data: [{ id: 'private' }] })
     await flush()
     assert.equal(f.findAll(n => n.props.class === 'assistant-history__select').length, 0)
-    assert.equal(f.assistant.sessionId, 'workspace-b-session')
-  } finally { f.close() }
-})
-
-test('failed history deletion retains the conversation and reports the error', async () => {
-  const f = await fixture(undefined, undefined, {
-    getSessionsList: async () => ({ success: true, total: 1, data: [{ id: 'current' }] }),
-    removeSession: async () => { throw new Error('offline') },
-  })
-  try {
-    f.assistant.setSession('current')
-    await flush()
-    await f.click('assistant.history')
-    await f.click('common.delete')
-    await f.dialogs[0].onConfirm()
-    await flush()
-    assert.equal(f.assistant.sessionId, 'current')
-    assert.deepEqual(f.errors, ['chat.deleteSessionFailed'])
-    assert.equal(f.findAll(n => n.props.class === 'assistant-history__select').length, 1)
-  } finally { f.close() }
-})
-
-test('a pending delete confirmation cannot delete a session after switching workspaces', async () => {
-  const f = await fixture(undefined, undefined, {
-    getSessionsList: async () => ({ success: true, total: 1, data: [{ id: 'old' }] }),
-  })
-  try {
-    await f.click('assistant.history')
-    await f.click('common.delete')
-    f.auth.effectiveTenantId = 2
-    await flush()
-    await f.dialogs[0].onConfirm()
-    assert.deepEqual(f.deleted, [])
     assert.equal(f.assistant.sessionId, 'workspace-b-session')
   } finally { f.close() }
 })

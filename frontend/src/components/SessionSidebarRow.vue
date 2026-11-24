@@ -1,26 +1,29 @@
 <template>
   <div :class="[
     'submenu_item',
-    !batchMode && activePath === item.path ? 'submenu_item_active' : '',
-    batchMode && selectedIds.includes(item.id) ? 'submenu_item_selected' : '',
-    batchMode ? 'submenu_item_batch' : '',
+    activePath === item.path ? 'submenu_item_active' : '',
     menuOpen ? 'submenu_item--menu-open' : '',
+    menuOptions.length ? 'submenu_item--has-menu' : '',
     showUnread ? 'submenu_item--unread' : '',
-  ]" @mouseenter="emit('hover-in')" @mouseleave="emit('hover-out')"
-    @click="batchMode ? emit('toggle-select') : emit('navigate')">
-    <t-checkbox v-if="batchMode" class="batch-checkbox" :checked="selectedIds.includes(item.id)" @click.stop
-      @change="emit('toggle-select')" />
+  ]" @click="emit('navigate')">
     <form v-if="titleEditing" class="session-title-edit" @submit.prevent="submitTitleEdit" @click.stop>
       <input ref="titleInputRef" v-model="titleDraft" class="session-title-edit__input"
         :maxlength="SESSION_TITLE_MAX_LENGTH" @keydown.esc.prevent="cancelTitleEdit" @blur="submitTitleEdit" />
     </form>
-    <span v-else class="submenu_title" :class="batchMode ? 'submenu_title--batch' : ''" :title="item.title">
-      <t-icon v-if="item.is_pinned" name="pin" class="submenu_pin_icon" />
-      <span ref="titleTextRef" class="submenu_title-text">{{ item.title }}</span>
-      <span v-if="apiOwnerTag" class="session-owner-tag" :class="`session-owner-tag--${apiOwnerTag.kind}`"
-        :title="apiOwnerTag.full">{{ apiOwnerTag.label }}</span>
-    </span>
-    <div v-if="!batchMode || hasBadge" class="session-row-menu-wrap"
+    <button v-else type="button" class="session-row-link" :aria-current="activePath === item.path ? 'page' : undefined"
+      @click.stop="emit('navigate')">
+      <span class="submenu_title" :title="item.title">
+        <t-icon v-if="item.is_pinned" name="pin" class="submenu_pin_icon" />
+        <span ref="titleTextRef" class="submenu_title-text">{{ item.title }}</span>
+        <span v-if="apiOwnerTag" class="session-owner-tag" :class="`session-owner-tag--${apiOwnerTag.kind}`"
+          :title="apiOwnerTag.full">{{ apiOwnerTag.label }}</span>
+      </span>
+      <span v-if="folderLabel" class="session-row-folder" :title="folderLabel">
+        <t-icon name="folder" /><span>{{ folderLabel }}</span>
+      </span>
+      <span v-if="item.match_excerpt" class="session-row-excerpt" :title="item.match_excerpt">{{ item.match_excerpt }}</span>
+    </button>
+    <div v-if="menuOptions.length || hasBadge" class="session-row-menu-wrap"
       :class="{ 'session-row-menu-wrap--badge': hasBadge }" @click.stop>
       <span v-if="running" class="session-row-badge session-running-indicator" role="status"
         :aria-label="t('menu.sessionInProgress')" :title="t('menu.sessionInProgress')">
@@ -33,40 +36,18 @@
       <span v-else-if="item.parent_session_id" class="session-row-badge session-fork-indicator" role="img" aria-label="由其他会话分叉而来">
         <t-icon name="git-branch" class="submenu_fork_icon" />
       </span>
-      <t-popup v-if="!batchMode" v-model:visible="menuOpen" :overlay-class-name="menuOverlayClass" trigger="click" destroy-on-close
-        placement="bottom-right" @visible-change="onMenuVisibleChange">
+      <t-popup v-if="menuOptions.length" v-model:visible="menuOpen" overlay-class-name="card-more session-action-menu-popup"
+        trigger="click" destroy-on-close placement="bottom-right">
         <button type="button" class="menu-more-wrap" :aria-label="t('chatHeader.moreActions')" aria-haspopup="menu" :aria-expanded="menuOpen" @click.stop>
           <t-icon name="ellipsis" class="menu-more" />
         </button>
         <template #content>
           <div class="card-menu" @click.stop>
-            <template v-if="menuMode === 'menu'">
-              <template v-for="(option, index) in menuOptions" :key="option.value">
-                <div v-if="shouldShowDividerBefore(option.value, index)" class="session-action-menu__divider" />
-                <button type="button" class="card-menu-item"
-                  :class="{ danger: option.theme === 'error' }" @click="handleMenuClick(option)">
-                  <component :is="option.prefixIcon" v-if="option.prefixIcon" class="icon" />
-                  <span>{{ option.content }}</span>
-                </button>
-              </template>
-            </template>
-
-            <div v-else class="session-action-confirm">
-              <div class="session-action-confirm__title">
-                {{ menuMode === 'clear' ? t('chatHeader.clearConfirmTitle') : t('chatHeader.deleteConfirmTitle') }}
-              </div>
-              <div class="session-action-confirm__body">
-                {{ menuMode === 'clear' ? t('chatHeader.clearConfirmBody') : t('chatHeader.deleteConfirmBody') }}
-              </div>
-              <div class="session-action-confirm__footer">
-                <button type="button" class="session-action-confirm__btn" @click="backToMenu">
-                  {{ t('common.cancel') }}
-                </button>
-                <button type="button" class="session-action-confirm__btn is-danger" @click="confirmDangerAction">
-                  {{ menuMode === 'clear' ? t('common.clear') : t('common.delete') }}
-                </button>
-              </div>
-            </div>
+            <button v-for="option in menuOptions" :key="option.value" type="button" class="card-menu-item"
+              @click="handleMenuClick(option)">
+              <component :is="option.prefixIcon" v-if="option.prefixIcon" class="icon" />
+              <span>{{ option.content }}</span>
+            </button>
           </div>
         </template>
       </t-popup>
@@ -83,37 +64,27 @@ import { useSessionTitleMotion } from '@/composables/useSessionTitleMotion'
 interface SessionMenuOption {
   content: string
   value: string
-  theme?: 'default' | 'success' | 'warning' | 'error' | 'primary'
   prefixIcon?: any
 }
 
-type MenuMode = 'menu' | 'clear' | 'delete'
-
 const props = defineProps<{
-  item: { id: string; path: string; title: string; is_pinned?: boolean; user_id?: string; parent_session_id?: string }
-  batchMode: boolean
+  item: { id: string; path: string; title: string; is_pinned?: boolean; user_id?: string; parent_session_id?: string; match_excerpt?: string }
   activePath: string
-  selectedIds: string[]
   menuOptions: SessionMenuOption[]
+  folderLabel?: string
   running?: boolean
   unread?: boolean
-  /** 渠道文件夹下的会话（样式与聊天区会话共用文案列对齐） */
-  nested?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'navigate'): void
-  (e: 'toggle-select'): void
   (e: 'menu-click', data: { value: string }): void
   (e: 'rename-submit', data: { title: string }): void
-  (e: 'hover-in'): void
-  (e: 'hover-out'): void
 }>()
 
 const { t } = useI18n()
 
 const menuOpen = ref(false)
-const menuMode = ref<MenuMode>('menu')
 const titleEditing = ref(false)
 const titleDraft = ref('')
 const titleInputRef = ref<HTMLInputElement | null>(null)
@@ -122,12 +93,6 @@ useSessionTitleMotion(titleTextRef, () => props.item.id, () => props.item.title)
 
 const showUnread = computed(() => Boolean(props.unread) && !props.running && props.activePath !== props.item.path)
 const hasBadge = computed(() => Boolean(props.running || showUnread.value || props.item.parent_session_id))
-
-const menuOverlayClass = computed(() => (
-  menuMode.value === 'menu'
-    ? 'card-more session-action-menu-popup'
-    : 'card-more session-action-menu-popup is-confirm'
-))
 
 /**
  * API/渠道会话的 owner 是合成主体（api_external_user:<tenant>:<EMP_ID> /
@@ -153,22 +118,8 @@ const apiOwnerTag = computed<ApiOwnerTag | null>(() => {
   return null
 })
 
-const onMenuVisibleChange = (visible: boolean): void => {
-  if (!visible) menuMode.value = 'menu'
-}
-
-const backToMenu = (): void => {
-  menuMode.value = 'menu'
-}
-
-const shouldShowDividerBefore = (value: string, index: number): boolean => {
-  if (index === 0) return false
-  return value === 'clearMessages'
-}
-
 const startTitleEdit = (): void => {
   menuOpen.value = false
-  menuMode.value = 'menu'
   titleDraft.value = props.item.title || ''
   titleEditing.value = true
   nextTick(() => {
@@ -198,28 +149,54 @@ const handleMenuClick = (option: SessionMenuOption): void => {
     startTitleEdit()
     return
   }
-  if (option.value === 'clearMessages') {
-    menuMode.value = 'clear'
-    return
-  }
-  if (option.value === 'delete') {
-    menuMode.value = 'delete'
-    return
-  }
   menuOpen.value = false
-  menuMode.value = 'menu'
   emit('menu-click', { value: option.value })
-}
-
-const confirmDangerAction = (): void => {
-  const value = menuMode.value === 'clear' ? 'clearMessages' : 'delete'
-  menuOpen.value = false
-  menuMode.value = 'menu'
-  emit('menu-click', { value })
 }
 </script>
 
 <style scoped lang="less">
+.session-row-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  border: 0;
+  border-radius: var(--app-radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 1px solid var(--td-brand-color);
+    outline-offset: 1px;
+  }
+}
+
+.session-row-folder,
+.session-row-excerpt {
+  overflow: hidden;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-row-folder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .submenu_item {
   position: relative;
 }
@@ -278,8 +255,6 @@ const confirmDangerAction = (): void => {
   .menu-more-wrap { opacity: 0; }
 }
 
-.submenu_item_batch .session-row-menu-wrap--badge { pointer-events: none; }
-
 .session-row-badge {
   position: absolute;
   inset: 0;
@@ -303,14 +278,14 @@ const confirmDangerAction = (): void => {
   }
 }
 
-.submenu_item:not(.submenu_item_batch) {
+.submenu_item--has-menu {
   &:hover, &:focus-within, &.submenu_item--menu-open {
     .session-row-menu-wrap--badge .menu-more-wrap { opacity: 1; }
   }
 }
 
 @media (hover: hover) {
-  .submenu_item:not(.submenu_item_batch) {
+  .submenu_item--has-menu {
     &:hover, &:focus-within, &.submenu_item--menu-open {
       .session-row-badge { opacity: 0; }
     }
@@ -324,7 +299,7 @@ const confirmDangerAction = (): void => {
     opacity: 1;
     pointer-events: auto;
   }
-  .submenu_item:not(.submenu_item_batch) {
+  .submenu_item--has-menu {
     .session-fork-indicator { display: none; }
     .session-row-menu-wrap--badge .menu-more-wrap { opacity: 1; }
   }
@@ -414,75 +389,6 @@ const confirmDangerAction = (): void => {
 <style lang="less">
 .card-more.session-action-menu-popup {
   z-index: 3000 !important;
-
-  &.is-confirm .t-popup__content {
-    padding: 12px !important;
-    width: 260px !important;
-    min-width: 260px !important;
-  }
-}
-
-.session-action-menu__divider {
-  height: 1px;
-  margin: 2px 6px;
-  background: var(--td-component-stroke);
-}
-
-.session-action-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 236px;
-}
-
-.session-action-confirm__title {
-  margin: 0;
-  color: var(--td-text-color-primary);
-  font-size: var(--app-text-base);
-  font-weight: 600;
-  line-height: 20px;
-}
-
-.session-action-confirm__body {
-  color: var(--td-text-color-secondary);
-  font-size: var(--app-text-base);
-  line-height: 1.5;
-  word-break: break-word;
-}
-
-.session-action-confirm__footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.session-action-confirm__btn {
-  min-width: 60px;
-  height: 30px;
-  padding: 0 12px;
-  border: 0.5px solid var(--td-component-stroke);
-  border-radius: var(--app-radius-sm);
-  color: var(--td-text-color-primary);
-  background: var(--td-bg-color-container);
-  font-size: var(--app-text-base);
-  line-height: 28px;
-  cursor: pointer;
-  transition: background-color var(--app-motion-fast) ease, color var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
-
-  &:hover:not(:disabled) {
-    background: var(--td-bg-color-container-hover);
-  }
-
-  &.is-danger {
-    border-color: transparent;
-    color: #fff;
-    background: var(--td-error-color-6);
-
-    &:hover:not(:disabled) {
-      background: var(--td-error-color-5);
-    }
-  }
 }
 
 </style>

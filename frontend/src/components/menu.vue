@@ -127,15 +127,34 @@
 
             <!-- 历史会话：按来源筛选后统一按日期分组展示 -->
             <div class="submenu" v-if="!uiStore.sidebarCollapsed">
-                <!-- Stable, always-mounted source filter: reserving its row here
-                     (instead of embedding it in the first date group, which
-                     appears/disappears while a bucket loads) prevents the
-                     top-right control from jumping when switching session type. -->
-                <div v-if="showSessionSourceFilter && !batchMode" class="session-list-scope-header">
-                    <SessionSourceFilter inline :emphasized="sessionScopeFilterPinned" :sources="sessionSourceOptions"
+                <div v-if="showSessionSourceFilter" class="session-list-scope-header">
+                    <SessionSourceFilter inline emphasized :sources="sessionSourceOptions"
                         :current="activeSessionBucketKey" @select="switchSessionBucket" />
                 </div>
-                <template v-if="sessionListBooting && !hasAnySession">
+                <div v-if="isWebBucket" class="session-history-controls">
+                    <t-input v-model="webFilters.keyword" clearable :placeholder="t('sessionManagement.search')"
+                        :aria-label="t('sessionManagement.search')">
+                        <template #prefix-icon><t-icon name="search" /></template>
+                    </t-input>
+                    <div class="session-history-tabs" role="group" :aria-label="t('sessionManagement.history')">
+                        <button type="button" :aria-pressed="!webFilters.archived" @click="webFilters.archived = false">
+                            {{ t('sessionManagement.active') }}
+                        </button>
+                        <button type="button" :aria-pressed="webFilters.archived" @click="webFilters.archived = true">
+                            {{ t('sessionManagement.archived') }}
+                        </button>
+                    </div>
+                    <div class="session-history-folders">
+                        <t-select v-model="webFilters.folderId" :options="folderFilterOptions"
+                            :aria-label="t('sessionManagement.folders')" />
+                        <t-dropdown :options="folderActions" trigger="click" @click="onFolderAction">
+                            <t-button variant="text" shape="square" :aria-label="t('sessionManagement.folderActions')">
+                                <template #icon><t-icon name="ellipsis" /></template>
+                            </t-button>
+                        </t-dropdown>
+                    </div>
+                </div>
+                <template v-if="sessionListBooting && !activeBucket">
                     <div v-for="n in 4" :key="'skel-' + n" class="submenu_item_p session-chat-row">
                         <div class="session-list-row session-list-row--flat">
                             <t-skeleton animation="gradient" class="session-list-row__body"
@@ -145,8 +164,7 @@
                 </template>
 
                 <div v-else class="session-filtered-list">
-                    <template
-                        v-if="activeBucket?.loading && !activeBucket.loaded && filteredGroupedSessions.length === 0">
+                    <template v-if="activeBucket && !activeBucket.loaded && !activeBucket.failed && !activeBucket.items.length">
                         <div v-for="n in 4" :key="'bucket-skel-' + n" class="submenu_item_p session-chat-row">
                             <div class="session-list-row session-list-row--flat">
                                 <t-skeleton animation="gradient" class="session-list-row__body"
@@ -154,8 +172,8 @@
                             </div>
                         </div>
                     </template>
-                    <template v-else-if="activeBucket?.loaded && filteredGroupedSessions.length === 0">
-                        <div class="submenu_empty">{{ t('menu.noSessions') }}</div>
+                    <template v-else-if="activeBucket?.loaded && !activeBucket.failed && filteredGroupedSessions.length === 0">
+                        <div class="submenu_empty">{{ emptySessionLabel }}</div>
                     </template>
                     <template v-else>
                         <template v-for="group in filteredGroupedSessions" :key="group.key">
@@ -166,22 +184,21 @@
                             </div>
                             <div v-for="subitem in group.items" :key="subitem.id"
                                 class="submenu_item_p session-chat-row" :data-session-id="subitem.id" :class="{
-                                    'session-chat-row--active': !batchMode && subitem.path === currentSecondpath,
-                                    'session-chat-row--selected': batchMode && batchSelectedIds.includes(subitem.id),
+                                    'session-chat-row--active': subitem.path === currentSecondpath,
                                     'session-chat-row--revealed': revealedSessionId === subitem.id,
+                                    'session-chat-row--with-details': Boolean(subitem.match_excerpt || isWebSearch),
                                 }">
                                 <div class="session-list-row session-list-row--flat">
                                     <div class="session-list-row__body">
-                                        <SessionSidebarRow :item="subitem" :batch-mode="batchMode"
+                                        <SessionSidebarRow :item="subitem"
                                             :running="Boolean(sessionActivityEntries[subitem.id])"
                                             :unread="Boolean(sessionUnread[subitem.id])"
-                                            :active-path="currentSecondpath" :selected-ids="batchSelectedIds"
+                                            :active-path="currentSecondpath"
+                                            :folder-label="isWebSearch ? folderLabel(subitem.folder_id) : ''"
                                             :menu-options="buildSessionMenuOptions(subitem)"
                                             @navigate="gotopage(subitem.path)"
-                                            @toggle-select="toggleBatchSelect(subitem.id)"
                                             @menu-click="handleSessionMenuClick($event, subitem)"
-                                            @rename-submit="renameSessionTitle(subitem, $event.title)"
-                                            @hover-in="mouseenteBotDownr(subitem.id)" @hover-out="mouseleaveBotDown" />
+                                            @rename-submit="renameSessionTitle(subitem, $event.title)" />
                                     </div>
                                 </div>
                             </div>
@@ -193,28 +210,30 @@
                             </span>
                         </div>
                     </template>
+                    <div v-if="activeBucket?.failed" class="submenu_empty" role="status">
+                        {{ t('sessionManagement.loadFailed') }}
+                        <t-button size="small" variant="text" @click="loadBucketPage(activeSessionBucketKey)">
+                            {{ t('common.retry') }}
+                        </t-button>
+                    </div>
                 </div>
             </div>
         </div>
 
-        <!-- 批量管理底部操作条：固定在侧栏底部、用户头像上方 -->
-        <div v-if="batchMode && !uiStore.sidebarCollapsed" class="batch-inline-footer">
-            <div class="batch-footer-left">
-                <t-checkbox :checked="isAllBatchSelected" :indeterminate="isBatchIndeterminate"
-                    @change="toggleBatchSelectAll">
-                    {{ t('batchManage.selectAll') }}
-                </t-checkbox>
-            </div>
-            <div class="batch-footer-right">
-                <t-button size="small" variant="text" @click="exitBatchMode">
-                    {{ t('batchManage.cancel') }}
-                </t-button>
-                <t-button size="small" theme="danger" variant="base" :disabled="batchSelectedIds.length === 0"
-                    :loading="batchDeleting" @click="handleInlineBatchDelete">
-                    {{ t('batchManage.delete') }}{{ batchSelectedIds.length > 0 ? `(${batchDisplayCount})` : '' }}
-                </t-button>
-            </div>
-        </div>
+        <t-dialog :visible="Boolean(folderDialog)" :header="folderDialogTitle" width="360px"
+            :close-on-overlay-click="!folderBusy" :close-on-esc-keydown="!folderBusy"
+            :confirm-btn="folderConfirmButton" :cancel-btn="{ content: t('common.cancel'), disabled: folderBusy }"
+            @close="closeFolderDialog" @confirm="submitFolderDialog">
+            <p v-if="folderDialog?.action === 'delete'">
+                {{ t('sessionManagement.folderDeleteConfirm', { name: folderDialog.name }) }}
+            </p>
+            <t-select v-else-if="folderDialog?.action === 'move'" v-model="folderDraft"
+                :options="folderMoveOptions" :aria-label="t('sessionManagement.folders')" />
+            <form v-else @submit.prevent="submitFolderDialog">
+                <t-input v-model="folderDraft" :maxlength="80" autofocus
+                    :placeholder="t('sessionManagement.folderName')" :aria-label="t('sessionManagement.folderName')" />
+            </form>
+        </t-dialog>
 
         <!-- 下半部分：用户菜单 -->
         <div class="menu_bottom">
@@ -228,17 +247,18 @@
 import { storeToRefs } from 'pinia';
 import { onMounted, onUnmounted, watch, computed, ref, h, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getSessionsList, batchDelSessions, deleteAllSessions, getSession } from "@/api/chat/index";
+import { getSessionsList, getSession, listSessionFolders, saveSessionFolder, deleteSessionFolder, type SessionFolder } from '@/api/chat';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { listAllIMChannels } from '@/api/agent/index';
 import SessionSidebarRow from './SessionSidebarRow.vue';
 import PanelResizeHandle from './PanelResizeHandle.vue';
 import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/utils/sidebarWidth';
 import {
-    clearSession,
-    removeSession,
+    copySessionMarkdown,
+    moveSessionToFolder,
     renameSession,
     SESSION_MUTATION_EVENT,
+    setSessionArchived,
     setSessionPinned,
     type SessionMutationDetail,
 } from './sessionMutations';
@@ -255,7 +275,6 @@ import {
     isChannelBucketKey,
     mergeBucketPage,
     prependSessionToWebBucket,
-    removeSessionFromBuckets,
     type SidebarSessionBucket,
 } from './sessionSidebarBuckets';
 import type { SessionForGrouping } from './sessionGrouping';
@@ -264,6 +283,7 @@ import {
     classifyDateBucket,
     configuredPlatforms,
     groupSessionsByDate,
+    isPersonalWebSession,
     originGroupKey,
     resolveSessionOrigin,
     type DateBucketKey,
@@ -287,7 +307,7 @@ import { useUIStore } from '@/stores/ui';
 import { useCommandPaletteStore } from '@/stores/commandPalette';
 import { useAssistantStore } from '@/stores/assistant';
 import AssistantButton from '@/components/assistant/AssistantButton.vue';
-import { MessagePlugin, DialogPlugin, Icon as TIcon } from "tdesign-vue-next";
+import { MessagePlugin, Icon as TIcon } from 'tdesign-vue-next';
 import UserMenu from '@/components/UserMenu.vue';
 import TenantSelector from '@/components/TenantSelector.vue';
 import { useI18n } from 'vue-i18n';
@@ -357,17 +377,25 @@ const cmdModKeyLabel = isMacLike ? '⌘' : 'Ctrl';
 const route = useRoute();
 const router = useRouter();
 const currentpath = ref('');
-const total = ref(0);
 const sessionBuckets = ref<Record<string, SidebarSessionBucket>>({});
 const bucketOrder = ref<string[]>([]);
 let bucketRequestToken = 0;
+let webRequestToken = 0;
+let folderRequestToken = 0;
+let webSearchTimer: ReturnType<typeof setTimeout> | undefined;
 const sessionListBooting = ref(false);
 const currentSecondpath = ref('');
 const scrollContainer = ref<HTMLElement | null>(null);
 const imPlatforms = ref<string[]>([]);
 const embedChannelNames = ref<Record<string, string>>({});
 const activeSessionBucketKey = ref(DEFAULT_SESSION_BUCKET_KEY);
-const sessionListCanScroll = ref(false);
+const isWebBucket = computed(() => activeSessionBucketKey.value === DEFAULT_SESSION_BUCKET_KEY);
+const sessionScopeKey = computed(() => `${authStore.currentUserId}:${authStore.effectiveTenantId ?? ''}`);
+const webFilters = ref({ archived: false, folderId: 'all', keyword: '' });
+const isWebSearch = computed(() => isWebBucket.value && Boolean(webFilters.value.keyword.trim()));
+const sessionFolders = ref<SessionFolder[]>([]);
+const emptySessionLabel = computed(() => t(isWebSearch.value ? 'sessionManagement.noMatches'
+    : isWebBucket.value && webFilters.value.archived ? 'sessionManagement.noArchived' : 'menu.noSessions'));
 const visibleChannelBuckets = computed(() =>
     bucketOrder.value
         .map((key) => sessionBuckets.value[key])
@@ -375,9 +403,6 @@ const visibleChannelBuckets = computed(() =>
 );
 const showSessionSourceFilter = computed(() =>
     shouldShowSessionSourceFilter(visibleChannelBuckets.value.length),
-);
-const sessionScopeFilterPinned = computed(() =>
-    activeSessionBucketKey.value !== DEFAULT_SESSION_BUCKET_KEY,
 );
 const sessionSourceOptions = computed(() =>
     buildSessionSourceOptions(
@@ -391,35 +416,8 @@ const sessionSourceOptions = computed(() =>
     ),
 );
 const activeBucket = computed(() => sessionBuckets.value[activeSessionBucketKey.value]);
-const hasAnySession = computed(() =>
-    Object.values(sessionBuckets.value).some((bucket) => bucket.items.length > 0),
-);
 type MenuItem = { title: string; icon: string; path: string; childrenPath?: string; children?: any[] };
 const { menuArr, visibleMenuArr } = storeToRefs(usemenuStore);
-let activeSubmenu = ref<string>('');
-
-// 批量管理状态
-const batchMode = ref(false)
-const batchSelectedIds = ref<string[]>([])
-const batchDeleting = ref(false)
-
-const allSessionIds = computed(() => {
-    const chatMenu = (menuArr.value as unknown as MenuItem[]).find((item: MenuItem) => item.path === 'creatChat');
-    if (!chatMenu?.children) return [];
-    return (chatMenu.children as any[]).map((s: any) => s.id);
-})
-
-const isAllBatchSelected = computed(() =>
-    allSessionIds.value.length > 0 && batchSelectedIds.value.length === allSessionIds.value.length
-)
-
-const isBatchIndeterminate = computed(() =>
-    batchSelectedIds.value.length > 0 && batchSelectedIds.value.length < allSessionIds.value.length
-)
-
-const batchDisplayCount = computed(() =>
-    isAllBatchSelected.value ? total.value : batchSelectedIds.value.length
-)
 
 // 是否可以访问所有空间
 const canAccessAllTenants = computed(() => authStore.canAccessAllTenants);
@@ -526,12 +524,12 @@ const dateBucketLabels = computed<Record<DateBucketKey, string>>(() => ({
 const filteredGroupedSessions = computed(() => {
     const bucket = activeBucket.value;
     if (!bucket?.items.length) return [];
+    const rows = bucket.items.map((item) => ({ ...item, path: `chat/${item.id}`, title: item.title || '' }));
+    if (isWebSearch.value || (isWebBucket.value && webFilters.value.archived)) {
+        return [{ key: 'results', label: '', items: rows }];
+    }
     return groupSessionsByDate(
-        bucket.items.map((item) => ({
-            ...item,
-            path: `chat/${item.id}`,
-            title: item.title || '',
-        })),
+        rows,
         dateBucketLabels.value,
         (session) => classifyDateBucket(session.updated_at || session.created_at),
     );
@@ -576,21 +574,19 @@ watch(
     { flush: 'post' },
 );
 
-const refreshSessionListScrollability = async () => {
-    await nextTick();
-    const container = scrollContainer.value;
-    sessionListCanScroll.value = !!container && container.scrollHeight > container.clientHeight + 1;
-};
-
 /** 列表未撑满滚动区时自动续页（按当前可见 DOM 测量，避免折叠导致误判） */
 const ensureBucketFillsViewport = async (key: string) => {
+    const token = bucketRequestToken;
+    const webToken = webRequestToken;
     const MAX_ITERATIONS = 20;
     for (let i = 0; i < MAX_ITERATIONS; i++) {
         await nextTick();
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (token !== bucketRequestToken || key !== activeSessionBucketKey.value || uiStore.sidebarCollapsed
+            || (key === 'web' && webToken !== webRequestToken)) break;
         const container = scrollContainer.value;
         const bucket = sessionBuckets.value[key];
-        if (!container || !bucket || !bucketHasMore(bucket) || bucket.loading) break;
+        if (!container || !bucket || !bucketHasMore(bucket) || bucket.loading || bucket.failed) break;
 
         const hasOverflow = container.scrollHeight > container.clientHeight + 1;
         if (hasOverflow) break;
@@ -601,130 +597,157 @@ const ensureBucketFillsViewport = async (key: string) => {
     }
 };
 
-const mouseenteBotDownr = (val: string) => {
-    activeSubmenu.value = val;
-}
-const mouseleaveBotDown = () => {
-    activeSubmenu.value = '';
-}
-
-const enterBatchMode = () => {
-    batchMode.value = true
-    batchSelectedIds.value = []
-}
-
-const exitBatchMode = () => {
-    batchMode.value = false
-    batchSelectedIds.value = []
-}
-
-const toggleBatchSelect = (id: string) => {
-    const idx = batchSelectedIds.value.indexOf(id)
-    if (idx > -1) {
-        batchSelectedIds.value.splice(idx, 1)
-    } else {
-        batchSelectedIds.value.push(id)
+type FolderDialog = { action: 'create' } | { action: 'move'; id: string }
+    | { action: 'rename' | 'delete'; id: string; name: string };
+const folderDialog = ref<FolderDialog | null>(null);
+const folderDraft = ref('');
+const folderBusy = ref(false);
+const foldersFailed = ref(false);
+const folderMoveOptions = computed(() => [
+    { label: t('sessionManagement.unfiled'), value: 'unfiled' },
+    ...sessionFolders.value.map((folder) => ({ label: folder.name, value: folder.id })),
+]);
+const folderFilterOptions = computed(() => [
+    { label: t('sessionManagement.allFolders'), value: 'all' }, ...folderMoveOptions.value,
+]);
+const selectedFolder = computed(() => sessionFolders.value.find((folder) => folder.id === webFilters.value.folderId));
+const folderActions = computed(() => {
+    if (foldersFailed.value) return [{ content: t('common.retry'), value: 'retry' }];
+    const options = [{ content: t('sessionManagement.createFolder'), value: 'create' }];
+    if (selectedFolder.value) options.push(
+        { content: t('sessionManagement.renameFolder'), value: 'rename' },
+        { content: t('sessionManagement.deleteFolder'), value: 'delete' },
+    );
+    return options;
+});
+const folderDialogTitle = computed(() => {
+    switch (folderDialog.value?.action) {
+        case 'create': return t('sessionManagement.createFolder');
+        case 'rename': return t('sessionManagement.renameFolder');
+        case 'delete': return t('sessionManagement.deleteFolder');
+        case 'move': return t('sessionManagement.moveToFolder');
+        default: return '';
     }
-}
+});
+const folderConfirmButton = computed(() => {
+    const action = folderDialog.value?.action;
+    return {
+        content: t(action === 'move' ? 'sessionManagement.move' : action === 'delete' ? 'common.delete' : 'common.save'),
+        theme: action === 'delete' ? 'danger' as const : 'primary' as const,
+        loading: folderBusy.value,
+        disabled: folderBusy.value || ((action === 'create' || action === 'rename') && !folderDraft.value.trim()),
+    };
+});
+const folderLabel = (id: string | null | undefined) => id
+    ? sessionFolders.value.find((folder) => folder.id === id)?.name || ''
+    : t('sessionManagement.unfiled');
 
-const toggleBatchSelectAll = (checked: boolean) => {
-    batchSelectedIds.value = checked ? [...allSessionIds.value] : []
-}
-
-const handleInlineBatchDelete = () => {
-    if (batchSelectedIds.value.length === 0) return
-    const isDeleteAll = isAllBatchSelected.value
-    const displayCount = batchDisplayCount.value
-    const confirmDialog = DialogPlugin.confirm({
-        header: t('batchManage.deleteConfirmTitle'),
-        body: isDeleteAll
-            ? t('batchManage.deleteAllConfirmBody') || t('batchManage.deleteConfirmBody', { count: displayCount })
-            : t('batchManage.deleteConfirmBody', { count: displayCount }),
-        confirmBtn: { content: t('batchManage.delete'), theme: 'danger' as const },
-        cancelBtn: t('batchManage.cancel'),
-        theme: 'warning',
-        onConfirm: async () => {
-            batchDeleting.value = true
-            try {
-                let res: any
-                if (isDeleteAll) {
-                    res = await deleteAllSessions()
-                } else {
-                    res = await batchDelSessions([...batchSelectedIds.value])
-                }
-                if (res && res.success === true) {
-                    if (isDeleteAll) {
-                        usemenuStore.clearMenuArr();
-                        total.value = 0;
-                        await getMessageList();
-                    } else {
-                        let next = sessionBuckets.value;
-                        for (const id of batchSelectedIds.value) {
-                            next = removeSessionFromBuckets(next, id);
-                        }
-                        sessionBuckets.value = next;
-                        syncMenuStoreFromBuckets();
-                    }
-                    const currentChatId = route.params.chatid as string;
-                    if (currentChatId && (isDeleteAll || batchSelectedIds.value.includes(currentChatId))) {
-                        router.push('/platform/creatChat');
-                    }
-                    batchSelectedIds.value = []
-                    MessagePlugin.success(t('batchManage.deleteSuccess'))
-                    exitBatchMode()
-                } else {
-                    MessagePlugin.error(t('batchManage.deleteFailed'))
-                }
-            } catch {
-                MessagePlugin.error(t('batchManage.deleteFailed'))
-            }
-            batchDeleting.value = false
-            confirmDialog.destroy()
-        },
-    })
-}
-
-const handleSessionMenuClick = (data: { value: string }, item: any) => {
-    if (data?.value === 'delete') {
-        delCard(item);
-    } else if (data?.value === 'clearMessages') {
-        clearMessages(item);
-    } else if (data?.value === 'batchManage') {
-        enterBatchMode()
-    } else if (data?.value === 'pin' || data?.value === 'unpin') {
-        togglePin(item, data.value === 'pin');
+const loadSessionFolders = async (token = bucketRequestToken) => {
+    const requestToken = ++folderRequestToken;
+    const isCurrent = () => token === bucketRequestToken && requestToken === folderRequestToken;
+    try {
+        const response = await listSessionFolders();
+        if (!isCurrent()) return;
+        if (!response.success) throw new Error('folder list failed');
+        sessionFolders.value = response.data;
+        foldersFailed.value = false;
+    } catch {
+        if (!isCurrent()) return;
+        foldersFailed.value = true;
+        MessagePlugin.error(t('sessionManagement.folderLoadFailed'));
     }
 };
 
-// 基于会话来源推导展示用的短标签已经被 platformLogo(<img>) 取代，Web 会话没有图标。
-
-const buildSessionMenuOptions = (item: any) => {
-    const options: any[] = [];
-    if (item.is_pinned) {
-        options.push({
-            content: t('menu.unpin'),
-            value: 'unpin',
-            prefixIcon: () => h(TIcon, { name: 'pin-filled' }),
-        });
-    } else {
-        options.push({
-            content: t('menu.pin'),
-            value: 'pin',
-            prefixIcon: () => h(TIcon, { name: 'pin' }),
-        });
+const onFolderAction = ({ value }: { value?: string | number }) => {
+    if (folderBusy.value) return;
+    const folder = selectedFolder.value;
+    if (value === 'retry') void loadSessionFolders();
+    else if (value === 'create') {
+        folderDraft.value = '';
+        folderDialog.value = { action: 'create' };
+    } else if (folder && (value === 'rename' || value === 'delete')) {
+        folderDraft.value = folder.name;
+        folderDialog.value = { action: value, ...folder };
     }
-    options.push(
-        { content: t('menu.renameSession'), value: 'rename', prefixIcon: () => h(TIcon, { name: 'edit-1' }) },
-        { content: t('menu.clearMessages'), value: 'clearMessages', prefixIcon: () => h(TIcon, { name: 'clear' }) },
-        { content: t('menu.batchManage'), value: 'batchManage', prefixIcon: () => h(TIcon, { name: 'queue' }) },
-        { content: t('upload.deleteRecord'), value: 'delete', theme: 'error', prefixIcon: () => h(TIcon, { name: 'delete' }) },
-    );
+};
+
+const closeFolderDialog = () => {
+    if (!folderBusy.value) folderDialog.value = null;
+};
+
+const submitFolderDialog = async () => {
+    const dialog = folderDialog.value;
+    if (!dialog || folderConfirmButton.value.disabled) return;
+    const token = bucketRequestToken;
+    folderBusy.value = true;
+    try {
+        if (dialog.action === 'move') {
+            await moveSessionToFolder(dialog.id, folderDraft.value === 'unfiled' ? '' : folderDraft.value);
+        } else if (dialog.action === 'delete') {
+            if (!(await deleteSessionFolder(dialog.id)).success) throw new Error('folder delete failed');
+            if (token !== bucketRequestToken) return;
+            sessionFolders.value = sessionFolders.value.filter((folder) => folder.id !== dialog.id);
+            if (webFilters.value.folderId === dialog.id) webFilters.value.folderId = 'unfiled';
+            else resetWebBucket();
+        } else {
+            const response = await saveSessionFolder(folderDraft.value.trim(), dialog.action === 'rename' ? dialog.id : undefined);
+            if (!response.success) throw new Error('folder save failed');
+            if (token !== bucketRequestToken) return;
+            await loadSessionFolders(token);
+        }
+        if (token === bucketRequestToken) folderDialog.value = null;
+    } catch (error) {
+        if (token === bucketRequestToken) {
+            const duplicate = (error as { status?: number })?.status === 409;
+            MessagePlugin.error(t(duplicate ? 'sessionManagement.folderNameTaken'
+                : dialog.action === 'delete' ? 'sessionManagement.folderDeleteFailed'
+                : dialog.action === 'move' ? 'sessionManagement.moveFailed' : 'sessionManagement.folderSaveFailed'));
+        }
+    } finally {
+        if (token === bucketRequestToken) folderBusy.value = false;
+    }
+};
+
+const canManageWebSession = (item: SessionForGrouping) => isWebBucket.value
+    && isPersonalWebSession(item, authStore.effectiveTenantId, authStore.currentUserId);
+
+const handleSessionMenuClick = ({ value }: { value: string }, item: SessionForGrouping) => {
+    if (value === 'pin' || value === 'unpin') {
+        togglePin(item, value === 'pin');
+    } else if (value === 'copyMarkdown') {
+        void copyMarkdown(item);
+    } else if (canManageWebSession(item)) {
+        if (value === 'move' && !folderBusy.value) {
+            folderDraft.value = item.folder_id || 'unfiled';
+            folderDialog.value = { action: 'move', id: item.id };
+        } else if (value === 'archive' || value === 'restore') {
+            void toggleArchive(item, value === 'archive');
+        }
+    }
+};
+
+const buildSessionMenuOptions = (item: SessionForGrouping) => {
+    const option = (key: string, value: string, icon: string) => ({
+        content: t(key), value, prefixIcon: () => h(TIcon, { name: icon }),
+    });
+    const options = [];
+    if (authStore.currentUserId && item.user_id === authStore.currentUserId) {
+        options.push(option('menu.renameSession', 'rename', 'edit-1'));
+        options.push(item.is_pinned ? option('menu.unpin', 'unpin', 'pin-filled') : option('menu.pin', 'pin', 'pin'));
+    }
+    if (canManageWebSession(item)) {
+        options.push(option('sessionManagement.moveToFolder', 'move', 'folder-move'));
+        options.push(item.archived_at
+            ? option('sessionManagement.restore', 'restore', 'rollback')
+            : option('sessionManagement.archive', 'archive', 'folder-zip'));
+        options.push(option('chatHeader.copyMarkdown', 'copyMarkdown', 'file-copy'));
+    }
     return options;
 };
 
 const updateSessionInBuckets = (
     sessionId: string,
-    patch: Partial<{ is_pinned: boolean; pinned_at: string | null; title: string; isNoTitle?: boolean }>,
+    patch: SessionMutationDetail['patch'] & { isNoTitle?: boolean },
 ) => {
     const next: Record<string, SidebarSessionBucket> = {};
     for (const [key, bucket] of Object.entries(sessionBuckets.value)) {
@@ -737,7 +760,7 @@ const updateSessionInBuckets = (
     syncMenuStoreFromBuckets();
 };
 
-const renameSessionTitle = async (item: any, title: string) => {
+const renameSessionTitle = async (item: SessionForGrouping, title: string) => {
     try {
         await renameSession(item.id, title, item.description || '');
         MessagePlugin.success(t('menu.renameSessionSuccess'));
@@ -746,7 +769,7 @@ const renameSessionTitle = async (item: any, title: string) => {
     }
 };
 
-const togglePin = (item: any, pin: boolean) => {
+const togglePin = (item: SessionForGrouping, pin: boolean) => {
     if (pinningIds.value.has(item.id)) return;
     pinningIds.value.add(item.id);
 
@@ -757,17 +780,27 @@ const togglePin = (item: any, pin: boolean) => {
     });
 };
 
-const clearMessages = (item: any) => {
-    clearSession(item.id).then(() => {
-        MessagePlugin.success(t('menu.clearMessagesSuccess'));
-    }).catch(() => {
-        MessagePlugin.error(t('menu.clearMessagesFailed'));
-    });
+const archivingIds = new Set<string>();
+const toggleArchive = async (item: SessionForGrouping, archive: boolean) => {
+    if (archivingIds.has(item.id)) return;
+    archivingIds.add(item.id);
+    try {
+        await setSessionArchived(item.id, archive);
+    } catch {
+        MessagePlugin.error(t('sessionManagement.archiveFailed'));
+    } finally {
+        archivingIds.delete(item.id);
+    }
 };
 
-const delCard = (item: any) => {
-    removeSession(item.id).catch(() => MessagePlugin.error(t('chat.deleteSessionFailed')))
-}
+const copyMarkdown = async (item: SessionForGrouping) => {
+    try {
+        await copySessionMarkdown(item.id, item.title || t('menu.newSession'), t);
+        MessagePlugin.success(t('chatHeader.markdownCopied'));
+    } catch {
+        MessagePlugin.error(t('chatHeader.markdownCopyFailed'));
+    }
+};
 
 
 const debounce = (fn: (...args: any[]) => void, delay: number) => {
@@ -790,14 +823,19 @@ const mapSessionRow = (item: any) => ({
     im_platform: item.im_platform || '',
     description: item.description || '',
     user_id: item.user_id || '',
+    tenant_id: item.tenant_id,
+    kind: item.kind,
+    owner_auth_source: item.owner_auth_source,
     parent_session_id: item.parent_session_id || '',
+    archived_at: item.archived_at ?? null,
+    folder_id: item.folder_id ?? null,
+    match_excerpt: item.match_excerpt,
 });
 
 const syncMenuStoreFromBuckets = () => {
     usemenuStore.clearMenuArr();
     const flat = flattenBucketItems(sessionBuckets.value, bucketOrder.value);
     flat.forEach((item) => usemenuStore.updatemenuArr(item));
-    total.value = flat.length;
 };
 
 const menuChildToSessionRow = (item: Record<string, unknown>): SessionForGrouping & { path: string } => {
@@ -812,6 +850,9 @@ const menuChildToSessionRow = (item: Record<string, unknown>): SessionForGroupin
         im_platform: typeof item.im_platform === 'string' ? item.im_platform : '',
         description: typeof item.description === 'string' ? item.description : '',
         user_id: typeof item.user_id === 'string' ? item.user_id : '',
+        tenant_id: typeof item.tenant_id === 'number' || typeof item.tenant_id === 'string' ? item.tenant_id : undefined,
+        owner_auth_source: typeof item.owner_auth_source === 'string' ? item.owner_auth_source : undefined,
+        archived_at: typeof item.archived_at === 'string' ? item.archived_at : null,
         parent_session_id: typeof item.parent_session_id === 'string' ? item.parent_session_id : '',
     };
 };
@@ -824,18 +865,22 @@ const ensureSessionInSidebar = (sessionId: string) => {
     if (!sessionId || sessionExistsInBuckets(sessionId)) return;
 
     const web = sessionBuckets.value.web;
-    if (!web) return;
+    if (!web || webFilters.value.archived || webFilters.value.folderId !== 'all' || webFilters.value.keyword.trim()) return;
 
     const chatMenu = (menuArr.value as unknown as MenuItem[]).find((item) => item.path === 'creatChat');
     const fromStore = (chatMenu?.children as Record<string, unknown>[] | undefined)
         ?.find((item) => item.id === sessionId);
-    if (!fromStore) return;
+    if (!fromStore || fromStore.archived_at || fromStore.kind) return;
+    const row = menuChildToSessionRow(fromStore);
+    if (resolveSessionOrigin(row).kind !== 'web') return;
 
     sessionBuckets.value = {
         ...sessionBuckets.value,
-        web: prependSessionToWebBucket(web, menuChildToSessionRow(fromStore)),
+        web: prependSessionToWebBucket(web, {
+            ...row, user_id: row.user_id || authStore.currentUserId,
+            tenant_id: row.tenant_id ?? authStore.effectiveTenantId ?? undefined,
+        }),
     };
-    total.value = flattenBucketItems(sessionBuckets.value, bucketOrder.value).length;
 };
 
 const rebuildBucketDefinitions = () => buildBucketDefinitions(
@@ -860,66 +905,95 @@ const probeChannelBucketCounts = async (keys: string[], token: number) => {
             try {
                 const res: any = await getSessionsList(1, 1, bucket.apiSource);
                 if (token !== bucketRequestToken) return;
+                const current = sessionBuckets.value[key];
+                if (!current || current.loaded) return;
                 sessionBuckets.value = {
                     ...sessionBuckets.value,
-                    [key]: applyBucketCountProbe(bucket, res?.total ?? 0),
+                    [key]: applyBucketCountProbe(current, res?.total ?? 0),
                 };
             } catch {
-                if (token !== bucketRequestToken) return;
-                sessionBuckets.value = {
-                    ...sessionBuckets.value,
-                    [key]: applyBucketCountProbe(bucket, 0),
-                };
+                return;
             }
         }),
     );
 };
 
-const loadBucketPage = async (key: string, page?: number, token?: number) => {
-    const activeToken = token ?? bucketRequestToken;
+const loadBucketPage = async (key: string) => {
+    const token = bucketRequestToken;
+    const webToken = webRequestToken;
+    const isCurrent = () => token === bucketRequestToken && (key !== 'web' || webToken === webRequestToken);
     const bucket = sessionBuckets.value[key];
     if (!bucket || bucket.loading) return;
 
-    const nextPage = page ?? bucket.page + 1;
+    const nextPage = bucket.page + 1;
     sessionBuckets.value = {
         ...sessionBuckets.value,
-        [key]: { ...bucket, loading: true },
+        [key]: { ...bucket, loading: true, failed: false },
     };
 
     try {
-        const res: any = await getSessionsList(nextPage, SIDEBAR_BUCKET_PAGE_SIZE, bucket.apiSource);
-        if (activeToken !== bucketRequestToken) return;
+        const { archived, folderId, keyword } = webFilters.value;
+        const res: any = await getSessionsList(nextPage, SIDEBAR_BUCKET_PAGE_SIZE, bucket.apiSource, undefined, {
+            archived, folderId: folderId === 'all' ? '' : folderId, keyword: keyword.trim(),
+        });
+        if (!isCurrent()) return;
+        if (!res?.success) throw new Error('session list failed');
         const rows = (res?.data || []).map((item: any) => mapSessionRow(item));
         const current = sessionBuckets.value[key];
         sessionBuckets.value = {
             ...sessionBuckets.value,
-            [key]: mergeBucketPage(current, rows, res?.total ?? rows.length, nextPage),
+            [key]: { ...mergeBucketPage(current, rows, res?.total ?? rows.length, nextPage), countKnown: true },
         };
         syncMenuStoreFromBuckets();
-        await refreshSessionListScrollability();
     } catch {
-        if (activeToken !== bucketRequestToken) return;
+        if (!isCurrent()) return;
         const current = sessionBuckets.value[key];
         sessionBuckets.value = {
             ...sessionBuckets.value,
-            [key]: { ...current, loading: false, loaded: true },
+            [key]: { ...current, loading: false, failed: true },
         };
     }
 };
+
+const resetWebBucket = (delay = 0) => {
+    const bucket = sessionBuckets.value.web;
+    if (!bucket) return;
+    const token = ++webRequestToken;
+    clearTimeout(webSearchTimer);
+    sessionBuckets.value = { ...sessionBuckets.value, web: createEmptyBucket(bucket) };
+    syncMenuStoreFromBuckets();
+    const reload = async () => {
+        webSearchTimer = undefined;
+        if (token !== webRequestToken || !isWebBucket.value) return;
+        await loadBucketPage('web');
+        if (token === webRequestToken) await ensureBucketFillsViewport('web');
+    };
+    if (delay > 0) webSearchTimer = setTimeout(() => void reload(), delay);
+    else void reload();
+};
+
+watch(
+    [() => webFilters.value.archived, () => webFilters.value.folderId, () => webFilters.value.keyword.trim()],
+    ([archived, folderId, keyword], [previousArchived, previousFolderId, previousKeyword]) => {
+        resetWebBucket(archived === previousArchived && folderId === previousFolderId && keyword !== previousKeyword ? 240 : 0);
+    },
+    { flush: 'sync' },
+);
 
 const switchSessionBucket = async (key: string) => {
     if (key === activeSessionBucketKey.value) return;
     activeSessionBucketKey.value = key;
     const bucket = sessionBuckets.value[key];
-    if (bucket && !bucket.loaded && !bucket.loading) {
-        await loadBucketPage(key, 1);
+    if (bucket && !bucket.loaded && !bucket.loading && (key !== 'web' || !webSearchTimer)) {
+        await loadBucketPage(key);
     }
     await ensureBucketFillsViewport(key);
-    await refreshSessionListScrollability();
 };
 
 const syncActiveBucketFromChat = async (sessionId: string | undefined) => {
     if (!sessionId) return;
+    const token = bucketRequestToken;
+    const activeKey = activeSessionBucketKey.value;
 
     let bucketKey = findSessionBucketKey(sessionBuckets.value, sessionId);
     if (!bucketKey) {
@@ -944,26 +1018,18 @@ const syncActiveBucketFromChat = async (sessionId: string | undefined) => {
                 description: res?.data?.description || '',
                 user_id: res?.data?.user_id || '',
             }));
-            if (sessionBuckets.value[candidate]) {
+            if (res?.success && sessionBuckets.value[candidate]) {
                 bucketKey = candidate;
             }
         } catch {
             // Fall through: leave the default bucket active on lookup failure.
         }
     }
-    if (!bucketKey || bucketKey === activeSessionBucketKey.value) return;
-
-    activeSessionBucketKey.value = bucketKey;
-    const bucket = sessionBuckets.value[bucketKey];
-    if (bucket && !bucket.loaded && !bucket.loading) {
-        await loadBucketPage(bucketKey, 1);
-    }
+    if (token !== bucketRequestToken || route.params.chatid !== sessionId || activeSessionBucketKey.value !== activeKey) return;
+    if (bucketKey && sessionBuckets.value[bucketKey]) await switchSessionBucket(bucketKey);
 };
 
-const initSessionBuckets = async () => {
-    const token = ++bucketRequestToken;
-    sessionListBooting.value = true;
-
+const initSessionBuckets = async (token: number) => {
     const defs = rebuildBucketDefinitions();
     bucketOrder.value = defs.map((def) => def.key);
     const buckets: Record<string, SidebarSessionBucket> = {};
@@ -975,20 +1041,14 @@ const initSessionBuckets = async () => {
     // 首屏：拉 web 会话 + 轻量探测各渠道 count（不拉完整列表）；有会话的渠道才展示文件夹
     const channelKeys = defs.map((def) => def.key).filter((key) => isChannelBucketKey(key));
     await Promise.all([
-        loadBucketPage('web', 1, token),
+        loadBucketPage('web'),
         probeChannelBucketCounts(channelKeys, token),
     ]);
 
     if (token === bucketRequestToken) {
         sessionListBooting.value = false;
-        syncMenuStoreFromBuckets();
         await ensureBucketFillsViewport('web');
-        await refreshSessionListScrollability();
     }
-};
-
-const getMessageList = async () => {
-    await initSessionBuckets();
 };
 
 // 滚动到底时为当前筛选来源加载下一页
@@ -996,7 +1056,7 @@ const checkScrollBottom = async () => {
     const container = scrollContainer.value;
     const key = activeSessionBucketKey.value;
     const bucket = sessionBuckets.value[key];
-    if (!container || !bucket || !bucketHasMore(bucket) || bucket.loading) return;
+    if (uiStore.sidebarCollapsed || !container || !bucket || !bucketHasMore(bucket) || bucket.loading || bucket.failed) return;
 
     const { scrollTop, scrollHeight, clientHeight } = container;
     const hasOverflow = scrollHeight > clientHeight + 1;
@@ -1028,45 +1088,57 @@ async function loadCurrentKbInfo(kbId: string) {
     }
 }
 
-const loadSessionOriginMeta = async () => {
-    try {
-        const res: any = await listAllIMChannels();
-        imPlatforms.value = configuredPlatforms(res?.data || []);
-    } catch {
-        imPlatforms.value = [];
+const loadSessionOriginMeta = async (token: number) => {
+    const [im, embed] = await Promise.allSettled([listAllIMChannels(), listAllEmbedChannels()]);
+    if (token !== bucketRequestToken) return;
+    imPlatforms.value = configuredPlatforms(im.status === 'fulfilled' ? im.value?.data || [] : []);
+    const names: Record<string, string> = {};
+    for (const channel of embed.status === 'fulfilled' ? embed.value?.data || [] : []) {
+        if (channel?.id && channel?.name) names[channel.id] = channel.name;
     }
-    try {
-        const res: any = await listAllEmbedChannels();
-        const names: Record<string, string> = {};
-        for (const ch of res?.data || []) {
-            if (ch?.id && ch?.name) names[ch.id] = ch.name;
-        }
-        embedChannelNames.value = names;
-    } catch {
-        embedChannelNames.value = {};
-    }
+    embedChannelNames.value = names;
 };
 
 const handleSessionMutation = (event: Event) => {
     const detail = (event as CustomEvent<SessionMutationDetail>).detail;
-    if (!detail?.sessionId) return;
-    if (detail.removed || detail.messagesCleared) sessionActivity.dismiss(detail.sessionId);
-    if (detail.patch) {
-        updateSessionInBuckets(detail.sessionId, {
-            ...detail.patch,
-            ...(detail.patch.title ? { isNoTitle: false } : {}),
-        });
+    const patch = detail?.patch;
+    if (!detail?.sessionId || !patch) return;
+    if ('archived_at' in patch || 'folder_id' in patch || (patch.title && webFilters.value.keyword.trim())) {
+        resetWebBucket();
+        return;
     }
-    if (detail.removed) {
-        sessionBuckets.value = removeSessionFromBuckets(sessionBuckets.value, detail.sessionId);
-        syncMenuStoreFromBuckets();
-        if (detail.sessionId === route.params.chatid) {
-            router.push('/platform/creatChat');
-        }
-    }
+    updateSessionInBuckets(detail.sessionId, { ...patch, ...(patch.title ? { isNoTitle: false } : {}) });
 };
 
-onMounted(async () => {
+const reloadSessionScope = async () => {
+    const token = ++bucketRequestToken;
+    ++webRequestToken;
+    clearTimeout(webSearchTimer);
+    webSearchTimer = undefined;
+    sessionBuckets.value = {};
+    usemenuStore.clearMenuArr();
+    activeSessionBucketKey.value = DEFAULT_SESSION_BUCKET_KEY;
+    webFilters.value = { archived: false, folderId: 'all', keyword: '' };
+    sessionFolders.value = [];
+    folderDialog.value = null;
+    folderBusy.value = false;
+    foldersFailed.value = false;
+    sessionListBooting.value = Boolean(authStore.effectiveTenantId && authStore.currentUserId);
+    if (!sessionListBooting.value) return;
+    void loadSessionFolders(token);
+    await loadSessionOriginMeta(token);
+    if (token !== bucketRequestToken) return;
+    await initSessionBuckets(token);
+    if (token !== bucketRequestToken) return;
+    await syncActiveBucketFromChat(route.params.chatid as string | undefined);
+};
+
+watch(sessionScopeKey, () => void reloadSessionScope());
+watch(() => uiStore.sidebarCollapsed, (collapsed) => {
+    if (!collapsed) void ensureBucketFillsViewport(activeSessionBucketKey.value);
+});
+
+onMounted(() => {
     sessionActivity.restore();
     void sessionActivity.refresh();
     sessionActivityTimer = setInterval(() => { void sessionActivity.refresh(); }, 5000);
@@ -1084,15 +1156,8 @@ onMounted(async () => {
         }
     }).catch(() => { })
 
-    await loadCurrentKbInfo((route.params as any)?.kbId as string)
-
-    await loadSessionOriginMeta();
-    await getMessageList();
-    const initialChatId = route.params.chatid as string | undefined;
-    if (initialChatId) {
-        ensureSessionInSidebar(initialChatId);
-        await syncActiveBucketFromChat(initialChatId);
-    }
+    void loadCurrentKbInfo((route.params as any)?.kbId as string);
+    void reloadSessionScope();
     // 若组织列表未加载则拉取一次，用于侧栏「待审批」角标
     if (deploymentCapabilities.isSupported('organizations') && orgStore.organizations.length === 0) {
         orgStore.fetchOrganizations();
@@ -1100,6 +1165,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+    ++bucketRequestToken;
+    clearTimeout(webSearchTimer);
     clearInterval(sessionActivityTimer);
     clearTimeout(forkRevealTimer);
     sessionActivity.clear();
@@ -1296,6 +1363,13 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     box-shadow: 1px 0 0 rgba(0, 0, 0, 0.02);
     transition: width 0.25s ease, min-width 0.25s ease;
     position: relative;
+
+    > :deep(.panel-resize-handle--right::before) {
+        left: auto;
+        right: -24px;
+        width: 28px;
+        transform: translateY(-50%);
+    }
 
     // macOS Wails 桌面：红绿灯位于 HiddenInset 标题栏区域，需让出顶部空间
     html.wails-desktop & {
@@ -1678,33 +1752,59 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         white-space: nowrap;
     }
 
-    // Stable filter control: always mounted and absolutely pinned to the list's
-    // top-right so it visually sits on the first row (e.g. beside "近30天") and
-    // never jumps when switching session type reloads a bucket. It overlays the
-    // empty right side of the first header row, so it needs no reserved height.
     .session-list-scope-header {
-        position: absolute;
-        top: 4px;
-        right: 8px;
-        z-index: 2;
         display: flex;
         justify-content: flex-end;
-        max-width: calc(100% - var(--sidebar-inset-x) - 8px);
+        margin: 0 8px 4px var(--sidebar-inset-x);
 
         :deep(.session-source-filter--inline) {
-            flex: 0 1 auto;
             min-width: 0;
             max-width: 100%;
-            opacity: 0;
-            transition: opacity var(--app-motion-fast) ease;
         }
     }
 
-    .submenu:hover .session-list-scope-header :deep(.session-source-filter--inline),
-    .session-list-scope-header:hover :deep(.session-source-filter--inline),
-    .session-list-scope-header:focus-within :deep(.session-source-filter--inline),
-    .session-list-scope-header :deep(.session-source-filter--inline.session-source-filter--emphasized) {
-        opacity: 1;
+    .session-history-controls {
+        display: grid;
+        gap: 6px;
+        margin: 4px 8px 10px var(--sidebar-inset-x);
+    }
+
+    .session-history-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--app-radius-sm);
+        background: var(--td-bg-color-secondarycontainer);
+
+        button {
+            min-width: 0;
+            min-height: 26px;
+            border: 0;
+            border-radius: var(--app-radius-sm);
+            background: transparent;
+            color: var(--td-text-color-secondary);
+            font: inherit;
+            font-size: var(--app-text-sm);
+            cursor: pointer;
+
+            &[aria-pressed="true"] {
+                background: var(--td-bg-color-container);
+                color: var(--td-text-color-primary);
+                font-weight: 600;
+            }
+        }
+    }
+
+    .session-history-folders {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+
+        :deep(.t-select) {
+            flex: 1;
+            min-width: 0;
+        }
     }
 
     .submenu_item_p {
@@ -1749,8 +1849,11 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
             }
         }
 
-        &.session-chat-row--selected .session-list-row {
-            background: color-mix(in srgb, var(--td-brand-color) 5%, transparent);
+        &.session-chat-row--with-details .session-list-row {
+            height: auto;
+            min-height: 34px;
+            padding-top: 4px;
+            padding-bottom: 4px;
         }
     }
 
@@ -1797,47 +1900,8 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
             color: var(--td-brand-color);
         }
 
-        .submenu_title--batch {
-            margin-left: 4px;
-        }
-
-        &.submenu_item_batch {
-            padding-left: 0;
-        }
     }
 
-    :deep(.submenu_item_batch) {
-        cursor: pointer;
-        user-select: none;
-    }
-
-    .batch-checkbox {
-        flex-shrink: 0;
-    }
-
-}
-
-.batch-inline-footer {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 6px 12px;
-    border-top: 1px solid var(--td-component-stroke);
-    background: var(--td-bg-color-container);
-
-    .batch-footer-left {
-        display: flex;
-        align-items: center;
-        font-size: var(--app-text-md);
-        color: var(--td-text-color-placeholder);
-    }
-
-    .batch-footer-right {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-    }
 }
 
 .menu_item-box {

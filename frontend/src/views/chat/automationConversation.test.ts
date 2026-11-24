@@ -56,15 +56,19 @@ test('normal and embedded conversations keep their composer, while unknown sessi
   assert.ok(!render(null).some(node => node.type === 'InputField'))
 })
 
-test('automation history does not offer fork or rewind actions that lead back to a composer', () => {
-  const fork = source.slice(source.indexOf('function forkAffordanceOf('), source.indexOf('// One pass over the transcript'))
-  const rewind = source.slice(source.indexOf('function canRewindMessage('), source.indexOf('const FORK_PREFILL_KEY'))
+test('automation history does not offer a fork action that leads back to a composer', () => {
+  const fork = source.slice(source.indexOf('function forkAffordanceOf('), source.indexOf('const FORK_PREFILL_KEY'))
   for (const automation of [true, false]) {
-    const actions = runInNewContext(`${fork}\n${rewind}\n({ forkAffordanceOf, canRewindMessage })`, {
+    const actions = runInNewContext(`${fork}\n({ forkAffordanceOf })`, {
       isAutomationSession: { value: automation }, messagesList: [],
-      rewindableIds: { value: new Set(['message']) }, resolveForkAffordance: () => ({ canFork: true }),
+      resolveForkAffordance: () => ({ canFork: true }),
     })
     assert.equal(actions.forkAffordanceOf('message').canFork, !automation)
-    assert.equal(actions.canRewindMessage('message'), !automation)
+  }
+})
+
+test('the web chat and its message controls do not expose destructive rewind', () => {
+  for (const filename of ['./index.vue', './components/usermsg.vue', './components/botmsg.vue', './components/AgentStreamDisplay.vue']) {
+    assert.doesNotMatch(readFileSync(new URL(filename, import.meta.url), 'utf8'), /rewind/i)
   }
 })

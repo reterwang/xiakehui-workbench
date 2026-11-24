@@ -49,6 +49,12 @@ type SessionService interface {
 	// SetSessionPinned pins or unpins the session for the current user scope.
 	// Returns the number of rows affected; 0 signals "not found" to the handler.
 	SetSessionPinned(ctx context.Context, sessionID string, pinned bool) (int64, error)
+	SetSessionArchived(ctx context.Context, sessionID string, archived bool) (*time.Time, error)
+	MoveSessionToFolder(ctx context.Context, sessionID, folderID string) error
+	ListSessionFolders(ctx context.Context) ([]types.SessionFolder, error)
+	CreateSessionFolder(ctx context.Context, name string) (*types.SessionFolder, error)
+	RenameSessionFolder(ctx context.Context, folderID, name string) error
+	DeleteSessionFolder(ctx context.Context, folderID string) error
 	// GenerateTitle generates a title for the current conversation
 	// modelID: optional model ID to use for title generation (if empty, uses first available KnowledgeQA model)
 	GenerateTitle(ctx context.Context, session *types.Session, messages []types.Message, modelID string) (string, error)
@@ -109,6 +115,12 @@ type SessionRepository interface {
 	// Returns the number of rows affected; 0 means the session doesn't exist or is
 	// not visible to this caller.
 	SetPinned(ctx context.Context, tenantID uint64, userID string, id string, pinned bool) (int64, error)
+	SetArchived(ctx context.Context, tenantID uint64, userID, id string, archived bool) (*time.Time, error)
+	MoveToFolder(ctx context.Context, tenantID uint64, userID, id, folderID string) error
+	ListFolders(ctx context.Context, tenantID uint64, userID string) ([]types.SessionFolder, error)
+	CreateFolder(ctx context.Context, folder *types.SessionFolder) error
+	RenameFolder(ctx context.Context, tenantID uint64, userID, id, name string) error
+	DeleteFolder(ctx context.Context, tenantID uint64, userID, id string) error
 	// Delete deletes a session visible to the tenant/user scope.
 	Delete(ctx context.Context, tenantID uint64, userID string, id string) (int64, error)
 	// BatchDelete deletes multiple sessions visible to the tenant/user scope.

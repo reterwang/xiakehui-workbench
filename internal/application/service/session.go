@@ -374,17 +374,31 @@ func (s *sessionService) ListSessions(
 	if query.UserID == "" {
 		return nil, apperrors.NewForbiddenError("会话用户归属缺失")
 	}
+	if query.Archived || query.FolderID != nil || query.SearchMessages {
+		if query.Source != "web" || query.Kind != "" {
+			return nil, apperrors.NewBadRequestError("archive, folder and message filters only apply to web conversations")
+		}
+		tenantID, ownerID, err := sessionManagementScope(ctx)
+		if err != nil {
+			return nil, err
+		}
+		query.TenantID, query.UserID = tenantID, ownerID
+	}
 
 	items, total, err := s.sessionRepo.QueryPaged(ctx, query)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"tenant_id": query.TenantID,
 			"user_id":   query.UserID,
-			"keyword":   query.Keyword,
 			"source":    query.Source,
 			"agent_id":  query.AgentID,
 		})
 		return nil, err
+	}
+	if query.SearchMessages {
+		for _, item := range items {
+			item.MatchExcerpt = sessionMatchExcerpt(item.MatchedContent, query.Keyword)
+		}
 	}
 
 	pagination := &types.Pagination{Page: query.Page, PageSize: query.PageSize}

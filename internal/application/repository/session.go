@@ -73,14 +73,18 @@ func (r *sessionRepository) Get(ctx context.Context, tenantID uint64, userID str
 //
 // It expects sessions aliased as s and a
 // "LEFT JOIN im_channel_sessions ics ON ics.session_id = s.id".
-const webSessionPredicate = "ics.id IS NULL AND (s.description = '' OR s.description NOT LIKE ?) " +
-	"AND (s.user_id IS NULL OR (s.user_id NOT LIKE ? AND s.user_id NOT LIKE ?))"
+const webSessionPredicate = "ics.id IS NULL AND (s.description IS NULL OR s.description NOT LIKE ?) " +
+	"AND (s.user_id IS NULL OR (s.user_id NOT LIKE ? AND s.user_id NOT LIKE ?)) " +
+	"AND COALESCE(s.owner_auth_source, '') IN ('', ?, ?, ?)"
 
 func webSessionPredicateArgs() []any {
 	return []any{
 		types.EmbedSessionMarkerPrefix + "%",
 		types.SessionOwnerAPITenantKeyPrefix + "%",
 		types.SessionOwnerAPIExternalUserPrefix + "%",
+		types.AuthSourceWeb,
+		types.AuthSourceUnknown,
+		types.AuthSourceInternal,
 	}
 }
 
@@ -171,9 +175,15 @@ func (r *sessionRepository) QueryPaged(
 ) ([]*types.SessionListItem, int64, error) {
 	// Dialect-aware bits so the same query works on Postgres and SQLite (Lite build).
 	isPostgres := r.db.Dialector.Name() == "postgres"
-	titleLikeExpr := "LOWER(s.title) LIKE LOWER(?) ESCAPE ?"
-	if isPostgres {
-		titleLikeExpr = "s.title ILIKE ? ESCAPE ?"
+	titleLikeExpr := containsLikePredicate("s.title", isPostgres)
+	keyword := strings.TrimSpace(q.Keyword)
+	pattern := "%" + escapeLikeKeyword(keyword) + "%"
+	searchMessages := q.SearchMessages && keyword != ""
+	messageText := sessionSearchMessageText(isPostgres)
+	matchingMessages := func(selection string) *gorm.DB {
+		return r.db.WithContext(ctx).Table("messages").Select(selection).
+			Where("messages.session_id = s.id AND messages.deleted_at IS NULL AND messages.role IN ('user', 'assistant')").
+			Where(containsLikePredicate(messageText, isPostgres), pattern, likeEscapeChar)
 	}
 	// SQLite (the driver used by Lite) does not support NULLS LAST; its default
 	// nulls ordering puts NULLs first for DESC, which is actually what we want
@@ -186,6 +196,12 @@ func (r *sessionRepository) QueryPaged(
 
 	if q.Kind == types.SessionKindAssistant {
 		orderClause = "s.updated_at DESC"
+	}
+	if q.Archived {
+		orderClause = "s.archived_at DESC, s.updated_at DESC"
+	}
+	if searchMessages {
+		orderClause = "title_rank ASC, s.updated_at DESC"
 	}
 
 	// Base filter shared by count and list queries.
@@ -205,8 +221,22 @@ func (r *sessionRepository) QueryPaged(
 			"(s.description IS NULL OR s.description NOT LIKE ?)",
 			types.SkillMaintenanceSessionMarker+"%",
 		)
-		if kw := strings.TrimSpace(q.Keyword); kw != "" {
-			db = db.Where(titleLikeExpr, "%"+escapeLikeKeyword(kw)+"%", likeEscapeChar)
+		if q.Archived {
+			db = db.Where("s.archived_at IS NOT NULL")
+		} else {
+			db = db.Where("s.archived_at IS NULL")
+		}
+		if q.FolderID != nil {
+			if *q.FolderID == "" {
+				db = db.Where("s.folder_id IS NULL")
+			} else {
+				db = db.Where("s.folder_id = ?", *q.FolderID)
+			}
+		}
+		if searchMessages {
+			db = db.Where("("+titleLikeExpr+" OR EXISTS (?))", pattern, likeEscapeChar, matchingMessages("1"))
+		} else if keyword != "" {
+			db = db.Where(titleLikeExpr, pattern, likeEscapeChar)
 		}
 		return db
 	}
@@ -281,17 +311,24 @@ func (r *sessionRepository) QueryPaged(
 	}
 
 	items := make([]*types.SessionListItem, 0)
-	rowsQ := applyAgent(applySource(applyBase(
-		r.db.WithContext(ctx).Table("sessions AS s").Joins(joinClause),
-	))).
-		Select(`s.*,
+	columns := `s.*,
 			ics.platform       AS im_platform,
 			ics.chat_id        AS im_chat_id,
 			ics.thread_id      AS im_thread_id,
 			ics.user_id        AS im_user_id,
 			ics.agent_id       AS im_agent_id,
-			ics.im_channel_id  AS im_channel_id`).
-		Order(orderClause).
+			ics.im_channel_id  AS im_channel_id`
+	rowsQ := applyAgent(applySource(applyBase(
+		r.db.WithContext(ctx).Table("sessions AS s").Joins(joinClause),
+	)))
+	if searchMessages {
+		content := matchingMessages(messageText).Order("messages.created_at DESC, messages.id DESC").Limit(1)
+		rowsQ = rowsQ.Select(columns+", CASE WHEN "+titleLikeExpr+" THEN 0 ELSE 1 END AS title_rank, (?) AS matched_content",
+			pattern, likeEscapeChar, content)
+	} else {
+		rowsQ = rowsQ.Select(columns)
+	}
+	rowsQ = rowsQ.Order(orderClause + ", s.id DESC").
 		Offset((page - 1) * size).
 		Limit(size)
 	if err := rowsQ.Find(&items).Error; err != nil {

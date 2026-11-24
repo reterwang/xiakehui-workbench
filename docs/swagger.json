@@ -11398,7 +11398,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "Partially update a wiki page by slug. Absent fields keep\ntheir stored value. When `version` is \u003e 0 it acts as an\noptimistic-lock guard: a mismatch with the stored version\nreturns 409 together with the current version so the client\ncan reload and re-apply.",
+                "description": "Partially update a wiki page by slug. Absent fields keep\ntheir stored value. When `version` is > 0 it acts as an\noptimistic-lock guard: a mismatch with the stored version\nreturns 409 together with the current version so the client\ncan reload and re-apply.",
                 "consumes": [
                     "application/json"
                 ],
@@ -14460,15 +14460,7 @@
         },
         "/messages/{session_id}/{id}": {
             "delete": {
-                "security": [
-                    {
-                        "Bearer": []
-                    },
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "从会话中删除指定消息",
+                "description": "对外接口禁止删除会话中的消息。",
                 "consumes": [
                     "application/json"
                 ],
@@ -14478,7 +14470,7 @@
                 "tags": [
                     "消息"
                 ],
-                "summary": "删除消息",
+                "summary": "删除消息（已禁用）",
                 "parameters": [
                     {
                         "type": "string",
@@ -14496,19 +14488,21 @@
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "删除成功",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.MessageResponse"
-                        }
-                    },
-                    "500": {
-                        "description": "服务器错误",
+                    "403": {
+                        "description": "禁止删除消息",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
             }
         },
         "/models": {
@@ -17902,6 +17896,204 @@
                 }
             }
         },
+        "/session-folders": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "会话"
+                ],
+                "summary": "列出当前空间的个人会话文件夹",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-array_github_com_Tencent_WeKnora_internal_types_SessionFolder"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "会话"
+                ],
+                "summary": "新建个人会话文件夹",
+                "parameters": [
+                    {
+                        "description": "文件夹名称",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionFolderNameRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionFolder"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/session-folders/{id}": {
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "会话"
+                ],
+                "summary": "重命名个人会话文件夹",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "文件夹 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "文件夹名称",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionFolderNameRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            },
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "会话"
+                ],
+                "summary": "删除个人会话文件夹；保留其中的会话并移回未分类",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "文件夹 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
         "/sessions": {
             "get": {
                 "security": [
@@ -17970,6 +18162,24 @@
                         "type": "string",
                         "description": "按 Agent 过滤（仅对 IM 会话生效）",
                         "name": "agent_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "仅列出已归档的网页会话；默认只列出未归档会话",
+                        "name": "archived",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "网页会话的文件夹 ID；unfiled 表示未分类，省略表示所有文件夹",
+                        "name": "folder_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "网页会话的关键字同时匹配消息正文；标题命中优先",
+                        "name": "search_messages",
                         "in": "query"
                     }
                 ],
@@ -18043,15 +18253,7 @@
         },
         "/sessions/batch": {
             "delete": {
-                "security": [
-                    {
-                        "Bearer": []
-                    },
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "根据ID列表批量删除对话会话，或设置 delete_all=true 删除当前空间的所有会话",
+                "description": "对外接口禁止批量删除会话，包括 delete_all=true。",
                 "consumes": [
                     "application/json"
                 ],
@@ -18061,33 +18263,23 @@
                 "tags": [
                     "会话"
                 ],
-                "summary": "批量删除会话",
-                "parameters": [
-                    {
-                        "description": "批量删除请求",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler_session.batchDeleteRequest"
-                        }
-                    }
-                ],
+                "summary": "批量删除会话（已禁用）",
                 "responses": {
-                    "200": {
-                        "description": "删除结果",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "请求参数错误",
+                    "403": {
+                        "description": "禁止删除会话",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
             }
         },
         "/sessions/continue-stream/{session_id}": {
@@ -18334,15 +18526,7 @@
                 }
             },
             "delete": {
-                "security": [
-                    {
-                        "Bearer": []
-                    },
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "删除指定的会话",
+                "description": "对外接口始终拒绝删除；网页会话可使用归档。",
                 "consumes": [
                     "application/json"
                 ],
@@ -18352,7 +18536,7 @@
                 "tags": [
                     "会话"
                 ],
-                "summary": "删除会话",
+                "summary": "删除会话（已禁用）",
                 "parameters": [
                     {
                         "type": "string",
@@ -18363,24 +18547,13 @@
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "删除成功",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "404": {
-                        "description": "会话不存在",
+                    "403": {
+                        "description": "禁止删除会话",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     }
-                }
-            }
-        },
-        "/sessions/{id}/messages": {
-            "delete": {
+                },
                 "security": [
                     {
                         "Bearer": []
@@ -18388,8 +18561,11 @@
                     {
                         "ApiKeyAuth": []
                     }
-                ],
-                "description": "删除会话中的所有消息，同时清除 LLM 上下文和聊天历史知识库条目。会话本身保留。",
+                ]
+            }
+        },
+        "/sessions/{id}/archive": {
+            "put": {
                 "consumes": [
                     "application/json"
                 ],
@@ -18399,37 +18575,160 @@
                 "tags": [
                     "会话"
                 ],
-                "summary": "清空会话消息",
+                "summary": "设置网页会话的归档状态",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "会话ID",
+                        "description": "会话 ID",
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "归档状态",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveRequest"
+                        }
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "清空成功",
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_handler_session_sessionArchiveState"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/sessions/{id}/folder": {
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "会话"
+                ],
+                "summary": "移动网页会话；空字符串表示未分类",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "会话 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "目标文件夹",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionFolderMoveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     },
                     "400": {
-                        "description": "请求参数错误",
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     },
                     "404": {
-                        "description": "会话不存在",
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/sessions/{id}/messages": {
+            "delete": {
+                "description": "对外接口禁止清空会话消息。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "会话"
+                ],
+                "summary": "清空会话消息（已禁用）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "会话ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "禁止清空会话消息",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
             }
         },
         "/sessions/{id}/pin": {
@@ -18947,15 +19246,7 @@
         },
         "/sessions/{session_id}/rewind": {
             "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    },
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "回滚当前会话到指定用户或助手消息：删除其后消息，可到达时 git reset 工作区。",
+                "description": "回滚会截断会话历史，对外接口不再提供该操作。",
                 "consumes": [
                     "application/json"
                 ],
@@ -18965,7 +19256,7 @@
                 "tags": [
                     "会话"
                 ],
-                "summary": "回滚会话",
+                "summary": "回滚会话（已禁用）",
                 "parameters": [
                     {
                         "type": "string",
@@ -18973,50 +19264,24 @@
                         "name": "session_id",
                         "in": "path",
                         "required": true
-                    },
-                    {
-                        "description": "回滚请求",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler_session.RewindSessionRequest"
-                        }
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "回滚结果",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "请求参数错误 / 回滚点角色不支持",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "会话或消息不存在",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
-                        }
-                    },
-                    "409": {
-                        "description": "会话正在生成中 / 无检查点 / 沙箱已更换",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "工作区回滚失败",
+                    "403": {
+                        "description": "禁止回滚会话",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
             }
         },
         "/sessions/{session_id}/steer": {
@@ -21488,7 +21753,7 @@
         },
         "/system/admin/tenants/apply-default-storage-quota": {
             "post": {
-                "description": "Resolves the MB override or legacy GB default (DB \u003e ENV \u003e default per setting)\nand writes the effective byte quota to every existing workspace. Bypasses\nthe per-workspace PUT whitelist, which forbids storage_quota\nedits by Owners. SystemAdmin only.\nIdempotent — running twice with the same setting is a no-op.",
+                "description": "Resolves the MB override or legacy GB default (DB > ENV > default per setting)\nand writes the effective byte quota to every existing workspace. Bypasses\nthe per-workspace PUT whitelist, which forbids storage_quota\nedits by Owners. SystemAdmin only.\nIdempotent — running twice with the same setting is a no-op.",
                 "produces": [
                     "application/json"
                 ],
@@ -25991,6 +26256,84 @@
                 }
             }
         },
+        "github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveRequest": {
+            "type": "object",
+            "required": [
+                "archived"
+            ],
+            "properties": {
+                "archived": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveState": {
+            "type": "object",
+            "properties": {
+                "archived_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_handler_session.sessionFolderMoveRequest": {
+            "type": "object",
+            "required": [
+                "folder_id"
+            ],
+            "properties": {
+                "folder_id": {
+                    "type": "string",
+                    "maxLength": 36
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_handler_session.sessionFolderNameRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-array_github_com_Tencent_WeKnora_internal_types_SessionFolder": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.SessionFolder"
+                    }
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_handler_session_sessionArchiveState": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionArchiveState"
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionFolder": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.SessionFolder"
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_im.IMChannel": {
             "type": "object",
             "properties": {
@@ -26896,7 +27239,7 @@
                     ]
                 },
                 "values": {
-                    "description": "ordered low-\u003ehigh for extent attrs",
+                    "description": "ordered low->high for extent attrs",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.AttrValue"
@@ -28443,7 +28786,7 @@
                     "type": "string"
                 },
                 "faq_direct_answer_threshold": {
-                    "description": "FAQ direct answer threshold - if similarity \u003e this value, use FAQ answer directly",
+                    "description": "FAQ direct answer threshold - if similarity > this value, use FAQ answer directly",
                     "type": "number"
                 },
                 "faq_priority_enabled": {
@@ -28503,7 +28846,7 @@
                     "type": "integer"
                 },
                 "mcp_auth_wait_timeout": {
-                    "description": "MCPAuthWaitTimeout is how many seconds to wait for in-conversation OAuth\nauthorization before skipping. \u003c=0 uses the gate's configured timeout.",
+                    "description": "MCPAuthWaitTimeout is how many seconds to wait for in-conversation OAuth\nauthorization before skipping. <=0 uses the gate's configured timeout.",
                     "type": "integer"
                 },
                 "mcp_selection_mode": {
@@ -28865,7 +29208,7 @@
                     "type": "integer"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL is the data-plane gateway that fronts envd. E2B Cloud resolves\n\"\u003cport\u003e-\u003csandboxID\u003e.\u003csandbox_domain\u003e\" through public DNS and TLS, so it\nneeds no value here. Self-hosted E2B-compatible control planes usually\nserve every sandbox from one gateway address and expect the sandbox\nauthority in the Host header; setting this makes WeKnora dial the\ngateway directly instead of requiring wildcard DNS and a certificate\nfor the sandbox domain. An \"http://\" gateway also downgrades the\ndata-plane scheme, which the E2B SDK otherwise pins to https.",
+                    "description": "ProxyURL is the data-plane gateway that fronts envd. E2B Cloud resolves\n\"<port>-<sandboxID>.<sandbox_domain>\" through public DNS and TLS, so it\nneeds no value here. Self-hosted E2B-compatible control planes usually\nserve every sandbox from one gateway address and expect the sandbox\nauthority in the Host header; setting this makes WeKnora dial the\ngateway directly instead of requiring wildcard DNS and a certificate\nfor the sandbox domain. An \"http://\" gateway also downgrades the\ndata-plane scheme, which the E2B SDK otherwise pins to https.",
                     "type": "string"
                 },
                 "sandbox_domain": {
@@ -30038,7 +30381,7 @@
                     "type": "string"
                 },
                 "id": {
-                    "description": "ID is stable and unique within a KB: \"\u003cchunkID\u003e#\u003cindex-in-array\u003e\".",
+                    "description": "ID is stable and unique within a KB: \"<chunkID>#<index-in-array>\".",
                     "type": "string"
                 },
                 "is_enabled": {
@@ -30909,7 +31252,7 @@
                     "x-agent-response": true
                 },
                 "vector_store_id": {
-                    "description": "VectorStoreID references the VectorStore this knowledge base is bound to.\nWhen nil, the KB falls back to the workspace's effective engines derived from\nthe RETRIEVE_DRIVER environment variable (env store flow).\nThis field is set once at creation time and must not be modified afterwards;\nenforcement lives at the GORM layer (`\u003c-:create`) plus the service-layer\nKB update path, which omits this field from its update DTO.",
+                    "description": "VectorStoreID references the VectorStore this knowledge base is bound to.\nWhen nil, the KB falls back to the workspace's effective engines derived from\nthe RETRIEVE_DRIVER environment variable (env store flow).\nThis field is set once at creation time and must not be modified afterwards;\nenforcement lives at the GORM layer (`<-:create`) plus the service-layer\nKB update path, which omits this field from its update DTO.",
                     "type": "string",
                     "x-agent": "vector_store_id"
                 },
@@ -31415,7 +31758,7 @@
                     "type": "boolean"
                 },
                 "image_actions": {
-                    "description": "ImageActions overrides rows of the attribute-\u003ework table for this document\n(merged per action key on top of the knowledge base's table).\nnil keeps the knowledge base's setting.",
+                    "description": "ImageActions overrides rows of the attribute->work table for this document\n(merged per action key on top of the knowledge base's table).\nnil keeps the knowledge base's setting.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ImageActionsConfig"
@@ -32210,7 +32553,7 @@
             "type": "object",
             "properties": {
                 "effective": {
-                    "description": "Effective is what actually happens: WorkspaceEnabled \u0026\u0026 UserEnabled.",
+                    "description": "Effective is what actually happens: WorkspaceEnabled && UserEnabled.",
                     "type": "boolean"
                 },
                 "item_count": {
@@ -32592,7 +32935,7 @@
                     "x-agent-max-runes": "600"
                 },
                 "request_id": {
-                    "description": "The request_id that groups Q\u0026A together",
+                    "description": "The request_id that groups Q&A together",
                     "type": "string",
                     "x-agent": true
                 },
@@ -32615,7 +32958,7 @@
             "type": "object",
             "properties": {
                 "items": {
-                    "description": "List of merged Q\u0026A pairs",
+                    "description": "List of merged Q&A pairs",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.MessageSearchGroupItem"
@@ -34837,6 +35180,9 @@
         "github_com_Tencent_WeKnora_internal_types.Session": {
             "type": "object",
             "properties": {
+                "archived_at": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string",
                     "x-agent": true,
@@ -34847,6 +35193,9 @@
                 },
                 "description": {
                     "description": "Description",
+                    "type": "string"
+                },
+                "folder_id": {
                     "type": "string"
                 },
                 "forked_from_message_id": {
@@ -34922,6 +35271,17 @@
                 }
             }
         },
+        "github_com_Tencent_WeKnora_internal_types.SessionFolder": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_types.SessionLastRequestState": {
             "type": "object",
             "properties": {
@@ -34984,6 +35344,9 @@
         "github_com_Tencent_WeKnora_internal_types.SessionListItem": {
             "type": "object",
             "properties": {
+                "archived_at": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string",
                     "x-agent": true,
@@ -34994,6 +35357,9 @@
                 },
                 "description": {
                     "description": "Description",
+                    "type": "string"
+                },
+                "folder_id": {
                     "type": "string"
                 },
                 "forked_from_message_id": {
@@ -35045,6 +35411,9 @@
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.SessionLastRequestState"
                         }
                     ]
+                },
+                "match_excerpt": {
+                    "type": "string"
                 },
                 "owner_auth_source": {
                     "description": "OwnerAuthSource records, server-side, how UserID was authenticated when\nthe session was created or its owner first bound (AuthSource*).\nPer-user sandbox allocation reads it; client input never sets it\n(CreateSession overwrites). Empty on rows created before the column\nexisted, which means \"unknown\".",
@@ -36895,7 +37264,7 @@
                     "type": "string"
                 },
                 "volume_name": {
-                    "description": "VolumeName is the human-readable volume name, e.g.\n\"weknora-tenant-\u003cid\u003e-skills\".",
+                    "description": "VolumeName is the human-readable volume name, e.g.\n\"weknora-tenant-<id>-skills\".",
                     "type": "string"
                 },
                 "volume_owner_fingerprint": {
@@ -37270,7 +37639,7 @@
                     "type": "integer"
                 },
                 "ingest_max_inflight": {
-                    "description": "IngestMaxInflight caps how many ingest batches for THIS KB may run\nconcurrently in the shared wiki worker pool (standard/Redis mode\nonly). 0 falls back to the hard-coded default (4). Since Phase 3\nremoved the exclusive per-KB lock, one KB's backlog could otherwise\nmonopolize the whole pool during a bulk import and starve other KBs;\nthis knob trades a single KB's peak throughput for cross-KB fairness.\nSet it \u003e= the wiki pool size to effectively disable the cap.",
+                    "description": "IngestMaxInflight caps how many ingest batches for THIS KB may run\nconcurrently in the shared wiki worker pool (standard/Redis mode\nonly). 0 falls back to the hard-coded default (4). Since Phase 3\nremoved the exclusive per-KB lock, one KB's backlog could otherwise\nmonopolize the whole pool during a bulk import and starve other KBs;\nthis knob trades a single KB's peak throughput for cross-KB fairness.\nSet it >= the wiki pool size to effectively disable the cap.",
                     "type": "integer"
                 },
                 "ingest_reduce_parallel": {
@@ -37499,7 +37868,7 @@
                     "type": "integer"
                 },
                 "truncated": {
-                    "description": "true when Returned \u003c Total (after filters)",
+                    "description": "true when Returned < Total (after filters)",
                     "type": "boolean"
                 }
             }
@@ -37697,7 +38066,7 @@
                     "type": "integer"
                 },
                 "source_refs": {
-                    "description": "References to source knowledge IDs that contributed to this page.\nFormat matches the legacy \"\u003cknowledge_id\u003e|\u003cdoc_title\u003e\" convention used\nacross the ingest pipeline, so retract / display code can split on `|`\nto recover the title. Document-level granularity.",
+                    "description": "References to source knowledge IDs that contributed to this page.\nFormat matches the legacy \"<knowledge_id>|<doc_title>\" convention used\nacross the ingest pipeline, so retract / display code can split on `|`\nto recover the title. Document-level granularity.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -37846,7 +38215,7 @@
                     "type": "integer"
                 },
                 "source_refs": {
-                    "description": "References to source knowledge IDs that contributed to this page.\nFormat matches the legacy \"\u003cknowledge_id\u003e|\u003cdoc_title\u003e\" convention used\nacross the ingest pipeline, so retract / display code can split on `|`\nto recover the title. Document-level granularity.",
+                    "description": "References to source knowledge IDs that contributed to this page.\nFormat matches the legacy \"<knowledge_id>|<doc_title>\" convention used\nacross the ingest pipeline, so retract / display code can split on `|`\nto recover the title. Document-level granularity.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -38109,7 +38478,7 @@
                     "type": "string"
                 },
                 "version": {
-                    "description": "Version is the optimistic-lock guard: when \u003e 0 the update is rejected\nwith a conflict if the stored version differs (someone else edited the\npage since the client loaded it). 0 skips the check (legacy clients).",
+                    "description": "Version is the optimistic-lock guard: when > 0 the update is rejected\nwith a conflict if the stored version differs (someone else edited the\npage since the client loaded it). 0 skips the check (legacy clients).",
                     "type": "integer"
                 }
             }
@@ -39869,7 +40238,7 @@
                     "type": "string"
                 },
                 "vector_store_id": {
-                    "description": "VectorStoreID references the VectorStore this knowledge base is bound to.\nWhen nil, the KB falls back to the workspace's effective engines derived from\nthe RETRIEVE_DRIVER environment variable (env store flow).\nThis field is set once at creation time and must not be modified afterwards;\nenforcement lives at the GORM layer (`\u003c-:create`) plus the service-layer\nKB update path, which omits this field from its update DTO.",
+                    "description": "VectorStoreID references the VectorStore this knowledge base is bound to.\nWhen nil, the KB falls back to the workspace's effective engines derived from\nthe RETRIEVE_DRIVER environment variable (env store flow).\nThis field is set once at creation time and must not be modified afterwards;\nenforcement lives at the GORM layer (`<-:create`) plus the service-layer\nKB update path, which omits this field from its update DTO.",
                     "type": "string",
                     "x-agent": "vector_store_id"
                 },
@@ -40497,7 +40866,7 @@
                     }
                 },
                 "icon": {
-                    "description": "Icon is a data: URI (image/svg+xml;base64) ready for \u003cimg src\u003e.",
+                    "description": "Icon is a data: URI (image/svg+xml;base64) ready for <img src>.",
                     "type": "string"
                 },
                 "label": {
@@ -43511,18 +43880,6 @@
                 }
             }
         },
-        "internal_handler_session.RewindSessionRequest": {
-            "type": "object",
-            "required": [
-                "message_id"
-            ],
-            "properties": {
-                "message_id": {
-                    "description": "MessageID is the message to rewind to. A user message deletes itself and\neverything after (the client prefills that question). An assistant\nmessage keeps itself and deletes everything after.",
-                    "type": "string"
-                }
-            }
-        },
         "internal_handler_session.SearchKnowledgeRequest": {
             "type": "object",
             "properties": {
@@ -43665,20 +44022,6 @@
                 "total": {
                     "type": "integer",
                     "x-agent": true
-                }
-            }
-        },
-        "internal_handler_session.batchDeleteRequest": {
-            "type": "object",
-            "properties": {
-                "delete_all": {
-                    "type": "boolean"
-                },
-                "ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
                 }
             }
         },
