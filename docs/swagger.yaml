@@ -980,6 +980,13 @@ definitions:
     required:
     - name
     type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sessionFolderStateRequest:
+    properties:
+      archived:
+        type: boolean
+      pinned:
+        type: boolean
+    type: object
   ? github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-array_github_com_Tencent_WeKnora_internal_types_SessionFolder
   : properties:
       data:
@@ -996,12 +1003,37 @@ definitions:
       success:
         type: boolean
     type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_handler_session_sharedConversation:
+    properties:
+      data:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sharedConversation'
+      success:
+        type: boolean
+    type: object
   ? github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionFolder
   : properties:
       data:
         $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SessionFolder'
       success:
         type: boolean
+    type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionShareInfo:
+    properties:
+      data:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SessionShareInfo'
+      success:
+        type: boolean
+    type: object
+  github_com_Tencent_WeKnora_internal_handler_session.sharedConversation:
+    properties:
+      messages:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SessionTranscriptMessage'
+        type: array
+      shared_at:
+        type: string
+      title:
+        type: string
     type: object
   github_com_Tencent_WeKnora_internal_im.IMChannel:
     properties:
@@ -8154,9 +8186,13 @@ definitions:
     type: object
   github_com_Tencent_WeKnora_internal_types.SessionFolder:
     properties:
+      archived_at:
+        type: string
       id:
         type: string
       name:
+        type: string
+      pinned_at:
         type: string
     type: object
   github_com_Tencent_WeKnora_internal_types.SessionLastRequestState:
@@ -8197,6 +8233,19 @@ definitions:
         type: array
       web_search_enabled:
         type: boolean
+    type: object
+  github_com_Tencent_WeKnora_internal_types.SessionLink:
+    properties:
+      id:
+        type: string
+      kind:
+        enum:
+        - private
+        - share
+        type: string
+    required:
+    - id
+    - kind
     type: object
   github_com_Tencent_WeKnora_internal_types.SessionListItem:
     properties:
@@ -8313,6 +8362,20 @@ definitions:
         description: |-
           UserID is the owner scope for this session. WeKnora user UUIDs, API
           external-user principals, and embed visitor principals all use this column.
+        type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_types.SessionShareInfo:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_types.SessionTranscriptMessage:
+    properties:
+      content:
+        type: string
+      role:
         type: string
     type: object
   github_com_Tencent_WeKnora_internal_types.ShareKnowledgeBaseRequest:
@@ -14463,6 +14526,11 @@ definitions:
       channel:
         description: 'Source channel: "web", "api", "im", etc.'
         type: string
+      conversation_links:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SessionLink'
+        maxItems: 3
+        type: array
       disable_title:
         description: Whether to disable auto title generation
         type: boolean
@@ -26424,6 +26492,74 @@ paths:
       summary: 重命名个人会话文件夹
       tags:
       - 会话
+  /session-folders/{id}/state:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 项目 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 置顶或归档状态
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionFolderStateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionFolder'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 设置个人项目的置顶或归档状态
+      tags:
+      - 会话
+  /session-shares/{share_id}:
+    get:
+      parameters:
+      - description: 分享 ID
+        in: path
+        name: share_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_handler_session_sharedConversation'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 通过链接读取所属空间的会话文字快照
+      tags:
+      - 会话
   /sessions:
     get:
       consumes:
@@ -26748,6 +26884,91 @@ paths:
       - Bearer: []
       - ApiKeyAuth: []
       summary: 取消置顶会话
+      tags:
+      - 会话
+  /sessions/{id}/share:
+    delete:
+      parameters:
+      - description: 会话 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 停止分享本人会话，不影响原会话
+      tags:
+      - 会话
+    get:
+      parameters:
+      - description: 会话 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionShareInfo'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 查看本人会话的分享状态
+      tags:
+      - 会话
+    post:
+      parameters:
+      - description: 会话 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_session.sessionManagementResponse-github_com_Tencent_WeKnora_internal_types_SessionShareInfo'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      summary: 为本人会话生成同空间只读快照链接
       tags:
       - 会话
   /sessions/{id}/steer:

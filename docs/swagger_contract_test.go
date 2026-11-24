@@ -161,6 +161,9 @@ func TestReleaseAPIContracts(t *testing.T) {
 				"/system/admin/users/status":          {"post"},
 				"/system/admin/model-catalog":         {"get", "put"},
 				"/system/admin/model-catalog/preview": {"post"},
+				"/session-folders/{id}/state":         {"put"},
+				"/session-shares/{share_id}":          {"get"},
+				"/sessions/{id}/share":                {"get", "post", "delete"},
 			} {
 				for _, method := range methods {
 					if _, ok := spec.Paths[path][method]; !ok {
@@ -173,6 +176,9 @@ func TestReleaseAPIContracts(t *testing.T) {
 				if spec.Definitions[definition].Properties["overlay"].Type != "object" {
 					t.Errorf("%s.overlay must be a JSON object", name)
 				}
+			}
+			if spec.Definitions["internal_handler_session.CreateKnowledgeQARequest"].Properties["conversation_links"].Type != "array" {
+				t.Error("the chat request must document conversation_links as an array")
 			}
 		})
 	}

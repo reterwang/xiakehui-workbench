@@ -136,23 +136,10 @@
                         :aria-label="t('sessionManagement.search')">
                         <template #prefix-icon><t-icon name="search" /></template>
                     </t-input>
-                    <div class="session-history-tabs" role="group" :aria-label="t('sessionManagement.history')">
-                        <button type="button" :aria-pressed="!webFilters.archived" @click="webFilters.archived = false">
-                            {{ t('sessionManagement.active') }}
-                        </button>
-                        <button type="button" :aria-pressed="webFilters.archived" @click="webFilters.archived = true">
-                            {{ t('sessionManagement.archived') }}
-                        </button>
-                    </div>
-                    <div class="session-history-folders">
-                        <t-select v-model="webFilters.folderId" :options="folderFilterOptions"
-                            :aria-label="t('sessionManagement.folders')" />
-                        <t-dropdown :options="folderActions" trigger="click" @click="onFolderAction">
-                            <t-button variant="text" shape="square" :aria-label="t('sessionManagement.folderActions')">
-                                <template #icon><t-icon name="ellipsis" /></template>
-                            </t-button>
-                        </t-dropdown>
-                    </div>
+                </div>
+                <div v-if="isWebBucket && foldersFailed" class="session-project-error" role="status">
+                    {{ t('sessionManagement.folderLoadFailed') }}
+                    <t-button variant="text" size="small" @click="loadSessionFolders()">{{ t('common.retry') }}</t-button>
                 </div>
                 <template v-if="sessionListBooting && !activeBucket">
                     <div v-for="n in 4" :key="'skel-' + n" class="submenu_item_p session-chat-row">
@@ -172,38 +159,65 @@
                             </div>
                         </div>
                     </template>
-                    <template v-else-if="activeBucket?.loaded && !activeBucket.failed && filteredGroupedSessions.length === 0">
+                    <template v-else-if="activeBucket?.loaded && !activeBucket.failed && !sidebarSections.length">
                         <div class="submenu_empty">{{ emptySessionLabel }}</div>
                     </template>
                     <template v-else>
-                        <template v-for="group in filteredGroupedSessions" :key="group.key">
-                            <div v-if="group.label" class="timeline_header session-list-row session-list-row--flat">
-                                <span class="session-list-row__body">
-                                    <span class="timeline_header-label">{{ group.label }}</span>
-                                </span>
+                        <section v-for="section in sidebarSections" :key="section.key" class="session-section">
+                            <div v-if="section.label && section.foldable" class="session-section-header">
+                                <button type="button" class="session-section-toggle"
+                                    :aria-expanded="!foldedSections.has(section.key)"
+                                    :aria-controls="`session-section-${section.key}`" @click="toggleFold(section.key)">
+                                    {{ section.label }}
+                                    <t-icon :name="foldedSections.has(section.key) ? 'chevron-right' : 'chevron-down'"
+                                        class="session-section-chevron" aria-hidden="true" />
+                                </button>
+                                <t-button v-if="section.key === 'projects'" size="small" variant="text" shape="square"
+                                    :aria-label="t('sessionManagement.createFolder')" :title="t('sessionManagement.createFolder')"
+                                    :disabled="folderBusy" @click="onFolderAction('create')">
+                                    <template #icon><t-icon name="add" /></template>
+                                </t-button>
                             </div>
-                            <div v-for="subitem in group.items" :key="subitem.id"
-                                class="submenu_item_p session-chat-row" :data-session-id="subitem.id" :class="{
-                                    'session-chat-row--active': subitem.path === currentSecondpath,
-                                    'session-chat-row--revealed': revealedSessionId === subitem.id,
-                                    'session-chat-row--with-details': Boolean(subitem.match_excerpt || isWebSearch),
-                                }">
-                                <div class="session-list-row session-list-row--flat">
-                                    <div class="session-list-row__body">
-                                        <SessionSidebarRow :item="subitem"
-                                            :running="Boolean(sessionActivityEntries[subitem.id])"
-                                            :unread="Boolean(sessionUnread[subitem.id])"
-                                            :active-path="currentSecondpath"
-                                            :folder-label="isWebSearch ? folderLabel(subitem.folder_id) : ''"
-                                            :menu-options="buildSessionMenuOptions(subitem)"
-                                            @navigate="gotopage(subitem.path)"
-                                            @menu-click="handleSessionMenuClick($event, subitem)"
-                                            @rename-submit="renameSessionTitle(subitem, $event.title)" />
+                            <div v-else-if="section.label" class="timeline_header session-list-row">{{ section.label }}</div>
+                            <div v-show="!section.foldable || !foldedSections.has(section.key)" :id="`session-section-${section.key}`">
+                                <template v-for="row in section.rows" :key="row.key">
+                                    <div v-if="row.kind === 'label'" class="timeline_header session-list-row">{{ row.label }}</div>
+                                    <div v-else class="submenu_item_p session-chat-row"
+                                        :data-session-id="row.kind === 'session' ? row.item.id : undefined" :class="{
+                                            'session-chat-row--active': row.kind === 'session' && row.item.path === currentSecondpath,
+                                            'session-chat-row--revealed': row.kind === 'session' && revealedSessionId === row.item.id,
+                                            'session-chat-row--with-details': row.kind === 'session' && Boolean(row.item.match_excerpt || isWebSearch),
+                                            'session-chat-row--nested': row.kind === 'session' && row.nested,
+                                        }">
+                                        <div class="session-list-row session-list-row--flat">
+                                            <div class="session-list-row__body">
+                                                <SessionSidebarRow v-if="row.kind === 'project'" :item="row.item"
+                                                    :project-expanded="!foldedSections.has(row.key)" :active-path="currentSecondpath"
+                                                    :pin-action="!row.folder.archived_at" :pin-pending="folderBusy"
+                                                    :menu-options="buildProjectMenuOptions(row.folder)"
+                                                    @navigate="toggleFold(row.key)"
+                                                    @menu-click="onFolderAction($event.value, row.folder)"
+                                                    @pin="onFolderAction(row.folder.pinned_at ? 'unpin' : 'pin', row.folder)" />
+                                                <SessionSidebarRow v-else :item="row.item"
+                                                    :running="Boolean(sessionActivityEntries[row.item.id])"
+                                                    :unread="Boolean(sessionUnread[row.item.id])"
+                                                    :active-path="currentSecondpath"
+                                                    :pin-action="canManageWebSession(row.item) && !webFilters.archived"
+                                                    :pin-pending="pinningIds.has(row.item.id)"
+                                                    :folder-label="isWebSearch ? folderLabel(row.item.folder_id) : ''"
+                                                    :menu-options="buildSessionMenuOptions(row.item)"
+                                                    @navigate="gotopage(row.item.path)"
+                                                    @menu-click="handleSessionMenuClick($event, row.item)"
+                                                    @pin="togglePin(row.item, !row.item.is_pinned)"
+                                                    @rename-submit="renameSessionTitle(row.item, $event.title)" />
+                                            </div>
+                                        </div>
                                     </div>
-                                </div>
+                                </template>
+                                <p v-if="section.empty && !section.rows.length" class="session-section-empty">{{ section.empty }}</p>
                             </div>
-                        </template>
-                        <div v-if="activeBucket?.loading && filteredGroupedSessions.length > 0"
+                        </section>
+                        <div v-if="activeBucket?.loading && sidebarSections.length > 0"
                             class="session-list-loading session-list-row session-list-row--flat">
                             <span class="session-list-row__body">
                                 <t-loading size="small" />
@@ -216,7 +230,14 @@
                             {{ t('common.retry') }}
                         </t-button>
                     </div>
+                    <t-button v-else-if="canLoadMore" size="small" variant="text" class="session-load-more"
+                        @click="loadBucketPage(activeSessionBucketKey)">{{ t('sessionManagement.loadMore') }}</t-button>
                 </div>
+                <button v-if="isWebBucket" type="button" class="session-archive-link" :aria-pressed="webFilters.archived"
+                    @click="toggleArchiveView">
+                    <t-icon :name="webFilters.archived ? 'arrow-left' : 'folder-zip'" aria-hidden="true" />
+                    {{ t(webFilters.archived ? 'sessionManagement.backToChats' : 'sessionManagement.archive') }}
+                </button>
             </div>
         </div>
 
@@ -224,8 +245,8 @@
             :close-on-overlay-click="!folderBusy" :close-on-esc-keydown="!folderBusy"
             :confirm-btn="folderConfirmButton" :cancel-btn="{ content: t('common.cancel'), disabled: folderBusy }"
             @close="closeFolderDialog" @confirm="submitFolderDialog">
-            <p v-if="folderDialog?.action === 'delete'">
-                {{ t('sessionManagement.folderDeleteConfirm', { name: folderDialog.name }) }}
+            <p v-if="folderDialog?.action === 'archive'">
+                {{ t('sessionManagement.projectArchiveConfirm', { name: folderDialog.name }) }}
             </p>
             <t-select v-else-if="folderDialog?.action === 'move'" v-model="folderDraft"
                 :options="folderMoveOptions" :aria-label="t('sessionManagement.folders')" />
@@ -234,6 +255,8 @@
                     :placeholder="t('sessionManagement.folderName')" :aria-label="t('sessionManagement.folderName')" />
             </form>
         </t-dialog>
+        <SessionShareDialog v-if="shareSession" :session-id="shareSession.id" :title="shareSession.title || t('menu.newSession')"
+            @close="shareSession = null" />
 
         <!-- 下半部分：用户菜单 -->
         <div class="menu_bottom">
@@ -247,10 +270,13 @@
 import { storeToRefs } from 'pinia';
 import { onMounted, onUnmounted, watch, computed, ref, h, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getSessionsList, getSession, listSessionFolders, saveSessionFolder, deleteSessionFolder, type SessionFolder } from '@/api/chat';
+import { getSessionsList, getSession, listSessionFolders, saveSessionFolder, updateSessionFolderState, type SessionFolder } from '@/api/chat';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { listAllIMChannels } from '@/api/agent/index';
 import SessionSidebarRow from './SessionSidebarRow.vue';
+import SessionShareDialog from './SessionShareDialog.vue';
+import { partitionWebSessions, type SidebarChat } from './sessionSidebarTree';
+import { copyToClipboard } from '@/utils/clipboard';
 import PanelResizeHandle from './PanelResizeHandle.vue';
 import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/utils/sidebarWidth';
 import {
@@ -391,9 +417,17 @@ const embedChannelNames = ref<Record<string, string>>({});
 const activeSessionBucketKey = ref(DEFAULT_SESSION_BUCKET_KEY);
 const isWebBucket = computed(() => activeSessionBucketKey.value === DEFAULT_SESSION_BUCKET_KEY);
 const sessionScopeKey = computed(() => `${authStore.currentUserId}:${authStore.effectiveTenantId ?? ''}`);
-const webFilters = ref({ archived: false, folderId: 'all', keyword: '' });
+const webFilters = ref({ archived: false, keyword: '' });
 const isWebSearch = computed(() => isWebBucket.value && Boolean(webFilters.value.keyword.trim()));
 const sessionFolders = ref<SessionFolder[]>([]);
+const shareSession = ref<SessionForGrouping | null>(null);
+const foldedSections = ref(new Set<string>());
+const toggleFold = (key: string) => {
+    if (!foldedSections.value.delete(key)) foldedSections.value.add(key);
+};
+const toggleArchiveView = () => {
+    webFilters.value = { archived: !webFilters.value.archived, keyword: '' };
+};
 const emptySessionLabel = computed(() => t(isWebSearch.value ? 'sessionManagement.noMatches'
     : isWebBucket.value && webFilters.value.archived ? 'sessionManagement.noArchived' : 'menu.noSessions'));
 const visibleChannelBuckets = computed(() =>
@@ -416,6 +450,7 @@ const sessionSourceOptions = computed(() =>
     ),
 );
 const activeBucket = computed(() => sessionBuckets.value[activeSessionBucketKey.value]);
+const canLoadMore = computed(() => Boolean(activeBucket.value?.loaded && !activeBucket.value.loading && bucketHasMore(activeBucket.value)));
 type MenuItem = { title: string; icon: string; path: string; childrenPath?: string; children?: any[] };
 const { menuArr, visibleMenuArr } = storeToRefs(usemenuStore);
 
@@ -521,18 +556,43 @@ const dateBucketLabels = computed<Record<DateBucketKey, string>>(() => ({
     earlier: t('time.earlier'),
 }));
 
-const filteredGroupedSessions = computed(() => {
-    const bucket = activeBucket.value;
-    if (!bucket?.items.length) return [];
-    const rows = bucket.items.map((item) => ({ ...item, path: `chat/${item.id}`, title: item.title || '' }));
-    if (isWebSearch.value || (isWebBucket.value && webFilters.value.archived)) {
-        return [{ key: 'results', label: '', items: rows }];
-    }
-    return groupSessionsByDate(
-        rows,
-        dateBucketLabels.value,
-        (session) => classifyDateBucket(session.updated_at || session.created_at),
-    );
+type SidebarRow = { kind: 'session'; key: string; item: SidebarChat; nested: boolean }
+    | { kind: 'project'; key: string; item: SidebarChat; folder: SessionFolder }
+    | { kind: 'label'; key: string; label: string };
+type SidebarSection = { key: string; label: string; rows: SidebarRow[]; foldable?: boolean; empty?: string };
+const sessionRows = (items: SidebarChat[], nested = false): SidebarRow[] => items.map((item) => ({ kind: 'session', key: item.id, item, nested }));
+const byDate = (items: SidebarChat[]) => groupSessionsByDate(items, dateBucketLabels.value,
+    (session) => classifyDateBucket(session.updated_at || session.created_at));
+
+const sidebarSections = computed<SidebarSection[]>(() => {
+    const items = (activeBucket.value?.items ?? []).map((item) => ({ ...item, path: `chat/${item.id}`, title: item.title || '' }));
+    if (!isWebBucket.value) return byDate(items).map(({ key, label, items }) => ({ key, label, rows: sessionRows(items) }));
+    if (isWebSearch.value) return items.length ? [{ key: 'results', label: '', rows: sessionRows(items) }] : [];
+
+    const archived = webFilters.value.archived;
+    const { projects, pinned, unfiled } = partitionWebSessions(items, sessionFolders.value, archived);
+    const projectRows = ({ folder, sessions }: typeof projects[number]): SidebarRow[] => {
+        const key = `project-${folder.id}`;
+        return [
+            { kind: 'project', key, folder, item: { id: folder.id, path: '', title: folder.name, is_pinned: Boolean(folder.pinned_at) } },
+            ...(foldedSections.value.has(key) ? [] : sessionRows(sessions, true)),
+        ];
+    };
+    const folderRows = projects.filter(({ folder }) => archived || !folder.pinned_at).flatMap(projectRows);
+    if (archived) return [
+        { key: 'archived-projects', label: t('sessionManagement.archivedProjects'), rows: folderRows, foldable: true, empty: t('sessionManagement.noProjects') },
+        { key: 'archived-sessions', label: t('sessionManagement.archived'), rows: sessionRows(unfiled), foldable: true, empty: t('sessionManagement.noArchived') },
+    ];
+    const pinnedProjects = projects.filter(({ folder }) => folder.pinned_at)
+        .sort((left, right) => (right.folder.pinned_at ?? '').localeCompare(left.folder.pinned_at ?? ''));
+    pinned.sort((left, right) => (right.pinned_at ?? '').localeCompare(left.pinned_at ?? ''));
+    return [
+        { key: 'pinned', label: t('time.pinned'), rows: [...pinnedProjects.flatMap(projectRows), ...sessionRows(pinned)], foldable: true, empty: t('sessionManagement.noPins') },
+        { key: 'projects', label: t('sessionManagement.folders'), rows: folderRows, foldable: true, empty: t('sessionManagement.noProjects') },
+        { key: 'recent', label: t('sessionManagement.recent'), rows: byDate(unfiled).flatMap(({ key, label, items }) => [
+            { kind: 'label' as const, key, label }, ...sessionRows(items),
+        ]), foldable: true, empty: t('menu.noSessions') },
+    ];
 });
 
 // Only a locally created fork requests attention; loading history and switching
@@ -550,7 +610,8 @@ watch(
     () => {
         const id = pendingForkRevealId.value;
         return id && !uiStore.sidebarCollapsed && currentSecondpath.value === `chat/${id}`
-            && filteredGroupedSessions.value.some((group) => group.items.some((item) => item.id === id))
+            && sidebarSections.value.some((section) => !foldedSections.value.has(section.key)
+                && section.rows.some((row) => row.kind === 'session' && row.item.id === id))
             ? id : '';
     },
     (id) => {
@@ -598,33 +659,20 @@ const ensureBucketFillsViewport = async (key: string) => {
 };
 
 type FolderDialog = { action: 'create' } | { action: 'move'; id: string }
-    | { action: 'rename' | 'delete'; id: string; name: string };
+    | { action: 'edit' | 'archive'; id: string; name: string };
 const folderDialog = ref<FolderDialog | null>(null);
 const folderDraft = ref('');
 const folderBusy = ref(false);
 const foldersFailed = ref(false);
 const folderMoveOptions = computed(() => [
     { label: t('sessionManagement.unfiled'), value: 'unfiled' },
-    ...sessionFolders.value.map((folder) => ({ label: folder.name, value: folder.id })),
+    ...sessionFolders.value.filter((folder) => !folder.archived_at).map((folder) => ({ label: folder.name, value: folder.id })),
 ]);
-const folderFilterOptions = computed(() => [
-    { label: t('sessionManagement.allFolders'), value: 'all' }, ...folderMoveOptions.value,
-]);
-const selectedFolder = computed(() => sessionFolders.value.find((folder) => folder.id === webFilters.value.folderId));
-const folderActions = computed(() => {
-    if (foldersFailed.value) return [{ content: t('common.retry'), value: 'retry' }];
-    const options = [{ content: t('sessionManagement.createFolder'), value: 'create' }];
-    if (selectedFolder.value) options.push(
-        { content: t('sessionManagement.renameFolder'), value: 'rename' },
-        { content: t('sessionManagement.deleteFolder'), value: 'delete' },
-    );
-    return options;
-});
 const folderDialogTitle = computed(() => {
     switch (folderDialog.value?.action) {
         case 'create': return t('sessionManagement.createFolder');
-        case 'rename': return t('sessionManagement.renameFolder');
-        case 'delete': return t('sessionManagement.deleteFolder');
+        case 'edit': return t('sessionManagement.renameFolder');
+        case 'archive': return t('sessionManagement.archiveProject');
         case 'move': return t('sessionManagement.moveToFolder');
         default: return '';
     }
@@ -632,10 +680,10 @@ const folderDialogTitle = computed(() => {
 const folderConfirmButton = computed(() => {
     const action = folderDialog.value?.action;
     return {
-        content: t(action === 'move' ? 'sessionManagement.move' : action === 'delete' ? 'common.delete' : 'common.save'),
-        theme: action === 'delete' ? 'danger' as const : 'primary' as const,
+        content: t(action === 'move' ? 'sessionManagement.move' : action === 'archive' ? 'sessionManagement.archiveProject' : 'common.save'),
+        theme: 'primary' as const,
         loading: folderBusy.value,
-        disabled: folderBusy.value || ((action === 'create' || action === 'rename') && !folderDraft.value.trim()),
+        disabled: folderBusy.value || ((action === 'create' || action === 'edit') && !folderDraft.value.trim()),
     };
 });
 const folderLabel = (id: string | null | undefined) => id
@@ -658,16 +706,34 @@ const loadSessionFolders = async (token = bucketRequestToken) => {
     }
 };
 
-const onFolderAction = ({ value }: { value?: string | number }) => {
+const setProjectState = async (folderId: string, state: { pinned?: boolean; archived?: boolean }, token: number) => {
+    const response = await updateSessionFolderState(folderId, state);
+    if (token !== bucketRequestToken) return;
+    if (!response.success) throw new Error('project update failed');
+    sessionFolders.value = sessionFolders.value.map((folder) => folder.id === folderId ? response.data : folder);
+    const updated = response.data;
+    foldedSections.value.delete(updated.archived_at ? 'archived-projects' : updated.pinned_at ? 'pinned' : 'projects');
+    if (state.archived !== undefined) resetWebBucket();
+};
+
+const onFolderAction = async (value: string, folder?: SessionFolder) => {
     if (folderBusy.value) return;
-    const folder = selectedFolder.value;
-    if (value === 'retry') void loadSessionFolders();
-    else if (value === 'create') {
+    if (value === 'create') {
         folderDraft.value = '';
         folderDialog.value = { action: 'create' };
-    } else if (folder && (value === 'rename' || value === 'delete')) {
+    } else if (folder && (value === 'edit' || value === 'archive')) {
         folderDraft.value = folder.name;
         folderDialog.value = { action: value, ...folder };
+    } else if (folder && ['pin', 'unpin', 'restore'].includes(value)) {
+        const token = bucketRequestToken;
+        folderBusy.value = true;
+        try {
+            await setProjectState(folder.id, value === 'restore' ? { archived: false } : { pinned: value === 'pin' }, token);
+        } catch {
+            if (token === bucketRequestToken) MessagePlugin.error(t('sessionManagement.folderSaveFailed'));
+        } finally {
+            if (token === bucketRequestToken) folderBusy.value = false;
+        }
     }
 };
 
@@ -683,16 +749,13 @@ const submitFolderDialog = async () => {
     try {
         if (dialog.action === 'move') {
             await moveSessionToFolder(dialog.id, folderDraft.value === 'unfiled' ? '' : folderDraft.value);
-        } else if (dialog.action === 'delete') {
-            if (!(await deleteSessionFolder(dialog.id)).success) throw new Error('folder delete failed');
-            if (token !== bucketRequestToken) return;
-            sessionFolders.value = sessionFolders.value.filter((folder) => folder.id !== dialog.id);
-            if (webFilters.value.folderId === dialog.id) webFilters.value.folderId = 'unfiled';
-            else resetWebBucket();
+        } else if (dialog.action === 'archive') {
+            await setProjectState(dialog.id, { archived: true }, token);
         } else {
-            const response = await saveSessionFolder(folderDraft.value.trim(), dialog.action === 'rename' ? dialog.id : undefined);
+            const response = await saveSessionFolder(folderDraft.value.trim(), dialog.action === 'edit' ? dialog.id : undefined);
             if (!response.success) throw new Error('folder save failed');
             if (token !== bucketRequestToken) return;
+            foldedSections.value.delete('projects');
             await loadSessionFolders(token);
         }
         if (token === bucketRequestToken) folderDialog.value = null;
@@ -700,7 +763,6 @@ const submitFolderDialog = async () => {
         if (token === bucketRequestToken) {
             const duplicate = (error as { status?: number })?.status === 409;
             MessagePlugin.error(t(duplicate ? 'sessionManagement.folderNameTaken'
-                : dialog.action === 'delete' ? 'sessionManagement.folderDeleteFailed'
                 : dialog.action === 'move' ? 'sessionManagement.moveFailed' : 'sessionManagement.folderSaveFailed'));
         }
     } finally {
@@ -711,14 +773,37 @@ const submitFolderDialog = async () => {
 const canManageWebSession = (item: SessionForGrouping) => isWebBucket.value
     && isPersonalWebSession(item, authStore.effectiveTenantId, authStore.currentUserId);
 
+const sessionMenuOption = (key: string, value: string, icon: string) => ({
+    content: t(key), value, prefixIcon: () => h(TIcon, { name: icon }),
+});
+
+const buildProjectMenuOptions = (folder: SessionFolder) => {
+    const options = [sessionMenuOption('sessionManagement.renameFolder', 'edit', 'edit-1')];
+    if (!folder.archived_at) options.push(folder.pinned_at
+        ? sessionMenuOption('menu.unpin', 'unpin', 'pin-filled') : sessionMenuOption('sessionManagement.pinProject', 'pin', 'pin'));
+    options.push(folder.archived_at
+        ? sessionMenuOption('sessionManagement.restoreProject', 'restore', 'rollback')
+        : sessionMenuOption('sessionManagement.archiveProject', 'archive', 'folder-zip'));
+    return options;
+};
+
+const copyPrivateLink = async (sessionId: string) => {
+    const path = router.resolve({ name: 'chat', params: { chatid: sessionId } }).href;
+    const success = await copyToClipboard(new URL(path, window.location.origin).href);
+    if (success) MessagePlugin.success(t('sessionManagement.privateLinkCopied'));
+    else MessagePlugin.error(t('sessionManagement.linkCopyFailed'));
+};
+
 const handleSessionMenuClick = ({ value }: { value: string }, item: SessionForGrouping) => {
     if (value === 'pin' || value === 'unpin') {
         togglePin(item, value === 'pin');
     } else if (value === 'copyMarkdown') {
         void copyMarkdown(item);
     } else if (canManageWebSession(item)) {
-        if (value === 'move' && !folderBusy.value) {
-            folderDraft.value = item.folder_id || 'unfiled';
+        if (value === 'copyPrivateLink') void copyPrivateLink(item.id);
+        else if (value === 'share') shareSession.value = item;
+        else if (value === 'move' && !folderBusy.value) {
+            folderDraft.value = folderMoveOptions.value.some((option) => option.value === item.folder_id) ? item.folder_id! : 'unfiled';
             folderDialog.value = { action: 'move', id: item.id };
         } else if (value === 'archive' || value === 'restore') {
             void toggleArchive(item, value === 'archive');
@@ -727,19 +812,20 @@ const handleSessionMenuClick = ({ value }: { value: string }, item: SessionForGr
 };
 
 const buildSessionMenuOptions = (item: SessionForGrouping) => {
-    const option = (key: string, value: string, icon: string) => ({
-        content: t(key), value, prefixIcon: () => h(TIcon, { name: icon }),
-    });
+    const option = sessionMenuOption;
     const options = [];
     if (authStore.currentUserId && item.user_id === authStore.currentUserId) {
         options.push(option('menu.renameSession', 'rename', 'edit-1'));
-        options.push(item.is_pinned ? option('menu.unpin', 'unpin', 'pin-filled') : option('menu.pin', 'pin', 'pin'));
+        if (!isWebBucket.value || !webFilters.value.archived) {
+            options.push(item.is_pinned ? option('menu.unpin', 'unpin', 'pin-filled') : option('menu.pin', 'pin', 'pin'));
+        }
     }
     if (canManageWebSession(item)) {
+        options.push(option('sessionManagement.copyPrivateLink', 'copyPrivateLink', 'link'));
+        options.push(option('sessionManagement.share', 'share', 'share'));
         options.push(option('sessionManagement.moveToFolder', 'move', 'folder-move'));
-        options.push(item.archived_at
-            ? option('sessionManagement.restore', 'restore', 'rollback')
-            : option('sessionManagement.archive', 'archive', 'folder-zip'));
+        if (item.archived_at) options.push(option('sessionManagement.restore', 'restore', 'rollback'));
+        else if (!webFilters.value.archived) options.push(option('sessionManagement.archive', 'archive', 'folder-zip'));
         options.push(option('chatHeader.copyMarkdown', 'copyMarkdown', 'file-copy'));
     }
     return options;
@@ -773,7 +859,12 @@ const togglePin = (item: SessionForGrouping, pin: boolean) => {
     if (pinningIds.value.has(item.id)) return;
     pinningIds.value.add(item.id);
 
-    setSessionPinned(item.id, pin).catch(() => {
+    setSessionPinned(item.id, pin).then(() => {
+        if (!isWebBucket.value) return;
+        const project = sessionFolders.value.find((folder) => folder.id === item.folder_id);
+        foldedSections.value.delete(pin || project?.pinned_at ? 'pinned' : project ? 'projects' : 'recent');
+        if (!pin && project) foldedSections.value.delete(`project-${project.id}`);
+    }).catch(() => {
         MessagePlugin.error(pin ? t('menu.pinFailed') : t('menu.unpinFailed'));
     }).finally(() => {
         pinningIds.value.delete(item.id);
@@ -845,6 +936,7 @@ const menuChildToSessionRow = (item: Record<string, unknown>): SessionForGroupin
         path: typeof item.path === 'string' ? item.path : `chat/${id}`,
         title: typeof item.title === 'string' ? item.title : undefined,
         is_pinned: !!item.is_pinned,
+        pinned_at: typeof item.pinned_at === 'string' ? item.pinned_at : null,
         created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
         updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
         im_platform: typeof item.im_platform === 'string' ? item.im_platform : '',
@@ -853,6 +945,7 @@ const menuChildToSessionRow = (item: Record<string, unknown>): SessionForGroupin
         tenant_id: typeof item.tenant_id === 'number' || typeof item.tenant_id === 'string' ? item.tenant_id : undefined,
         owner_auth_source: typeof item.owner_auth_source === 'string' ? item.owner_auth_source : undefined,
         archived_at: typeof item.archived_at === 'string' ? item.archived_at : null,
+        folder_id: typeof item.folder_id === 'string' ? item.folder_id : null,
         parent_session_id: typeof item.parent_session_id === 'string' ? item.parent_session_id : '',
     };
 };
@@ -865,7 +958,7 @@ const ensureSessionInSidebar = (sessionId: string) => {
     if (!sessionId || sessionExistsInBuckets(sessionId)) return;
 
     const web = sessionBuckets.value.web;
-    if (!web || webFilters.value.archived || webFilters.value.folderId !== 'all' || webFilters.value.keyword.trim()) return;
+    if (!web || webFilters.value.archived || webFilters.value.keyword.trim()) return;
 
     const chatMenu = (menuArr.value as unknown as MenuItem[]).find((item) => item.path === 'creatChat');
     const fromStore = (chatMenu?.children as Record<string, unknown>[] | undefined)
@@ -932,9 +1025,9 @@ const loadBucketPage = async (key: string) => {
     };
 
     try {
-        const { archived, folderId, keyword } = webFilters.value;
+        const { archived, keyword } = webFilters.value;
         const res: any = await getSessionsList(nextPage, SIDEBAR_BUCKET_PAGE_SIZE, bucket.apiSource, undefined, {
-            archived, folderId: folderId === 'all' ? '' : folderId, keyword: keyword.trim(),
+            archived, folderId: '', keyword: keyword.trim(),
         });
         if (!isCurrent()) return;
         if (!res?.success) throw new Error('session list failed');
@@ -973,9 +1066,9 @@ const resetWebBucket = (delay = 0) => {
 };
 
 watch(
-    [() => webFilters.value.archived, () => webFilters.value.folderId, () => webFilters.value.keyword.trim()],
-    ([archived, folderId, keyword], [previousArchived, previousFolderId, previousKeyword]) => {
-        resetWebBucket(archived === previousArchived && folderId === previousFolderId && keyword !== previousKeyword ? 240 : 0);
+    [() => webFilters.value.archived, () => webFilters.value.keyword.trim()],
+    ([archived, keyword], [previousArchived, previousKeyword]) => {
+        resetWebBucket(archived === previousArchived && keyword !== previousKeyword ? 240 : 0);
     },
     { flush: 'sync' },
 );
@@ -1118,7 +1211,9 @@ const reloadSessionScope = async () => {
     sessionBuckets.value = {};
     usemenuStore.clearMenuArr();
     activeSessionBucketKey.value = DEFAULT_SESSION_BUCKET_KEY;
-    webFilters.value = { archived: false, folderId: 'all', keyword: '' };
+    webFilters.value = { archived: false, keyword: '' };
+    foldedSections.value = new Set();
+    shareSession.value = null;
     sessionFolders.value = [];
     folderDialog.value = null;
     folderBusy.value = false;
@@ -1764,48 +1859,61 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     }
 
     .session-history-controls {
-        display: grid;
-        gap: 6px;
         margin: 4px 8px 10px var(--sidebar-inset-x);
     }
 
-    .session-history-tabs {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 2px;
-        padding: 2px;
-        border-radius: var(--app-radius-sm);
-        background: var(--td-bg-color-secondarycontainer);
+    .session-section + .session-section { margin-top: 9px; }
 
-        button {
-            min-width: 0;
-            min-height: 26px;
-            border: 0;
-            border-radius: var(--app-radius-sm);
-            background: transparent;
-            color: var(--td-text-color-secondary);
-            font: inherit;
-            font-size: var(--app-text-sm);
-            cursor: pointer;
+    .session-section-header { display: flex; align-items: center; }
+    .session-section-chevron { font-size: 13px; }
 
-            &[aria-pressed="true"] {
-                background: var(--td-bg-color-container);
-                color: var(--td-text-color-primary);
-                font-weight: 600;
-            }
-        }
-    }
-
-    .session-history-folders {
+    .session-section-toggle,
+    .session-archive-link {
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 6px;
+        min-width: 0;
+        min-height: 28px;
+        padding: 0 8px 0 var(--sidebar-inset-x);
+        border: 0;
+        border-radius: var(--app-radius-sm);
+        background: transparent;
+        color: var(--td-text-color-secondary);
+        font: inherit;
+        text-align: start;
+        cursor: pointer;
 
-        :deep(.t-select) {
-            flex: 1;
-            min-width: 0;
+        &:hover,
+        &[aria-pressed="true"] { background: var(--td-bg-color-container-hover); }
+        &:focus-visible { outline: 1px solid var(--td-brand-color); outline-offset: -1px; }
+    }
+
+    .session-section-toggle {
+        flex: 1;
+        font-size: var(--app-text-xs);
+        font-weight: 600;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .session-section-header:not(:hover):not(:has(:focus-visible)) .session-section-chevron {
+            display: none;
         }
     }
+
+    .session-archive-link {
+        width: 100%;
+        min-height: 34px;
+        margin-top: 8px;
+    }
+
+    .session-section-empty, .session-project-error {
+        margin: 0;
+        padding: 3px 8px 3px var(--sidebar-inset-x);
+        color: var(--td-text-color-secondary);
+        font-size: var(--app-text-xs);
+    }
+
+    .session-load-more { margin-left: var(--sidebar-inset-x); }
 
     .submenu_item_p {
         padding: 0;
@@ -1815,6 +1923,11 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 
         &.session-chat-row {
             margin-bottom: 1px;
+        }
+
+        &.session-chat-row--nested {
+            margin-left: calc(var(--sidebar-inset-x) + 6px);
+            border-left: 1px solid var(--td-component-stroke);
         }
 
         &.session-chat-row .session-list-row {
@@ -1872,22 +1985,6 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         position: relative;
         min-width: 0;
         background: transparent;
-
-        .submenu_title {
-            display: flex;
-            align-items: center;
-            flex: 1 1 auto;
-            min-width: 0;
-            overflow: hidden;
-        }
-
-        .submenu_title-text {
-            flex: 1 1 auto;
-            min-width: 0;
-            overflow: hidden;
-            white-space: nowrap;
-            text-overflow: ellipsis;
-        }
 
         .menu-more-wrap {
             transition: opacity var(--app-motion-base) ease;

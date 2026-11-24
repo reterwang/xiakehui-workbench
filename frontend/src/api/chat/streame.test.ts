@@ -112,3 +112,22 @@ test('SSE body carries an agent-only page context', async () => {
     assert.equal(body.assistant_scope, undefined)
   } finally { stream.stopStream() }
 })
+
+test('SSE body sends link identifiers only for the ordinary web request', async () => {
+  let stream!: ReturnType<typeof useStream>
+  await renderToString(createSSRApp({ setup() { stream = useStream(); return () => null } }))
+  const links = [{ kind: 'share' as const, id: '4a50ab19-1154-4a70-a0a2-68fd0230fb53' }]
+  try {
+    for (const embedToken of [undefined, 'embedded']) {
+      await stream.startStream({
+        session_id: 'session', query: '请参考会话链接', method: 'POST', url: '/api/v1/agent-chat',
+        conversation_links: links, embed_token: embedToken,
+      })
+      assert.equal(stream.error.value, null)
+      const body = JSON.parse(transport.requests.at(-1)!.options.body)
+      assert.equal(body.query, '请参考会话链接')
+      assert.deepEqual(body.conversation_links, embedToken ? undefined : links)
+      assert.equal(body.quoted_context, undefined)
+    }
+  } finally { stream.stopStream() }
+})

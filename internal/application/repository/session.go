@@ -197,8 +197,12 @@ func (r *sessionRepository) QueryPaged(
 	if q.Kind == types.SessionKindAssistant {
 		orderClause = "s.updated_at DESC"
 	}
+	archiveColumn := "s.archived_at"
+	if source := strings.TrimSpace(q.Source); q.Kind == "" && (source == "" || strings.EqualFold(source, "web")) {
+		archiveColumn = "COALESCE(s.archived_at, sf.archived_at)"
+	}
 	if q.Archived {
-		orderClause = "s.archived_at DESC, s.updated_at DESC"
+		orderClause = archiveColumn + " DESC, s.updated_at DESC"
 	}
 	if searchMessages {
 		orderClause = "title_rank ASC, s.updated_at DESC"
@@ -222,9 +226,9 @@ func (r *sessionRepository) QueryPaged(
 			types.SkillMaintenanceSessionMarker+"%",
 		)
 		if q.Archived {
-			db = db.Where("s.archived_at IS NOT NULL")
+			db = db.Where(archiveColumn + " IS NOT NULL")
 		} else {
-			db = db.Where("s.archived_at IS NULL")
+			db = db.Where(archiveColumn + " IS NULL")
 		}
 		if q.FolderID != nil {
 			if *q.FolderID == "" {
@@ -251,7 +255,13 @@ func (r *sessionRepository) QueryPaged(
 	// for a new mapping (never re-maps an existing one), so a session has at most one
 	// mapping row. If that ever changes, this JOIN would need a one-row-per-session
 	// guard (the unique index only constrains active mappings).
-	joinClause := "LEFT JOIN im_channel_sessions ics ON ics.session_id = s.id"
+	listQuery := func() *gorm.DB {
+		db := r.db.WithContext(ctx).Table("sessions AS s").Joins("LEFT JOIN im_channel_sessions ics ON ics.session_id = s.id")
+		if archiveColumn != "s.archived_at" {
+			db = db.Joins("LEFT JOIN session_folders sf ON sf.id = s.folder_id AND sf.tenant_id = s.tenant_id AND sf.user_id = s.user_id")
+		}
+		return db
+	}
 
 	applySource := func(db *gorm.DB) *gorm.DB {
 		src := strings.TrimSpace(q.Source)
@@ -294,9 +304,7 @@ func (r *sessionRepository) QueryPaged(
 
 	// Count distinct sessions to guard against fan-out from the join.
 	var total int64
-	countQ := applyAgent(applySource(applyBase(
-		r.db.WithContext(ctx).Table("sessions AS s").Joins(joinClause),
-	)))
+	countQ := applyAgent(applySource(applyBase(listQuery())))
 	if err := countQ.Distinct("s.id").Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -318,9 +326,7 @@ func (r *sessionRepository) QueryPaged(
 			ics.user_id        AS im_user_id,
 			ics.agent_id       AS im_agent_id,
 			ics.im_channel_id  AS im_channel_id`
-	rowsQ := applyAgent(applySource(applyBase(
-		r.db.WithContext(ctx).Table("sessions AS s").Joins(joinClause),
-	)))
+	rowsQ := applyAgent(applySource(applyBase(listQuery())))
 	if searchMessages {
 		content := matchingMessages(messageText).Order("messages.created_at DESC, messages.id DESC").Limit(1)
 		rowsQ = rowsQ.Select(columns+", CASE WHEN "+titleLikeExpr+" THEN 0 ELSE 1 END AS title_rank, (?) AS matched_content",

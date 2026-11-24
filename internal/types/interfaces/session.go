@@ -54,7 +54,13 @@ type SessionService interface {
 	ListSessionFolders(ctx context.Context) ([]types.SessionFolder, error)
 	CreateSessionFolder(ctx context.Context, name string) (*types.SessionFolder, error)
 	RenameSessionFolder(ctx context.Context, folderID, name string) error
+	SetSessionFolderState(ctx context.Context, folderID string, pinned, archived *bool) (*types.SessionFolder, error)
 	DeleteSessionFolder(ctx context.Context, folderID string) error
+	GetSessionShare(ctx context.Context, sessionID string) (*types.SessionShareInfo, error)
+	CreateSessionShare(ctx context.Context, sessionID string) (*types.SessionShareInfo, error)
+	RevokeSessionShare(ctx context.Context, sessionID string) error
+	ReadSessionShare(ctx context.Context, shareID string) (*types.SessionShare, error)
+	ResolveSessionLinks(ctx context.Context, targetSessionID string, links []types.SessionLink) (string, error)
 	// GenerateTitle generates a title for the current conversation
 	// modelID: optional model ID to use for title generation (if empty, uses first available KnowledgeQA model)
 	GenerateTitle(ctx context.Context, session *types.Session, messages []types.Message, modelID string) (string, error)
@@ -120,7 +126,14 @@ type SessionRepository interface {
 	ListFolders(ctx context.Context, tenantID uint64, userID string) ([]types.SessionFolder, error)
 	CreateFolder(ctx context.Context, folder *types.SessionFolder) error
 	RenameFolder(ctx context.Context, tenantID uint64, userID, id, name string) error
+	SetFolderState(ctx context.Context, tenantID uint64, userID, id string, pinned, archived *bool) (*types.SessionFolder, error)
 	DeleteFolder(ctx context.Context, tenantID uint64, userID, id string) error
+	GetShare(ctx context.Context, tenantID uint64, userID, sessionID string) (*types.SessionShareInfo, error)
+	CreateShare(ctx context.Context, tenantID uint64, userID, sessionID string) (*types.SessionShareInfo, error)
+	RevokeShare(ctx context.Context, tenantID uint64, userID, sessionID string) error
+	ReadShare(ctx context.Context, tenantID uint64, userID, shareID string) (*types.SessionShare, error)
+	CheckWebConversationMember(ctx context.Context, tenantID uint64, userID, sessionID string) error
+	ReadOwnedTranscript(ctx context.Context, tenantID uint64, userID, sessionID string) (*types.SessionTranscript, error)
 	// Delete deletes a session visible to the tenant/user scope.
 	Delete(ctx context.Context, tenantID uint64, userID string, id string) (int64, error)
 	// BatchDelete deletes multiple sessions visible to the tenant/user scope.

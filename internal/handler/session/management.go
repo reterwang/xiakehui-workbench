@@ -23,6 +23,11 @@ type sessionFolderNameRequest struct {
 	Name string `json:"name" binding:"required"`
 }
 
+type sessionFolderStateRequest struct {
+	Pinned   *bool `json:"pinned"`
+	Archived *bool `json:"archived"`
+}
+
 type sessionArchiveState struct {
 	ArchivedAt *time.Time `json:"archived_at"`
 }
@@ -148,6 +153,32 @@ func (h *Handler) RenameSessionFolder(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// @Summary 设置个人项目的置顶或归档状态
+// @Tags 会话
+// @Accept json
+// @Produce json
+// @Param id path string true "项目 ID"
+// @Param request body sessionFolderStateRequest true "置顶或归档状态"
+// @Success 200 {object} sessionManagementResponse[types.SessionFolder]
+// @Failure 400 {object} errors.AppError
+// @Failure 403 {object} errors.AppError
+// @Failure 404 {object} errors.AppError
+// @Security Bearer
+// @Router /session-folders/{id}/state [put]
+func (h *Handler) SetSessionFolderState(c *gin.Context) {
+	var req sessionFolderStateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(errors.NewBadRequestError("invalid project state"))
+		return
+	}
+	folder, err := h.sessionService.SetSessionFolderState(c.Request.Context(), c.Param("id"), req.Pinned, req.Archived)
+	if err != nil {
+		writeSessionManagementError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, sessionManagementResponse[*types.SessionFolder]{Success: true, Data: folder})
 }
 
 // @Summary 删除个人会话文件夹；保留其中的会话并移回未分类

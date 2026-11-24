@@ -1,0 +1,11 @@
+ALTER TABLE session_folders
+    ADD COLUMN pinned_at TIMESTAMP WITH TIME ZONE,
+    ADD COLUMN archived_at TIMESTAMP WITH TIME ZONE;
+
+CREATE TABLE session_shares (
+    id VARCHAR(36) PRIMARY KEY,
+    session_id VARCHAR(36) NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
+    owner_id VARCHAR(512) NOT NULL,
+    snapshot TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL
+);

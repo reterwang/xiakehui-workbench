@@ -318,10 +318,12 @@ type SessionListItem struct {
 }
 
 type SessionFolder struct {
-	ID       string `json:"id" gorm:"type:varchar(36);primaryKey"`
-	TenantID uint64 `json:"-"`
-	UserID   string `json:"-"`
-	Name     string `json:"name" gorm:"type:varchar(80)"`
+	ID         string     `json:"id" gorm:"type:varchar(36);primaryKey"`
+	TenantID   uint64     `json:"-"`
+	UserID     string     `json:"-"`
+	Name       string     `json:"name" gorm:"type:varchar(80)"`
+	PinnedAt   *time.Time `json:"pinned_at"`
+	ArchivedAt *time.Time `json:"archived_at"`
 }
 
 // StringArray represents a list of strings

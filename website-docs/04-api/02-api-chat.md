@@ -56,7 +56,7 @@ curl -X POST $BASE/api/v1/sessions -H "X-API-Key: $API_KEY" \
 
 响应：200 `{"success":true,"data":[SessionListItem],"total","page","page_size"}`
 
-归档、文件夹筛选和正文搜索仅对登录用户在当前工作区自己的普通网页会话生效（`source=web`，不设 `kind`）。搜索跨全部分页，每个会话只返回一次；标题命中优先，同类按最近活动排序，有正文命中时返回 `match_excerpt`。没有关键词时，归档列表按最近归档时间排序。
+归档、项目筛选和正文搜索仅对登录用户在当前工作区自己的普通网页会话生效（`source=web`，不设 `kind`）。搜索跨全部分页，每个会话只返回一次；标题命中优先，同类按最近活动排序，有正文命中时返回 `match_excerpt`。归档视图包含已单独归档的会话和已归档项目中的会话；项目的归档状态不写入会话自身的 `archived_at`。
 
 ```bash
 curl "$BASE/api/v1/sessions?page=1" -H "Authorization: Bearer $TOKEN"
@@ -89,7 +89,7 @@ curl -X PUT $BASE/api/v1/sessions/s-1 -H "Authorization: Bearer $TOKEN" \
 
 设置归档状态。请求体 `{"archived":true}` 归档，`{"archived":false}` 恢复。响应 `200 {"success":true,"data":{"archived_at":<时间或 null>}}`。归档只改变列表可见性，不会停止运行中的回答，不改置顶和文件夹，不删除消息或附件；继续回复不会自动恢复会话。
 
-### 个人会话文件夹
+### 个人会话项目（文件夹）
 
 文件夹和归档都仅支持当前工作区的本人普通网页会话，包括从网页发起的智能体对话。飞书、企微、API、嵌入及独立助手沿用现有入口；无法通过这些接口管理其他用户的会话或文件夹。名称去除首尾空格后须为 1～80 字符，同一工作区下的本人文件夹不能同名（重复返回 409）。文件夹仅一层，一条会话最多归入一个文件夹。
 
@@ -98,8 +98,26 @@ curl -X PUT $BASE/api/v1/sessions/s-1 -H "Authorization: Bearer $TOKEN" \
 | `GET /api/v1/session-folders` | — | 列出本人文件夹，返回 `data` 数组 |
 | `POST /api/v1/session-folders` | `{"name":"采购"}` | 创建文件夹，返回 201 和 `data` |
 | `PUT /api/v1/session-folders/:id` | `{"name":"供应商"}` | 重命名 |
-| `DELETE /api/v1/session-folders/:id` | — | 删除文件夹；其中的未归档、已归档会话移至「未分类」，保留原状态 |
+| `PUT /api/v1/session-folders/:id/state` | `{"pinned":true}` 或 `{"archived":true}` | 置顶或归档项目；传 `false` 可取消置顶或恢复。至少提供一个字段，返回项目及其 `pinned_at`、`archived_at` |
+| `DELETE /api/v1/session-folders/:id` | — | 兼容旧客户端的文件夹移除接口：会话移至「未分类」，保留原状态。侧栏只提供项目归档 |
 | `PUT /api/v1/sessions/:id/folder` | `{"folder_id":"文件夹 ID"}` | 移动会话，空字符串表示移至「未分类」 |
+
+归档项目只改变其在侧栏和搜索中的可见范围，不删除会话，也不改变子会话的独立置顶、归档和项目归属。恢复项目后，已单独归档的会话仍留在归档列表。已归档项目不接受新移入的会话。
+
+### 同空间会话分享与引用
+
+分享与原会话链接不同。`/platform/chat/:id` 仍是本人会话入口，复制该链接不会授予权限。需把对话给同一空间的其他成员阅读时，由原会话所有者显式生成 `/share/chat/:share_id` 链接。以下接口只支持网页登录用户，不接受 API Key、嵌入或渠道身份。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /api/v1/sessions/:id/share` | 本人查看分享状态，返回 `data: null` 或 `{id, created_at}` |
+| `POST /api/v1/sessions/:id/share` | 生成只读快照，返回 `{id, created_at}`；同一会话已有分享时返回现有链接 |
+| `DELETE /api/v1/sessions/:id/share` | 停止分享，旧链接失效；不影响原会话 |
+| `GET /api/v1/session-shares/:share_id` | 源空间有效成员读取快照，返回 `{title, messages: [{role, content}], shared_at}`；无需把源空间设为当前空间，非成员、已撤销或不存在的链接返回 404 |
+
+每个本人普通网页会话最多一个有效分享。快照只包含生成时的问题和已完成回答的可见正文，不包含附件、推理、工具记录或后续消息。创建分享的上限为 500 条问答消息或 512 KiB 正文；超出返回 400。要分享更新后的内容，先停止分享，再生成新链接。撤销只阻止后续读取和引用，不会清除别人已读、已复制的内容或已经生成的回答。
+
+在源空间的本人普通网页会话中，可以直接粘贴同站会话链接并随问题发送，无需另一个输入控件。网页识别最多三个链接；服务端逐一检查权限，并只将最近的可见文字摘录作为本轮模型上下文。原会话链接仅所有者可引用，不支持跨空间引用或跨空间运行的智能体。任何被提交的引用无法读取时，本轮在生成前返回 403（`error.details: "conversation_link_unavailable"`）。
 
 ### 禁止删除会话历史
 
@@ -384,6 +402,7 @@ Handler: `internal/handler/session/qa.go`。API key：聊天需 `chat`/full；`k
 | `attachment_ids` | []string | 否 | 已上传的会话附件 ID |
 | `channel` | string | 否 | 来源渠道 |
 | `suggestion_attribution` | object | 否 | 点击建议的归因信息 |
+| `conversation_links` | []object | 否 | 最多三个 `{kind: "private" \| "share", id: "UUID"}`，仅登录用户在同一空间的普通网页会话可用，权限与摘录由服务端处理 |
 | `question_origin` | object | 否 | 用户点选的建议问题来自哪里：`knowledge_base_id`、可选 `knowledge_id`。仅智能推理模式使用，智能体会先检索该来源；来源不在本轮检索范围内时忽略，不会扩大范围 |
 | `page_context` | object | 否 | 当前页面：`knowledge_base_id`、可选 `knowledge_id`、`wiki_slug`、`wiki_issue_ids`（最多保留 20 项），或 `agent_id`。知识库必须属于本轮检索范围；智能体独立校验，必须在当前租户可见（支持内置智能体）。无效部分丢弃，不扩大检索权限 |
 | `assistant_access` | string | 否 | WeKnora 助手权限等级：`read_only`、`confirm`、`auto_write`，默认 `confirm`，受空间上限约束 |

@@ -1,20 +1,25 @@
 <template>
   <div :class="[
     'submenu_item',
-    activePath === item.path ? 'submenu_item_active' : '',
+    !isProject && activePath === item.path ? 'submenu_item_active' : '',
     menuOpen ? 'submenu_item--menu-open' : '',
     menuOptions.length ? 'submenu_item--has-menu' : '',
     showUnread ? 'submenu_item--unread' : '',
-  ]" @click="emit('navigate')">
+  ]" @click="emit('navigate')" @pointerenter="revealTitle" @pointerleave="stopTitleScroll">
     <form v-if="titleEditing" class="session-title-edit" @submit.prevent="submitTitleEdit" @click.stop>
       <input ref="titleInputRef" v-model="titleDraft" class="session-title-edit__input"
         :maxlength="SESSION_TITLE_MAX_LENGTH" @keydown.esc.prevent="cancelTitleEdit" @blur="submitTitleEdit" />
     </form>
-    <button v-else type="button" class="session-row-link" :aria-current="activePath === item.path ? 'page' : undefined"
+    <button v-else type="button" class="session-row-link" :aria-current="!isProject && activePath === item.path ? 'page' : undefined"
+      :aria-label="item.title" :aria-expanded="projectExpanded"
       @click.stop="emit('navigate')">
-      <span class="submenu_title" :title="item.title">
-        <t-icon v-if="item.is_pinned" name="pin" class="submenu_pin_icon" />
-        <span ref="titleTextRef" class="submenu_title-text">{{ item.title }}</span>
+      <span class="submenu_title" :class="{ 'submenu_title--project': isProject }">
+        <t-icon :name="isProject ? (projectExpanded ? 'folder-open' : 'folder') : 'chat-bubble'"
+          class="session-type-icon" aria-hidden="true" />
+        <span ref="titleViewportRef" class="submenu_title-text" :class="{ 'submenu_title-text--scrolling': titleScrolling }"
+          :title="titleScrolling ? undefined : item.title"><span ref="titleTextRef">{{ item.title }}</span></span>
+        <t-icon v-if="isProject" :name="projectExpanded ? 'chevron-down' : 'chevron-right'"
+          class="session-row-chevron" aria-hidden="true" />
         <span v-if="apiOwnerTag" class="session-owner-tag" :class="`session-owner-tag--${apiOwnerTag.kind}`"
           :title="apiOwnerTag.full">{{ apiOwnerTag.label }}</span>
       </span>
@@ -23,8 +28,7 @@
       </span>
       <span v-if="item.match_excerpt" class="session-row-excerpt" :title="item.match_excerpt">{{ item.match_excerpt }}</span>
     </button>
-    <div v-if="menuOptions.length || hasBadge" class="session-row-menu-wrap"
-      :class="{ 'session-row-menu-wrap--badge': hasBadge }" @click.stop>
+    <div v-if="menuOptions.length || hasBadge || pinAction" class="session-row-menu-wrap" @click.stop>
       <span v-if="running" class="session-row-badge session-running-indicator" role="status"
         :aria-label="t('menu.sessionInProgress')" :title="t('menu.sessionInProgress')">
         <span class="session-running-indicator__spinner" aria-hidden="true" />
@@ -36,7 +40,14 @@
       <span v-else-if="item.parent_session_id" class="session-row-badge session-fork-indicator" role="img" aria-label="由其他会话分叉而来">
         <t-icon name="git-branch" class="submenu_fork_icon" />
       </span>
-      <t-popup v-if="menuOptions.length" v-model:visible="menuOpen" overlay-class-name="card-more session-action-menu-popup"
+      <div v-if="menuOptions.length || pinAction" class="session-row-actions">
+        <button v-if="pinAction" type="button" class="menu-more-wrap session-pin-button" :disabled="pinPending"
+          :aria-label="t(item.is_pinned ? 'menu.unpin' : isProject ? 'sessionManagement.pinProject' : 'menu.pin')"
+          :title="t(item.is_pinned ? 'menu.unpin' : isProject ? 'sessionManagement.pinProject' : 'menu.pin')"
+          :aria-pressed="Boolean(item.is_pinned)" @click.stop="emit('pin')">
+          <t-icon :name="item.is_pinned ? 'pin-filled' : 'pin'" aria-hidden="true" />
+        </button>
+        <t-popup v-if="menuOptions.length" v-model:visible="menuOpen" overlay-class-name="card-more session-action-menu-popup"
         trigger="click" destroy-on-close placement="bottom-right">
         <button type="button" class="menu-more-wrap" :aria-label="t('chatHeader.moreActions')" aria-haspopup="menu" :aria-expanded="menuOpen" @click.stop>
           <t-icon name="ellipsis" class="menu-more" />
@@ -50,13 +61,14 @@
             </button>
           </div>
         </template>
-      </t-popup>
+        </t-popup>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { normalizeSessionTitleDraft, SESSION_TITLE_MAX_LENGTH } from './sessionTitleEdit'
 import { useSessionTitleMotion } from '@/composables/useSessionTitleMotion'
@@ -67,19 +79,23 @@ interface SessionMenuOption {
   prefixIcon?: any
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   item: { id: string; path: string; title: string; is_pinned?: boolean; user_id?: string; parent_session_id?: string; match_excerpt?: string }
   activePath: string
   menuOptions: SessionMenuOption[]
   folderLabel?: string
   running?: boolean
   unread?: boolean
-}>()
+  projectExpanded?: boolean
+  pinAction?: boolean
+  pinPending?: boolean
+}>(), { projectExpanded: undefined })
 
 const emit = defineEmits<{
   (e: 'navigate'): void
   (e: 'menu-click', data: { value: string }): void
   (e: 'rename-submit', data: { title: string }): void
+  (e: 'pin'): void
 }>()
 
 const { t } = useI18n()
@@ -89,7 +105,32 @@ const titleEditing = ref(false)
 const titleDraft = ref('')
 const titleInputRef = ref<HTMLInputElement | null>(null)
 const titleTextRef = ref<HTMLElement | null>(null)
-useSessionTitleMotion(titleTextRef, () => props.item.id, () => props.item.title)
+const titleViewportRef = ref<HTMLElement | null>(null)
+const titleScrolling = ref(false)
+let titleScroll: Animation | undefined
+const isProject = computed(() => props.projectExpanded !== undefined)
+useSessionTitleMotion(titleViewportRef, () => props.item.id, () => props.item.title)
+
+function stopTitleScroll() {
+  titleScroll?.cancel()
+  titleScroll = undefined
+  titleScrolling.value = false
+}
+
+function revealTitle(event: PointerEvent) {
+  const viewport = titleViewportRef.value
+  if (!viewport || event.pointerType === 'touch' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const overflow = viewport.scrollWidth - viewport.clientWidth
+  if (overflow <= 1) return
+  titleScrolling.value = true
+  titleScroll = titleTextRef.value?.animate([
+    { transform: 'translateX(0)' },
+    { transform: `translateX(-${overflow}px)` },
+  ], { delay: 320, duration: Math.max(850, overflow * 18), fill: 'both' })
+}
+
+watch(() => [props.item.id, props.item.title, titleEditing.value], stopTitleScroll)
+onScopeDispose(stopTitleScroll)
 
 const showUnread = computed(() => Boolean(props.unread) && !props.running && props.activePath !== props.item.path)
 const hasBadge = computed(() => Boolean(props.running || showUnread.value || props.item.parent_session_id))
@@ -176,8 +217,37 @@ const handleMenuClick = (option: SessionMenuOption): void => {
   }
 }
 
+.submenu_title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.session-type-icon {
+  width: 14px;
+  flex: 0 0 14px;
+  font-size: 14px;
+  color: var(--td-text-color-secondary);
+}
+
+.submenu_title-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.submenu_title--project .submenu_title-text { flex: 0 1 auto; }
+.submenu_title-text--scrolling { text-overflow: clip; }
+.submenu_title-text--scrolling > span { display: inline-block; }
+.session-row-chevron { flex: 0 0 13px; font-size: 13px; color: var(--td-text-color-secondary); }
+
 .session-row-folder,
 .session-row-excerpt {
+  margin-left: 21px;
   overflow: hidden;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-xs);
@@ -235,85 +305,33 @@ const handleMenuClick = (option: SessionMenuOption): void => {
 }
 
 .session-row-menu-wrap {
-  position: relative;
-  flex: 0 0 0;
-  width: 0;
-  min-width: 0;
-  opacity: 0;
-  pointer-events: none;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
 }
 
-// A status badge (running / unread / fork) and the "more" button share one
-// 24px slot, so hovering swaps them in place instead of reflowing the title.
-.session-row-menu-wrap--badge {
-  flex-basis: 24px;
-  width: 24px;
-  height: 24px;
-  opacity: 1;
-  pointer-events: auto;
-
-  .menu-more-wrap { opacity: 0; }
-}
+.session-row-actions { display: flex; align-items: center; }
+.session-pin-button[aria-pressed="true"] { color: var(--td-brand-color); }
 
 .session-row-badge {
-  position: absolute;
-  inset: 0;
+  width: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  transition: opacity var(--app-motion-base) ease;
 }
 
 .session-fork-indicator .submenu_fork_icon { font-size: var(--app-text-sm); }
 
-.submenu_item:hover,
-.submenu_item:focus-within,
-.submenu_item--menu-open {
-  .session-row-menu-wrap {
-    flex-basis: 24px;
-    width: 24px;
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-.submenu_item--has-menu {
-  &:hover, &:focus-within, &.submenu_item--menu-open {
-    .session-row-menu-wrap--badge .menu-more-wrap { opacity: 1; }
-  }
-}
-
-@media (hover: hover) {
-  .submenu_item--has-menu {
-    &:hover, &:focus-within, &.submenu_item--menu-open {
-      .session-row-badge { opacity: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .submenu_item:not(:hover):not(:has(:focus-visible)):not(.submenu_item--menu-open) {
+    .session-row-actions {
+      width: 0;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
     }
-  }
-}
-
-@media (hover: none) {
-  .session-row-menu-wrap {
-    flex-basis: 24px;
-    width: 24px;
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .submenu_item--has-menu {
-    .session-fork-indicator { display: none; }
-    .session-row-menu-wrap--badge .menu-more-wrap { opacity: 1; }
-  }
-  // The "more" button never hides on touch, so the badge sits beside it.
-  .session-row-menu-wrap--badge {
-    display: flex;
-    align-items: center;
-    flex-basis: auto;
-    width: auto;
-  }
-  .session-row-badge:not(.session-fork-indicator) {
-    position: static;
-    flex: 0 0 16px;
-    height: 24px;
+    .session-row-chevron { display: none; }
   }
 }
 

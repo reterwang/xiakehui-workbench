@@ -65,6 +65,7 @@ type qaRequestContext struct {
 	receivedAt            time.Time // Wall-clock time the handler started processing the request
 	query                 string    // Question sent to models; the upload-only question when the user typed nothing
 	userInput             string    // Text the user typed, stored on the user message; may be empty
+	quotedContext         string
 	zloopRequested        bool
 	session               *types.Session
 	customAgent           *types.CustomAgent
@@ -150,6 +151,7 @@ func (rc *qaRequestContext) buildQARequest() *types.QARequest {
 	req := &types.QARequest{
 		Session:             rc.session,
 		Query:               rc.query,
+		QuotedContext:       rc.quotedContext,
 		ZloopRequested:      zloopRequested,
 		AssistantMessageID:  rc.assistantMessage.ID,
 		SummaryModelID:      rc.summaryModelID,
@@ -329,6 +331,21 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 			customAgent = scopedAgent
 			effectiveTenantID = scopedTenantID
 			sharedAgentReadOnly = false
+		}
+	}
+
+	var quotedContext string
+	if len(request.ConversationLinks) > 0 {
+		if session.Kind != "" || (effectiveTenantID != 0 && effectiveTenantID != session.TenantID) {
+			return nil, nil, conversationLinkUnavailable()
+		}
+		quotedContext, err = h.sessionService.ResolveSessionLinks(ctx, sessionID, request.ConversationLinks)
+		if err != nil {
+			appErr, known := errors.IsAppError(err)
+			if (known && appErr.HTTPCode < http.StatusInternalServerError) || stderrors.Is(err, errors.ErrSessionNotFound) {
+				return nil, nil, conversationLinkUnavailable()
+			}
+			return nil, nil, errors.NewInternalServerError("failed to resolve conversation link")
 		}
 	}
 
@@ -515,15 +532,16 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 
 	// Build request context
 	reqCtx := &qaRequestContext{
-		ctx:         ctx,
-		c:           c,
-		sessionID:   sessionID,
-		requestID:   requestID,
-		receivedAt:  receivedAt,
-		query:       modelQuery,
-		userInput:   request.Query,
-		session:     session,
-		customAgent: customAgent,
+		ctx:           ctx,
+		c:             c,
+		sessionID:     sessionID,
+		requestID:     requestID,
+		receivedAt:    receivedAt,
+		query:         modelQuery,
+		userInput:     request.Query,
+		quotedContext: quotedContext,
+		session:       session,
+		customAgent:   customAgent,
 		assistantMessage: &types.Message{
 			SessionID:        sessionID,
 			Role:             "assistant",
@@ -563,6 +581,10 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	}
 
 	return reqCtx, &request, nil
+}
+
+func conversationLinkUnavailable() *errors.AppError {
+	return errors.NewForbiddenError("conversation link unavailable").WithDetails("conversation_link_unavailable")
 }
 
 func decodeAndValidateAttachmentUploads(

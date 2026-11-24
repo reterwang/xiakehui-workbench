@@ -120,3 +120,58 @@ func TestPersonalSessionManagementSearchAndArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, saved.FolderID)
 }
+
+func TestSessionProjectArchiveRetainsMembershipAndIndividualState(t *testing.T) {
+	repo, db := newSessionRepositoryForTest(t)
+	require.NoError(t, db.AutoMigrate(&testIMChannelSession{}, &types.Message{}))
+	ctx := t.Context()
+	folder := types.SessionFolder{ID: "project", TenantID: 1, UserID: "owner", Name: "进度"}
+	require.NoError(t, repo.CreateFolder(ctx, &folder))
+	current := types.Session{TenantID: 1, UserID: "owner", Title: "采购进度", IsPinned: true}
+	alreadyArchived := types.Session{TenantID: 1, UserID: "owner", Title: "采购旧记录"}
+	for _, row := range []*types.Session{&current, &alreadyArchived} {
+		require.NoError(t, db.Create(row).Error)
+		require.NoError(t, repo.MoveToFolder(ctx, 1, "owner", row.ID, folder.ID))
+	}
+	_, err := repo.SetArchived(ctx, 1, "owner", alreadyArchived.ID, true)
+	require.NoError(t, err)
+	yes, no := true, false
+	_, err = repo.SetFolderState(ctx, 1, "member", folder.ID, &yes, &yes)
+	require.Error(t, err)
+	_, err = repo.SetFolderState(ctx, 2, "owner", folder.ID, &yes, &yes)
+	require.Error(t, err)
+	first, err := repo.SetFolderState(ctx, 1, "owner", folder.ID, &yes, &yes)
+	require.NoError(t, err)
+	require.NotNil(t, first.PinnedAt)
+	require.NotNil(t, first.ArchivedAt)
+	require.Error(t, repo.MoveToFolder(ctx, 1, "owner", current.ID, folder.ID))
+
+	query := types.SessionListQuery{TenantID: 1, UserID: "owner", Source: "web", Keyword: "采购", SearchMessages: true}
+	_, count, err := repo.QueryPaged(ctx, &query)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	query.Archived = true
+	items, count, err := repo.QueryPaged(ctx, &query)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+	require.Len(t, items, 2)
+	archivedAgain, err := repo.SetFolderState(ctx, 1, "owner", folder.ID, nil, &yes)
+	require.NoError(t, err)
+	require.True(t, first.ArchivedAt.Equal(*archivedAgain.ArchivedAt))
+	restored, err := repo.SetFolderState(ctx, 1, "owner", folder.ID, nil, &no)
+	require.NoError(t, err)
+	require.Nil(t, restored.ArchivedAt)
+	require.True(t, first.PinnedAt.Equal(*restored.PinnedAt))
+	query.Archived = false
+	items, count, err = repo.QueryPaged(ctx, &query)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	require.Equal(t, current.ID, items[0].ID)
+	require.Equal(t, folder.ID, *items[0].FolderID)
+	require.True(t, items[0].IsPinned)
+	query.Archived = true
+	items, count, err = repo.QueryPaged(ctx, &query)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	require.Equal(t, alreadyArchived.ID, items[0].ID)
+}

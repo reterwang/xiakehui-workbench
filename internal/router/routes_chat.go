@@ -63,6 +63,9 @@ func RegisterSessionRoutes(
 		sessions.DELETE("/:id/messages", rejectSessionHistoryDeletion)
 		sessions.PUT("/:id/archive", handler.SetSessionArchived)
 		sessions.PUT("/:id/folder", handler.MoveSessionToFolder)
+		sessions.GET("/:id/share", handler.GetSessionShare)
+		sessions.POST("/:session_id/share", handler.CreateSessionShare)
+		sessions.DELETE("/:id/share", handler.RevokeSessionShare)
 		sessions.POST("/:session_id/generate_title", handler.GenerateTitle)
 		sessions.POST("/:session_id/attachments", handler.UploadTemporaryDocument)
 		sessions.GET("/:id/attachments", handler.ListTemporaryDocuments)
@@ -131,8 +134,10 @@ func RegisterSessionRoutes(
 		folders.GET("", handler.ListSessionFolders)
 		folders.POST("", handler.CreateSessionFolder)
 		folders.PUT("/:id", handler.RenameSessionFolder)
+		folders.PUT("/:id/state", handler.SetSessionFolderState)
 		folders.DELETE("/:id", handler.DeleteSessionFolder)
 	}
+	r.GET("/session-shares/:share_id", g.Viewer(), handler.ReadSessionShare)
 
 	// Cross-session artifact library. Same guards as /sessions: the rows come
 	// from the caller's own sessions, and downloads go back through the

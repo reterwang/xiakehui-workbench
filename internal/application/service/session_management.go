@@ -72,6 +72,17 @@ func (s *sessionService) RenameSessionFolder(ctx context.Context, folderID, name
 	return sessionFolderNameConflict(s.sessionRepo.RenameFolder(ctx, tenantID, ownerID, folderID, name))
 }
 
+func (s *sessionService) SetSessionFolderState(ctx context.Context, folderID string, pinned, archived *bool) (*types.SessionFolder, error) {
+	tenantID, ownerID, err := sessionManagementScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pinned == nil && archived == nil {
+		return nil, apperrors.NewBadRequestError("pinned or archived is required")
+	}
+	return s.sessionRepo.SetFolderState(ctx, tenantID, ownerID, folderID, pinned, archived)
+}
+
 func (s *sessionService) DeleteSessionFolder(ctx context.Context, folderID string) error {
 	tenantID, ownerID, err := sessionManagementScope(ctx)
 	if err != nil {

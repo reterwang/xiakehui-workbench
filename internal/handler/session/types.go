@@ -48,7 +48,8 @@ type ImageAttachment struct {
 // CreateKnowledgeQARequest defines the request structure for knowledge QA
 type CreateKnowledgeQARequest struct {
 	// Query text; may be empty only when an image or file is attached
-	Query string `json:"query"`
+	Query             string              `json:"query"`
+	ConversationLinks []types.SessionLink `json:"conversation_links,omitempty" binding:"omitempty,max=3,dive"`
 	// Selected knowledge base ID for this request
 	KnowledgeBaseIDs []string `json:"knowledge_base_ids"`
 	// Selected knowledge ID for this request

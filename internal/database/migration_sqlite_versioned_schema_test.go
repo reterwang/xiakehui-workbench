@@ -49,6 +49,7 @@ var versionedSQLiteTables = []string{
 	"session_sandbox_assignments",
 	"sandbox_user_machines",
 	"session_folders",
+	"session_shares",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -76,7 +77,8 @@ var versionedSQLiteColumns = map[string][]string{
 		"owner_auth_source",        // 000046
 		"archived_at", "folder_id",
 	},
-	"session_sandbox_assignments": {"released_at", "cleanup_due_at"},    // 000047
+	"session_sandbox_assignments": {"released_at", "cleanup_due_at"}, // 000047
+	"session_folders":             {"pinned_at", "archived_at"},
 	"tenant_invitations":          {"token", "accepted_count"},          // 000054
 	"embed_channels":              {"allow_memory"},                     // 000060
 	"im_channels":                 {"locale"},                           // 000030
@@ -94,7 +96,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 71
+const expectedSQLiteMigrationVersion = 72
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

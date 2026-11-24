@@ -32,12 +32,20 @@ func sessionSearchMessageText(postgres bool) string {
 	return visibleBody
 }
 
-func ownedWebSessionUpdate(db *gorm.DB, tenantID uint64, userID, id string) *gorm.DB {
-	ids := db.Session(&gorm.Session{NewDB: true}).Table("sessions AS s").Select("s.id").
+func webConversations(db *gorm.DB) *gorm.DB {
+	return db.Table("sessions AS s").
 		Joins("LEFT JOIN im_channel_sessions ics ON ics.session_id = s.id").
-		Where("s.id = ? AND s.tenant_id = ? AND s.user_id = ? AND s.user_id <> '' AND s.kind = '' AND s.deleted_at IS NULL", id, tenantID, userID).
+		Where("s.user_id <> '' AND s.kind = '' AND s.deleted_at IS NULL").
 		Where("(s.description IS NULL OR s.description NOT LIKE ?)", types.SkillMaintenanceSessionMarker+"%").
 		Where(webSessionPredicate, webSessionPredicateArgs()...)
+}
+
+func ownedWebConversation(db *gorm.DB, tenantID uint64, userID, id string) *gorm.DB {
+	return webConversations(db).Where("s.id = ? AND s.tenant_id = ? AND s.user_id = ?", id, tenantID, userID)
+}
+
+func ownedWebSessionUpdate(db *gorm.DB, tenantID uint64, userID, id string) *gorm.DB {
+	ids := ownedWebConversation(db.Session(&gorm.Session{NewDB: true}), tenantID, userID, id).Select("s.id")
 	return db.Where("id IN (?)", ids)
 }
 
@@ -64,8 +72,8 @@ func (r *sessionRepository) MoveToFolder(ctx context.Context, tenantID uint64, u
 		var value *string
 		if folderID != "" {
 			var folder types.SessionFolder
-			err := ownedSessionFolders(tx, tenantID, userID).Clauses(clause.Locking{Strength: "KEY SHARE"}).
-				First(&folder, "id = ?", folderID).Error
+			err := ownedSessionFolders(tx, tenantID, userID).Clauses(clause.Locking{Strength: "SHARE"}).
+				First(&folder, "id = ? AND archived_at IS NULL", folderID).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.NewNotFoundError("session folder not found")
 			}
@@ -103,6 +111,27 @@ func (r *sessionRepository) CreateFolder(ctx context.Context, folder *types.Sess
 func (r *sessionRepository) RenameFolder(ctx context.Context, tenantID uint64, userID, id, name string) error {
 	result := ownedSessionFolders(r.db.WithContext(ctx), tenantID, userID).Where("id = ?", id).Update("name", name)
 	return sessionFolderWriteError(result)
+}
+
+func (r *sessionRepository) SetFolderState(ctx context.Context, tenantID uint64, userID, id string, pinned, archived *bool) (*types.SessionFolder, error) {
+	var updated types.SessionFolder
+	updates := make(map[string]any, 2)
+	for column, enabled := range map[string]*bool{"pinned_at": pinned, "archived_at": archived} {
+		if enabled == nil {
+			continue
+		}
+		if *enabled {
+			updates[column] = gorm.Expr("COALESCE("+column+", ?)", time.Now().UTC())
+		} else {
+			updates[column] = nil
+		}
+	}
+	result := ownedSessionFolders(r.db.WithContext(ctx), tenantID, userID).Model(&updated).
+		Where("id = ?", id).Clauses(clause.Returning{}).UpdateColumns(updates)
+	if err := sessionFolderWriteError(result); err != nil {
+		return nil, err
+	}
+	return &updated, nil
 }
 
 func (r *sessionRepository) DeleteFolder(ctx context.Context, tenantID uint64, userID, id string) error {

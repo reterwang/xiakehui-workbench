@@ -13,6 +13,8 @@ export interface SessionSummary {
 export interface SessionFolder {
   id: string;
   name: string;
+  pinned_at: string | null;
+  archived_at: string | null;
 }
 
 interface SessionListFilters {
@@ -92,8 +94,8 @@ export function saveSessionFolder(name: string, folderId?: string) {
     : post<{ success: boolean; data: SessionFolder }>("/api/v1/session-folders", { name });
 }
 
-export function deleteSessionFolder(folderId: string) {
-  return del<{ success: boolean }>(`/api/v1/session-folders/${encodeURIComponent(folderId)}`);
+export function updateSessionFolderState(folderId: string, state: { pinned?: boolean; archived?: boolean }) {
+  return put<{ success: boolean; data: SessionFolder }>(`/api/v1/session-folders/${encodeURIComponent(folderId)}/state`, state);
 }
 
 export async function pinSession(session_id: string) {

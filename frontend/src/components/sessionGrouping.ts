@@ -19,6 +19,7 @@ export interface SessionForGrouping {
   kind?: string
   title?: string
   is_pinned?: boolean
+  pinned_at?: string | null
   archived_at?: string | null
   folder_id?: string | null
   match_excerpt?: string
