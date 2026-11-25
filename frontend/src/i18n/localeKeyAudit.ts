@@ -19,6 +19,7 @@ import { toolShareMessages } from './toolShare.ts'
 import { mcpToolViewerMessages } from './mcpToolViewer.ts'
 import { zloopConnectionMessages } from './zloopConnection.ts'
 import { modelAccountVisibilityMessages } from './modelAccountVisibility.ts'
+import { feishuWikiUserMessages } from './feishuWikiUser.ts'
 
 import enUS from './locales/en-US.ts'
 import jaJP from './locales/ja-JP.ts'
@@ -27,7 +28,7 @@ import ruRU from './locales/ru-RU.ts'
 import zhCN from './locales/zh-CN.ts'
 import zhTW from './locales/zh-TW.ts'
 
-export const LOCALE_BUNDLES = {
+const baseLocaleBundles = {
   'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
   'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
   'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
@@ -35,6 +36,15 @@ export const LOCALE_BUNDLES = {
   'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
   'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
 } as const
+
+export const LOCALE_BUNDLES = {
+  'en-US': { ...baseLocaleBundles['en-US'], feishuWikiUser: feishuWikiUserMessages['en-US'] },
+  'zh-CN': { ...baseLocaleBundles['zh-CN'], feishuWikiUser: feishuWikiUserMessages['zh-CN'] },
+  'zh-TW': { ...baseLocaleBundles['zh-TW'], feishuWikiUser: feishuWikiUserMessages['zh-TW'] },
+  'ko-KR': { ...baseLocaleBundles['ko-KR'], feishuWikiUser: feishuWikiUserMessages['ko-KR'] },
+  'ja-JP': { ...baseLocaleBundles['ja-JP'], feishuWikiUser: feishuWikiUserMessages['ja-JP'] },
+  'ru-RU': { ...baseLocaleBundles['ru-RU'], feishuWikiUser: feishuWikiUserMessages['ru-RU'] },
+}
 
 export type LocaleName = keyof typeof LOCALE_BUNDLES
 

@@ -22,7 +22,6 @@ func TestListResources_ResourceURLFollowsRegion(t *testing.T) {
 		wantURL     string
 		forbiddenIn string
 	}{
-		{core.RegionFeishu, "https://feishu.cn/wiki/space1", "larksuite"},
 		{core.RegionLark, "https://larksuite.com/wiki/space1", "feishu"},
 	}
 

@@ -171,7 +171,7 @@
     <div class="form-section">
       <div class="form-panel">
         <!-- Login Card -->
-        <div class="form-card" v-if="!isRegisterMode">
+        <div class="form-card" :class="{ 'form-card--feishu': feishuEnabled }" v-if="!isRegisterMode">
           <!-- 登录已有账号时保留邀请上下文。 -->
           <div v-if="inviteLookup" class="invite-banner">
             <t-icon name="link" class="invite-banner__icon" />
@@ -1347,6 +1347,21 @@ onMounted(async () => {
 .form-header {
   text-align: center;
   margin-bottom: 32px;
+}
+
+.feishu-mark {
+  display: block;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 12px;
+}
+
+.form-card--feishu .form-header { margin-bottom: 20px; }
+.form-card--feishu .form-welcome { line-height: 1.6; }
+.login-method-switch {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--td-component-stroke);
 }
 
 .form-title {

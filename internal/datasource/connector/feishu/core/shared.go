@@ -101,6 +101,8 @@ func feishuFailure(err error) (code, codeValue, fallback string) {
 	s := strings.ToLower(err.Error())
 
 	switch {
+	case errors.Is(err, errUserExportPermission):
+		return "feishu_user_export_denied", "", "授权的飞书账号没有导出该文档的权限"
 	case strings.Contains(s, "auth error"),
 		strings.Contains(s, "invalid access token"),
 		strings.Contains(s, "permission"),

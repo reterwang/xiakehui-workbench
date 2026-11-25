@@ -1,0 +1,170 @@
+package userauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/datasource"
+	"github.com/Tencent/WeKnora/internal/utils"
+	"gorm.io/gorm"
+)
+
+const (
+	CallbackPath        = "/api/v1/feishu-wiki-oauth/callback"
+	BrowserOAuthTTL     = 10 * time.Minute
+	browserAuthorizeURL = "https://accounts.feishu.cn/open-apis/authen/v1/authorize"
+)
+
+type browserOAuthConfig struct {
+	app         App
+	tenantKey   string
+	redirectURI string
+	localHTTP   bool
+}
+
+func NewConfiguredService(db *gorm.DB, cfg *config.Config) *Service {
+	service := NewService(db)
+	if cfg == nil || cfg.FeishuAuth == nil {
+		return service
+	}
+	redirectURI := strings.TrimSpace(os.Getenv("FEISHU_WIKI_OAUTH_REDIRECT_URI"))
+	parsed, err := url.Parse(redirectURI)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawPath != "" || parsed.Path != CallbackPath || strings.ContainsAny(redirectURI, "?#") {
+		return service
+	}
+	loopback := strings.EqualFold(parsed.Hostname(), "localhost") || net.ParseIP(parsed.Hostname()).IsLoopback()
+	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && loopback) {
+		return service
+	}
+	service.browser = browserOAuthConfig{
+		app:       App{ID: cfg.FeishuAuth.ClientID, Secret: cfg.FeishuAuth.ClientSecret, browser: true},
+		tenantKey: cfg.FeishuAuth.TenantKey, redirectURI: redirectURI, localHTTP: parsed.Scheme == "http",
+	}
+	return service
+}
+
+func (s *Service) PlatformApp() (App, bool) {
+	if !s.Enabled() || s.browser.redirectURI == "" || s.browser.tenantKey == "" || !s.browser.app.valid() {
+		return App{}, false
+	}
+	return s.browser.app, true
+}
+
+func (s *Service) SecureBrowserCookie() bool { return !s.browser.localHTTP }
+
+type BrowserChallenge struct {
+	AuthorizationURL string `json:"authorization_url"`
+	Attempt          string `json:"attempt"`
+	ExpiresIn        int64  `json:"expires_in"`
+	PollAfter        int64  `json:"poll_after"`
+}
+
+type browserState struct {
+	Owner     attemptOwner
+	Challenge string
+}
+
+func browserChallengeFor(verifier string) string {
+	digest := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
+func (s *Service) StartBrowser(ctx context.Context, tenantID uint64, userID, origin string) (BrowserChallenge, string, error) {
+	app, ok := s.PlatformApp()
+	if !ok {
+		return BrowserChallenge{}, "", datasource.ErrFeishuOAuthUnavailable
+	}
+	if origin+CallbackPath != s.browser.redirectURI {
+		return BrowserChallenge{}, "", errors.New("请使用管理员配置的侠客汇地址进行飞书授权")
+	}
+	if err := s.checkMember(ctx, tenantID, userID); err != nil {
+		return BrowserChallenge{}, "", err
+	}
+	owner := attemptOwner{tenantID, userID}
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return BrowserChallenge{}, "", err
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(nonce[:])
+	challenge := browserChallengeFor(verifier)
+	payload, err := json.Marshal(browserState{Owner: owner, Challenge: challenge})
+	if err != nil {
+		return BrowserChallenge{}, "", err
+	}
+	state, err := utils.EncryptAESGCM(string(payload), utils.GetAESKey())
+	if err != nil {
+		return BrowserChallenge{}, "", err
+	}
+	attempt := &deviceAttempt{id: challenge, app: app, expires: time.Now().Add(BrowserOAuthTTL)}
+	forget, err := s.reserveAttempt(owner, attempt)
+	if err != nil {
+		return BrowserChallenge{}, "", err
+	}
+	time.AfterFunc(time.Until(attempt.expires), forget)
+	query := url.Values{
+		"client_id": {app.ID}, "redirect_uri": {s.browser.redirectURI}, "response_type": {"code"},
+		"scope": {scopes}, "state": {state}, "prompt": {"consent"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
+	}
+	return BrowserChallenge{browserAuthorizeURL + "?" + query.Encode(), challenge, int64(BrowserOAuthTTL.Seconds()), 2}, verifier, nil
+}
+
+func (s *Service) CompleteBrowser(ctx context.Context, state, verifier, code string) error {
+	if _, ok := s.PlatformApp(); !ok || len(verifier) != base64.RawURLEncoding.EncodedLen(32) || code == "" || len(state) > 4096 || !strings.HasPrefix(state, utils.EncPrefix) {
+		return errors.New("飞书授权请求无效或已取消，请返回数据源重新授权")
+	}
+	plain, err := utils.DecryptStoredSecret(state)
+	var pending browserState
+	if err != nil || json.Unmarshal([]byte(plain), &pending) != nil || subtle.ConstantTimeCompare([]byte(pending.Challenge), []byte(browserChallengeFor(verifier))) != 1 {
+		return errors.New("飞书授权请求无效，请返回数据源重新授权")
+	}
+	s.pendingMu.Lock()
+	attempt := s.pending[pending.Owner]
+	s.pendingMu.Unlock()
+	if attempt == nil || attempt.id != pending.Challenge {
+		return errors.New("飞书授权请求已过期，请返回数据源重新授权")
+	}
+	attempt.mu.Lock()
+	defer attempt.mu.Unlock()
+	if !attempt.app.browser || !time.Now().Before(attempt.expires) || attempt.result.State != "" {
+		return errors.New("飞书授权请求已结束，请返回数据源")
+	}
+	if err := s.completeBrowserGrant(ctx, pending.Owner, attempt, verifier, code); err != nil {
+		attempt.finish("failed", "", err.Error())
+		return err
+	}
+	return nil
+}
+
+func (s *Service) completeBrowserGrant(ctx context.Context, owner attemptOwner, attempt *deviceAttempt, verifier, code string) error {
+	if err := s.checkMember(ctx, owner.TenantID, owner.UserID); err != nil {
+		return err
+	}
+	tokens, status, err := s.exchange(ctx, attempt.app, url.Values{
+		"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {s.browser.redirectURI},
+	})
+	if err != nil || status != http.StatusOK || tokens.Error != "" || tokens.Code != 0 {
+		return providerFailure(tokens.providerError, "完成飞书浏览器授权")
+	}
+	if err := validateTokens(tokens, false); err != nil {
+		return err
+	}
+	name, err := s.complete(ctx, owner, attempt, tokens)
+	if err != nil {
+		return err
+	}
+	attempt.finish("authorized", name, "")
+	return nil
+}

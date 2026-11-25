@@ -23,6 +23,7 @@ type Client struct {
 	baseURL   string
 	appID     string
 	appSecret string
+	userToken UserTokenProvider
 
 	// location renders bitable date cells in the table's timezone (default GMT+8).
 	location *time.Location
@@ -73,6 +74,14 @@ type PartialWikiNodeListError struct {
 	Failures []WikiNodeListFailure
 }
 
+func (e *PartialWikiNodeListError) Unwrap() []error {
+	causes := make([]error, 0, len(e.Failures))
+	for _, failure := range e.Failures {
+		causes = append(causes, failure.Err)
+	}
+	return causes
+}
+
 func (e *PartialWikiNodeListError) Error() string {
 	if e == nil || len(e.Failures) == 0 {
 		return "partial wiki node listing failed"
@@ -108,6 +117,9 @@ func NewClient(config *Config) *Client {
 // GetTenantAccessToken retrieves (or returns cached) tenant access token.
 // Feishu tokens expire in 2 hours; we cache with a 5-minute safety margin.
 func (c *Client) GetTenantAccessToken(ctx context.Context) (string, error) {
+	if c.UsesUserToken() {
+		return "", errors.New("tenant authentication is unavailable for this client")
+	}
 	c.tokenMu.Lock()
 	defer c.tokenMu.Unlock()
 
@@ -163,7 +175,7 @@ func (c *Client) GetTenantAccessToken(ctx context.Context) (string, error) {
 // that have already been paced can pile up behind tokenMu and then burst together.
 func (c *Client) waitForRequestToken(ctx context.Context, gate *feishuRequestGate) (string, error) {
 	for {
-		token, err := c.GetTenantAccessToken(ctx)
+		token, err := c.getAccessToken(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -207,6 +219,15 @@ const maxFeishuDownloadBytes = int64(512 * 1024 * 1024) // 512 MB
 // fine, it just doesn't fit the sync budget.
 var ErrDownloadTooLarge = errors.New("download exceeds max size")
 
+const WikiNodeReadDeniedCode = 131006
+
+type APIError struct {
+	Code    int
+	Message string
+}
+
+func (err *APIError) Error() string { return err.Message }
+
 var feishuRetryBackoff = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
 
 // DoRequest executes an authenticated API request and decodes the JSON response,
@@ -223,7 +244,7 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, body interf
 	)
 	backoff := feishuRetryBackoff
 
-	_, err := c.GetTenantAccessToken(ctx)
+	_, err := c.getAccessToken(ctx)
 	if err != nil {
 		return err
 	}
@@ -287,8 +308,21 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, body interf
 			return lastErr
 		}
 
-		logger.Infof(ctx, "[Feishu] %s %s → status=%d bodyLen=%d body=%s",
-			method, path, resp.StatusCode, len(respBody), truncate(string(respBody), 1000))
+		if c.UsesUserToken() {
+			if rejectedUserToken(resp.StatusCode, respBody) {
+				if ctx.Value(userTokenRetried{}) != nil {
+					return datasource.ErrFeishuUserReauthorization
+				}
+				if err := c.refreshRejectedUserToken(ctx, token); err != nil {
+					return err
+				}
+				return c.DoRequest(context.WithValue(ctx, userTokenRetried{}, true), method, path, body, result)
+			}
+			logger.Infof(ctx, "[Feishu] %s %s → status=%d", method, path, resp.StatusCode)
+		} else {
+			logger.Infof(ctx, "[Feishu] %s %s → status=%d bodyLen=%d body=%s",
+				method, path, resp.StatusCode, len(respBody), truncate(string(respBody), 1000))
+		}
 
 		if isFeishuRateLimited(resp.StatusCode, respBody) {
 			wait := feishuRateLimitWait(resp.Header, time.Now())
@@ -315,7 +349,12 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, body interf
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("feishu api error: status=%d body=%s", resp.StatusCode, string(respBody))
+			var response ApiResponse
+			_ = json.Unmarshal(respBody, &response)
+			return &APIError{
+				Code:    response.Code,
+				Message: fmt.Sprintf("feishu api error: status=%d body=%s", resp.StatusCode, respBody),
+			}
 		}
 
 		if result != nil {
@@ -423,7 +462,7 @@ func (c *Client) ListWikiNodes(ctx context.Context, spaceID string, parentNodeTo
 			return nil, fmt.Errorf("list wiki nodes: %w", err)
 		}
 		if resp.Code != 0 {
-			return nil, fmt.Errorf("list wiki nodes error: code=%d msg=%s", resp.Code, resp.Msg)
+			return nil, &APIError{Code: resp.Code, Message: fmt.Sprintf("list wiki nodes error: code=%d msg=%s", resp.Code, resp.Msg)}
 		}
 
 		for _, node := range resp.Data.Items {
@@ -458,7 +497,7 @@ func (c *Client) GetWikiNode(ctx context.Context, spaceID string, nodeToken stri
 		return WikiNode{}, fmt.Errorf("get wiki node: %w", err)
 	}
 	if resp.Code != 0 {
-		return WikiNode{}, fmt.Errorf("get wiki node error: code=%d msg=%s", resp.Code, resp.Msg)
+		return WikiNode{}, &APIError{Code: resp.Code, Message: fmt.Sprintf("get wiki node error: code=%d msg=%s", resp.Code, resp.Msg)}
 	}
 
 	node := resp.Data.Node
@@ -536,6 +575,9 @@ func (c *Client) listWikiNodeDescendants(ctx context.Context, spaceID string, ro
 
 	children, err := c.ListWikiNodes(ctx, spaceID, root.NodeToken)
 	if err != nil {
+		if errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+			return nil, err
+		}
 		wrappedErr := fmt.Errorf("list children of %s: %w", root.NodeToken, err)
 		logger.Warnf(ctx, "[Feishu] partial wiki node listing failure: space=%s node=%s err=%v",
 			spaceID, root.NodeToken, err)
@@ -549,9 +591,9 @@ func (c *Client) listWikiNodeDescendants(ctx context.Context, spaceID string, ro
 
 	var allNodes []WikiNode
 	var failures []WikiNodeListFailure
-	var walk func(nodes []WikiNode)
+	var walk func(nodes []WikiNode) error
 
-	walk = func(nodes []WikiNode) {
+	walk = func(nodes []WikiNode) error {
 		for _, node := range nodes {
 			allNodes = append(allNodes, node)
 			if !node.HasChild {
@@ -560,6 +602,9 @@ func (c *Client) listWikiNodeDescendants(ctx context.Context, spaceID string, ro
 
 			grandChildren, err := c.ListWikiNodes(ctx, spaceID, node.NodeToken)
 			if err != nil {
+				if errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+					return err
+				}
 				wrappedErr := fmt.Errorf("list children of %s: %w", node.NodeToken, err)
 				failures = append(failures, WikiNodeListFailure{
 					Node: node,
@@ -569,11 +614,16 @@ func (c *Client) listWikiNodeDescendants(ctx context.Context, spaceID string, ro
 					spaceID, node.NodeToken, err)
 				continue
 			}
-			walk(grandChildren)
+			if err := walk(grandChildren); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
 
-	walk(children)
+	if err := walk(children); err != nil {
+		return nil, err
+	}
 	if len(failures) > 0 {
 		return allNodes, &PartialWikiNodeListError{Failures: failures}
 	}
@@ -599,7 +649,7 @@ func (c *Client) getDocumentRawContent(ctx context.Context, documentID string) (
 
 // Ping verifies the credentials by attempting to get a tenant access token.
 func (c *Client) Ping(ctx context.Context) error {
-	_, err := c.GetTenantAccessToken(ctx)
+	_, err := c.getAccessToken(ctx)
 	return err
 }
 
@@ -654,6 +704,11 @@ func (c *Client) getExportTaskStatus(ctx context.Context, ticket string, token s
 		return r.FileToken, r.FileName, nil
 	case 1, 2: // initializing, processing
 		return "", "", nil // not ready yet
+	case 109, 110, 122:
+		if c.UsesUserToken() {
+			return "", "", errUserExportPermission
+		}
+		return "", "", fmt.Errorf("export task failed: status=%d msg=%s", r.JobStatus, r.JobErrorMsg)
 	default:
 		return "", "", fmt.Errorf("export task failed: status=%d msg=%s", r.JobStatus, r.JobErrorMsg)
 	}
@@ -686,6 +741,11 @@ func (c *Client) ExportAndDownload(ctx context.Context, objToken, objType string
 	exportType, ok := ObjTypeToExportType[objType]
 	if !ok {
 		return nil, "", fmt.Errorf("unsupported obj_type for export: %s", objType)
+	}
+	if c.UsesUserToken() {
+		if err := c.checkExportPermission(ctx, objToken, objType); err != nil {
+			return nil, "", err
+		}
 	}
 
 	// Step 1: create export task
@@ -724,6 +784,9 @@ func (c *Client) ExportAndDownload(ctx context.Context, objToken, objType string
 	if err != nil {
 		return nil, "", err
 	}
+	if c.UsesUserToken() && len(data) == 0 {
+		return nil, "", errors.New("Feishu returned an empty document export")
+	}
 
 	// Build a sensible file name
 	if fileName == "" {
@@ -755,7 +818,7 @@ func (c *Client) downloadMediaFile(ctx context.Context, fileToken string) ([]byt
 
 // downloadRawBytes performs an authenticated GET and returns the raw response body.
 func (c *Client) downloadRawBytes(ctx context.Context, path string) ([]byte, error) {
-	_, err := c.GetTenantAccessToken(ctx)
+	_, err := c.getAccessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -793,6 +856,25 @@ func (c *Client) downloadRawBytes(ctx context.Context, path string) ([]byte, err
 			return nil, lastErr
 		}
 
+		if c.UsesUserToken() && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxFeishuErrorPreviewBytes))
+			resp.Body.Close()
+			if rejectedUserToken(resp.StatusCode, body) {
+				if ctx.Value(userTokenRetried{}) != nil {
+					return nil, datasource.ErrFeishuUserReauthorization
+				}
+				if err := c.refreshRejectedUserToken(ctx, token); err != nil {
+					return nil, err
+				}
+				return c.downloadRawBytes(context.WithValue(ctx, userTokenRetried{}, true), path)
+			}
+			if !isFeishuRateLimited(resp.StatusCode, body) {
+				return nil, fmt.Errorf("download failed: status=%d code=%s", resp.StatusCode, feishuErrorCode(string(body)))
+			}
+			gate.cooldown(feishuRateLimitWait(resp.Header, time.Now()))
+			lastErr = fmt.Errorf("feishu download rate limited: status=%d", resp.StatusCode)
+			continue
+		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadRequest {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxFeishuErrorPreviewBytes))
 			resp.Body.Close()

@@ -30,8 +30,8 @@ type feishuProfile struct {
 
 // Fixed HTTPS endpoints prevent operator/user-controlled callback URLs from
 // becoming credential-bearing HTTP requests to arbitrary services.
-const feishuTokenEndpoint = "https://accounts.feishu.cn/oauth/v3/token"
-const feishuProfileEndpoint = "https://open.feishu.cn/open-apis/authen/v1/user_info"
+const feishuTokenEndpoint = "https://passport.feishu.cn/suite/passport/oauth/token"
+const feishuProfileEndpoint = "https://passport.feishu.cn/suite/passport/oauth/userinfo"
 
 func (s *userService) LoginWithFeishu(ctx context.Context, code string) (*types.OIDCCallbackResponse, error) {
 	if !s.config.FeishuEnabled() || code == "" {
@@ -47,9 +47,10 @@ func (s *userService) LoginWithFeishu(ctx context.Context, code string) (*types.
 	var token struct {
 		Code        *int   `json:"code"`
 		AccessToken string `json:"access_token"`
+		TokenType   string `json:"token_type"`
 		Error       string `json:"error"`
 	}
-	if err := feishuJSON(req, &token); err != nil || token.Code == nil || *token.Code != 0 || token.AccessToken == "" || token.Error != "" {
+	if err := feishuJSON(req, &token); err != nil || (token.Code != nil && *token.Code != 0) || token.AccessToken == "" || !strings.EqualFold(token.TokenType, "Bearer") || token.Error != "" {
 		return nil, errors.New("飞书授权失败，请刷新二维码重试；仍失败请联系管理员检查应用可用范围")
 	}
 	req, err = http.NewRequestWithContext(ctx, http.MethodGet, feishuProfileEndpoint, nil)
@@ -58,13 +59,26 @@ func (s *userService) LoginWithFeishu(ctx context.Context, code string) (*types.
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	var profile struct {
-		Code *int           `json:"code"`
-		Data *feishuProfile `json:"data"`
+		feishuProfile
+		Code    *int   `json:"code"`
+		Error   string `json:"error"`
+		Sub     string `json:"sub"`
+		Picture string `json:"picture"`
 	}
-	if err := feishuJSON(req, &profile); err != nil || profile.Code == nil || *profile.Code != 0 || profile.Data == nil {
+	// The QR flow returns top-level OAuth fields, not the v1 API's code/data
+	// envelope. Explicit provider errors must never be treated as identities.
+	if err := feishuJSON(req, &profile); err != nil || (profile.Code != nil && *profile.Code != 0) || profile.Error != "" {
 		return nil, errors.New("无法获取飞书账号信息，请重试")
 	}
-	return s.loginFeishuProfile(ctx, profile.Data)
+	if profile.OpenID == "" {
+		profile.OpenID = profile.Sub
+	} else if profile.Sub != "" && profile.Sub != profile.OpenID {
+		return nil, errors.New("飞书返回的账号标识不一致，请重新登录")
+	}
+	if !strings.HasPrefix(profile.Avatar, "https://") && strings.HasPrefix(profile.Picture, "https://") {
+		profile.Avatar = profile.Picture
+	}
+	return s.loginFeishuProfile(ctx, &profile.feishuProfile)
 }
 
 func feishuJSON(req *http.Request, dst interface{}) error {

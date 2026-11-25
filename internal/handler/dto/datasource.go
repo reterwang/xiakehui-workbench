@@ -25,6 +25,7 @@ type DataSourceResponse struct {
 	Name                 string               `json:"name" extensions:"x-agent"`
 	Type                 string               `json:"type" extensions:"x-agent"`
 	Config               *DataSourceConfigDTO `json:"config,omitempty" extensions:"x-agent"`
+	FeishuUserAuth       bool                 `json:"feishu_user_auth,omitempty"`
 	SyncSchedule         string               `json:"sync_schedule" extensions:"x-agent"`
 	SyncMode             string               `json:"sync_mode" extensions:"x-agent"`
 	Status               string               `json:"status" extensions:"x-agent"`
@@ -76,6 +77,7 @@ func NewDataSourceResponse(ds *types.DataSource) *DataSourceResponse {
 		Name:                 ds.Name,
 		Type:                 ds.Type,
 		Config:               cfgDTO,
+		FeishuUserAuth:       ds.FeishuUserID != "",
 		SyncSchedule:         ds.SyncSchedule,
 		SyncMode:             ds.SyncMode,
 		Status:               ds.Status,

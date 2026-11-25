@@ -86,17 +86,27 @@ func (r *DataSourceRepository) Update(ctx context.Context, ds *types.DataSource)
 		return errors.New("data source id is empty")
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(ds).Updates(ds).Error; err != nil {
-			return err
+		query := tx.Model(ds)
+		if ds.Type == types.ConnectorTypeFeishu {
+			query = query.Where("(feishu_user_id = '' OR feishu_user_id = ?)", ds.FeishuUserID)
+		}
+		result := query.Updates(ds)
+		if result.Error != nil {
+			return result.Error
+		}
+		if ds.Type == types.ConnectorTypeFeishu && result.RowsAffected == 0 {
+			return types.ErrDataSourceSettingsConflict
 		}
 		// GORM Updates(struct) deliberately skips zero values, which would make
 		// a user-selected sync_deletions=false or manual-only schedule impossible to persist.
-		return tx.Model(&types.DataSource{}).
-			Where("id = ?", ds.ID).
-			UpdateColumns(map[string]interface{}{
-				"sync_deletions": ds.SyncDeletions,
-				"sync_schedule":  ds.SyncSchedule,
-			}).Error
+		values := map[string]interface{}{
+			"sync_deletions": ds.SyncDeletions,
+			"sync_schedule":  ds.SyncSchedule,
+		}
+		if ds.FeishuUserID != "" && ds.Status == types.DataSourceStatusActive && ds.ErrorMessage == "" {
+			values["error_message"] = ""
+		}
+		return tx.Model(&types.DataSource{}).Where("id = ?", ds.ID).UpdateColumns(values).Error
 	})
 }
 

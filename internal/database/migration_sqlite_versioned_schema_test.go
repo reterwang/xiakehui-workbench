@@ -50,11 +50,13 @@ var versionedSQLiteTables = []string{
 	"sandbox_user_machines",
 	"session_folders",
 	"session_shares",
+	"feishu_wiki_oauth_grants",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
+	"data_sources":          {"feishu_user_id"},
 	"workspace_root_copies": {"transfer_owner"},
 	"custom_agents":         {"platform_provided"},
 	"models":                {"account_visibility"},
@@ -96,7 +98,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 72
+const expectedSQLiteMigrationVersion = 73
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

@@ -12,6 +12,7 @@ import { mcpToolViewerMessages } from './mcpToolViewer.ts'
 import { zloopConnectionMessages } from './zloopConnection.ts'
 import { modelAccountVisibilityMessages } from './modelAccountVisibility.ts'
 import { sessionManagementMessages } from './sessionManagement.ts'
+import { feishuWikiUserMessages } from './feishuWikiUser.ts'
 
 const messages = {
   'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh, sessionManagement: sessionManagementMessages.zh },
@@ -38,7 +39,9 @@ const i18n = createI18n({
   // We render them via v-html with our own sanitization, so silence vue-i18n's HTML warning
   // to avoid flooding the console and slowing renders during history loads.
   warnHtmlMessage: false,
-  messages
+  messages: Object.fromEntries(Object.entries(messages).map(([locale, bundle]) => [
+    locale, { ...bundle, feishuWikiUser: feishuWikiUserMessages[locale as keyof typeof feishuWikiUserMessages] },
+  ]))
 })
 
 export default i18n

@@ -1,0 +1,203 @@
+package userauth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/datasource"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/utils"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type grant struct {
+	TenantID          uint64 `gorm:"primaryKey;autoIncrement:false"`
+	UserID            string `gorm:"primaryKey"`
+	ClientID          string `gorm:"primaryKey"`
+	ClientFingerprint string `json:"-"`
+	TenantKey         string
+	OpenID            string
+	AccountName       string
+	AccessToken       string `json:"-"`
+	RefreshToken      string `json:"-"`
+	AccessExpiresAt   time.Time
+	RefreshExpiresAt  time.Time
+}
+
+func (grant) TableName() string { return "feishu_wiki_oauth_grants" }
+
+type Status struct {
+	Enabled     bool   `json:"enabled"`
+	Authorized  bool   `json:"authorized"`
+	AccountName string `json:"account_name,omitempty"`
+}
+
+func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) error {
+	if err := row.setTokens(tokens); err != nil {
+		return err
+	}
+	if s.db.Dialector.Name() == "sqlite" {
+		s.sqliteWrite.Lock()
+		defer s.sqliteWrite.Unlock()
+	}
+	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "user_id"}, {Name: "client_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"client_fingerprint", "account_name", "access_token", "refresh_token", "access_expires_at", "refresh_expires_at"}),
+		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("feishu_wiki_oauth_grants.open_id = excluded.open_id AND feishu_wiki_oauth_grants.tenant_key = excluded.tenant_key")}},
+	}).Create(&row)
+	if result.Error != nil {
+		return errors.New("无法保存飞书账号授权，请联系管理员")
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("请使用此前绑定的飞书账号重新授权")
+	}
+	return nil
+}
+
+func (row *grant) setTokens(tokens oauthTokens) error {
+	key := utils.GetAESKey()
+	if key == nil || strings.HasPrefix(tokens.AccessToken, utils.EncPrefix) || strings.HasPrefix(tokens.RefreshToken, utils.EncPrefix) {
+		return datasource.ErrFeishuOAuthUnavailable
+	}
+	var err error
+	row.AccessToken, err = utils.EncryptAESGCM(tokens.AccessToken, key)
+	if err != nil {
+		return err
+	}
+	row.RefreshToken, err = utils.EncryptAESGCM(tokens.RefreshToken, key)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	row.AccessExpiresAt = now.Add(time.Duration(tokens.ExpiresIn) * time.Second)
+	row.RefreshExpiresAt = now.Add(time.Duration(tokens.RefreshExpiresIn) * time.Second)
+	return nil
+}
+
+func (s *Service) Status(ctx context.Context, tenantID uint64, userID string, app App) (Status, error) {
+	status := Status{Enabled: s.Enabled()}
+	if !status.Enabled {
+		return status, nil
+	}
+	row, err := s.load(s.db.WithContext(ctx), tenantID, userID, app)
+	if errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+		return status, nil
+	}
+	if err != nil {
+		return status, err
+	}
+	status.AccountName = row.AccountName
+	status.Authorized = time.Now().Before(row.RefreshExpiresAt)
+	return status, nil
+}
+
+func (s *Service) AccessToken(ctx context.Context, tenantID uint64, userID string, app App, rejected string) (string, time.Time, error) {
+	if !s.Enabled() {
+		return "", time.Time{}, datasource.ErrFeishuOAuthUnavailable
+	}
+	if err := s.checkMember(ctx, tenantID, userID); err != nil {
+		return "", time.Time{}, err
+	}
+	row, err := s.load(s.db.WithContext(ctx), tenantID, userID, app)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if token, err := row.reusableToken(rejected); err != nil || token != "" {
+		return token, row.AccessExpiresAt, err
+	}
+	if s.db.Dialector.Name() == "sqlite" {
+		s.sqliteWrite.Lock()
+		defer s.sqliteWrite.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", time.Time{}, err
+	}
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 18*time.Second)
+	defer cancel()
+	var token string
+	var authorizationErr error
+	err = s.db.WithContext(refreshCtx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		row, err = s.load(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID, userID, app)
+		if err != nil {
+			return err
+		}
+		if token, err = row.reusableToken(rejected); err != nil || token != "" {
+			return err
+		}
+		if !time.Now().Before(row.RefreshExpiresAt) {
+			return datasource.ErrFeishuUserReauthorization
+		}
+		refreshToken, err := utils.DecryptStoredSecret(row.RefreshToken)
+		if err != nil {
+			return datasource.ErrFeishuOAuthUnavailable
+		}
+		tokens, status, err := s.exchange(refreshCtx, app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}})
+		if err != nil || status == http.StatusTooManyRequests || status >= 500 {
+			return errors.New("飞书授权服务暂时不可用，请稍后重试")
+		}
+		if tokens.Error == "invalid_grant" || tokens.Error == "invalid_client" || tokens.Error == "access_denied" ||
+			slices.Contains([]int{20008, 20009, 20010, 20026, 20037, 20064, 20066, 20068, 20069, 20073}, tokens.Code) ||
+			(status == http.StatusOK && tokens.Code == 0 && tokens.Error == "" && validateTokens(tokens, true) != nil) {
+			authorizationErr = datasource.ErrFeishuUserReauthorization
+			now := time.Now().UTC()
+			return tx.Model(&row).Updates(map[string]any{"refresh_expires_at": now, "access_expires_at": now}).Error
+		}
+		if status != http.StatusOK || tokens.Code != 0 || tokens.Error != "" {
+			return providerFailure(tokens.providerError, "续期飞书授权")
+		}
+		if err := row.setTokens(tokens); err != nil {
+			return err
+		}
+		token = tokens.AccessToken
+		return tx.Save(&row).Error
+	})
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return token, row.AccessExpiresAt, authorizationErr
+}
+
+func (s *Service) checkMember(ctx context.Context, tenantID uint64, userID string) error {
+	if userID == "" || tenantID == 0 {
+		return datasource.ErrFeishuUserReauthorization
+	}
+	var count int64
+	err := s.db.WithContext(ctx).Model(&types.TenantMember{}).
+		Joins("JOIN users ON users.id = tenant_members.user_id AND users.is_active = ? AND users.deleted_at IS NULL", true).
+		Where("tenant_members.tenant_id = ? AND tenant_members.user_id = ? AND tenant_members.status = ?", tenantID, userID, types.TenantMemberStatusActive).
+		Count(&count).Error
+	if err == nil && count == 0 {
+		return datasource.ErrFeishuUserReauthorization
+	}
+	return err
+}
+
+func (s *Service) load(db *gorm.DB, tenantID uint64, userID string, app App) (grant, error) {
+	var row grant
+	err := db.Where("tenant_id = ? AND user_id = ? AND client_id = ? AND client_fingerprint = ?", tenantID, userID, app.ID, app.fingerprint()).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && app.browser && row.TenantKey != s.browser.tenantKey) {
+		return row, datasource.ErrFeishuUserReauthorization
+	}
+	return row, err
+}
+
+func (row grant) reusableToken(rejected string) (string, error) {
+	if time.Until(row.AccessExpiresAt) <= time.Minute {
+		return "", nil
+	}
+	token, err := utils.DecryptStoredSecret(row.AccessToken)
+	if err != nil {
+		return "", datasource.ErrFeishuOAuthUnavailable
+	}
+	if token == rejected {
+		return "", nil
+	}
+	return token, nil
+}

@@ -9,6 +9,7 @@ export interface DataSource {
   name: string
   type: string
   config: any
+  feishu_user_auth?: boolean
   sync_schedule: string
   sync_mode: 'incremental' | 'full'
   status: 'active' | 'paused' | 'error'
@@ -119,6 +120,66 @@ export function validateConnection(id: string) {
 // Validate credentials without persisting (during creation or credential replacement).
 export function validateCredentials(type: string, credentials: Record<string, any>) {
   return post('/api/v1/datasource/validate-credentials', { type, credentials })
+}
+
+export function validateFeishuWikiParent(
+  parentUrl: string,
+  authorization: FeishuWikiAppInput,
+) {
+  return post<{ data: Resource }>('/api/v1/datasource/validate-feishu-wiki-parent', {
+    parent_url: parentUrl,
+    ...authorization,
+  }, { timeout: 120000 })
+}
+
+export function validateFeishuWikiParents(parentUrls: string[], authorization: FeishuWikiAppInput) {
+  return post<{ data: Resource[] }>('/api/v1/datasource/validate-feishu-wiki-parent', {
+    parent_urls: parentUrls,
+    ...authorization,
+  }, { timeout: 120000 })
+}
+
+export interface FeishuWikiAuthorization {
+  enabled: boolean
+  authorized: boolean
+  account_name?: string
+  browser?: boolean
+}
+
+export interface FeishuWikiAppInput {
+  knowledge_base_id: string
+  data_source_id?: string
+  credentials?: { app_id: string; app_secret: string }
+}
+
+export interface FeishuWikiDeviceChallenge {
+  attempt: string
+  verification_url: string
+  user_code: string
+  expires_in: number
+  poll_after: number
+}
+
+export interface FeishuWikiBrowserChallenge {
+  attempt: string
+  authorization_url: string
+  expires_in: number
+  poll_after: number
+}
+
+export function getFeishuWikiAuthorization(app: FeishuWikiAppInput) {
+  return post<FeishuWikiAuthorization>('/api/v1/feishu-wiki-oauth/status', app)
+}
+
+export function startFeishuWikiAuthorization(app: FeishuWikiAppInput) {
+  return post<FeishuWikiDeviceChallenge | FeishuWikiBrowserChallenge>('/api/v1/feishu-wiki-oauth/start', app)
+}
+
+export function pollFeishuWikiAuthorization(attempt: string) {
+  return post<{
+    state: 'pending' | 'authorized' | 'expired' | 'denied' | 'failed';
+    account_name?: string; poll_after?: number; message?: string;
+  }>('/api/v1/feishu-wiki-oauth/poll', { attempt })
 }
 
 // listResources lists selectable resources for a data source. Pass parentId to

@@ -23,7 +23,7 @@ func (f feishuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestFeishuProviderExchangeUsesServerCredentialsAndCompanyProfile(t *testing.T) {
 	s, r := feishuTestService()
 	s.config.FeishuAuth.ClientSecret = "test-only-secret"
-	s.config.FeishuAuth.RedirectURI = "https://xkhub.zhuanspirit.com/api/v1/auth/feishu/callback"
+	s.config.FeishuAuth.RedirectURI = "http://localhost:5173/api/v1/auth/feishu/callback"
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	calls := 0
@@ -43,12 +43,12 @@ func TestFeishuProviderExchangeUsesServerCredentialsAndCompanyProfile(t *testing
 			if req.Method != http.MethodPost || req.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || form.Get("grant_type") != "authorization_code" || form.Get("client_id") != "app" || form.Get("code") != "one-time-code" || form.Get("client_secret") != "test-only-secret" || form.Get("redirect_uri") != s.config.FeishuAuth.RedirectURI {
 				t.Fatal("incorrect server-side token exchange")
 			}
-			body = `{"code":0,"access_token":"provider-only-token"}`
+			body = `{"access_token":"provider-only-token","token_type":"Bearer","expires_in":3600}`
 		case feishuProfileEndpoint:
 			if req.Header.Get("Authorization") != "Bearer provider-only-token" {
 				t.Fatal("missing provider credential")
 			}
-			body = `{"code":0,"msg":"success","data":{"open_id":"open-1","tenant_key":"company","name":"同事","avatar_url":"https://example.com/avatar.png"}}`
+			body = `{"sub":"open-1","open_id":"open-1","tenant_key":"company","name":"同事","avatar_url":"https://example.com/avatar.png"}`
 		default:
 			t.Fatalf("unexpected destination %s", req.URL)
 		}
@@ -76,13 +76,14 @@ func TestFeishuProviderErrorsAndIncompleteIdentityDoNotRegister(t *testing.T) {
 		wantCalls            int
 	}{
 		{"token rejected", `{"code":20010,"error":"access_denied","access_token":"must-not-use"}`, "", 1},
-		{"token missing status", `{"access_token":"must-not-use"}`, "", 1},
-		{"userinfo rejected", `{"code":0,"access_token":"test-token"}`, `{"code":20021,"msg":"User resigned","data":{"open_id":"x","tenant_key":"company","name":"离职用户"}}`, 2},
-		{"userinfo missing status", `{"code":0,"access_token":"test-token"}`, `{"data":{"open_id":"x","tenant_key":"company","name":"未验证用户"}}`, 2},
-		{"userinfo missing data", `{"code":0,"access_token":"test-token"}`, `{"code":0}`, 2},
-		{"userinfo missing name", `{"code":0,"access_token":"test-token"}`, `{"code":0,"data":{"open_id":"x","tenant_key":"company","name":"  "}}`, 2},
-		{"userinfo missing identity", `{"code":0,"access_token":"test-token"}`, `{"code":0,"data":{"tenant_key":"company","name":"同事"}}`, 2},
-		{"other enterprise", `{"code":0,"access_token":"test-token"}`, `{"code":0,"data":{"open_id":"x","tenant_key":"other","name":"同事"}}`, 2},
+		{"token missing type", `{"access_token":"must-not-use"}`, "", 1},
+		{"userinfo rejected", `{"access_token":"test-token","token_type":"Bearer"}`, `{"error":"access_denied","open_id":"x","tenant_key":"company","name":"离职用户"}`, 2},
+		{"userinfo nested response", `{"access_token":"test-token","token_type":"Bearer"}`, `{"data":{"open_id":"x","tenant_key":"company","name":"未验证用户"}}`, 2},
+		{"userinfo empty", `{"access_token":"test-token","token_type":"Bearer"}`, `{}`, 2},
+		{"userinfo missing name", `{"access_token":"test-token","token_type":"Bearer"}`, `{"open_id":"x","tenant_key":"company","name":"  "}`, 2},
+		{"userinfo missing identity", `{"access_token":"test-token","token_type":"Bearer"}`, `{"tenant_key":"company","name":"同事"}`, 2},
+		{"identity mismatch", `{"access_token":"test-token","token_type":"Bearer"}`, `{"sub":"y","open_id":"x","tenant_key":"company","name":"同事"}`, 2},
+		{"other enterprise", `{"access_token":"test-token","token_type":"Bearer"}`, `{"open_id":"x","tenant_key":"other","name":"同事"}`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, r := feishuTestService()

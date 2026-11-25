@@ -31,6 +31,13 @@ async function fixture({
   settings = { projects: [{ project_id: '123', paths: [] }] },
   resources = [],
   dataSource = null,
+  resourceIds = [],
+  wikiStatus = { enabled: true, authorized: true, account_name: '同步账号' },
+  wikiPoll = async (_attempt: string) => ({ state: 'authorized', account_name: '扫码账号' }),
+  wikiParentCheck = async (url: string) => ({
+    data: { external_id: '12345:' + new URL(url).pathname.split('/').at(-1), name: '侠客汇 PRD', url, has_children: true },
+  }),
+  wikiParentsCheck,
 }: {
   configured?: boolean
   create?: boolean
@@ -38,11 +45,35 @@ async function fixture({
   settings?: Record<string, unknown>
   resources?: any[]
   dataSource?: any
+  resourceIds?: string[]
+  wikiStatus?: { enabled: boolean; authorized: boolean; account_name?: string; browser?: boolean }
+  wikiPoll?: (attempt: string) => Promise<{ state: string; account_name?: string }>
+  wikiParentCheck?: (url: string) => Promise<unknown>
+  wikiParentsCheck?: (urls: string[]) => Promise<unknown>
 } = {}) {
   const calls: Array<{ method: string; args: any[] }> = []
+  const authorizationCalls: Array<{ method: string; args: any[] }> = []
   const warnings: string[] = []
+  const popup = {
+    opened: '', closed: false, opener: {} as object | null,
+    location: { replace(location: string) { popup.opened = location } },
+    close() { popup.closed = true },
+  }
   let storedToken = configured ? 'expired-token' : ''
   const api = {
+    async getFeishuWikiAuthorization(app: unknown) {
+      authorizationCalls.push({ method: 'status', args: [JSON.parse(JSON.stringify(app))] })
+      return wikiStatus
+    },
+    async startFeishuWikiAuthorization(app: unknown) {
+      authorizationCalls.push({ method: 'start', args: [JSON.parse(JSON.stringify(app))] })
+      if (wikiStatus.browser) return { attempt: 'browser-attempt', authorization_url: 'https://accounts.feishu.cn/authorize', expires_in: 60, poll_after: 1 }
+      return { attempt: 'device-attempt', verification_url: 'https://accounts.feishu.cn/device', user_code: 'AB-CD', expires_in: 60, poll_after: 1 }
+    },
+    async pollFeishuWikiAuthorization(attempt: string) {
+      authorizationCalls.push({ method: 'poll', args: [attempt] })
+      return wikiPoll(attempt)
+    },
     async validateCredentials(type: string, credentials: Record<string, string>) {
       calls.push({ method: 'validateCredentials', args: [type, { ...credentials }] })
       if (type !== 'confluence' && credentials.access_token !== 'rotated-token') throw new Error('gitlab API /user: status 401')
@@ -50,6 +81,16 @@ async function fixture({
     async validateConnection(id: string) {
       calls.push({ method: 'validateConnection', args: [id] })
       if (storedToken !== 'rotated-token') throw new Error('gitlab API /user: status 401')
+    },
+    async validateFeishuWikiParent(url: string, authorization: Record<string, unknown>) {
+      calls.push({ method: 'validateFeishuWikiParent', args: [url, JSON.parse(JSON.stringify(authorization))] })
+      return wikiParentCheck(url)
+    },
+    async validateFeishuWikiParents(urls: string[], authorization: Record<string, unknown>) {
+      calls.push({ method: 'validateFeishuWikiParents', args: JSON.parse(JSON.stringify([urls, authorization])) })
+      if (wikiParentsCheck) return wikiParentsCheck(urls)
+      const results = await Promise.all(urls.map(url => wikiParentCheck(url))) as Array<{ data: unknown }>
+      return { data: results.map(result => result.data) }
     },
     async updateDataSource(id: string, data: any) {
       calls.push({ method: 'updateDataSource', args: [id, JSON.parse(JSON.stringify(data))] })
@@ -62,6 +103,9 @@ async function fixture({
     async createDataSource(data: any) {
       calls.push({ method: 'createDataSource', args: [JSON.parse(JSON.stringify(data))] })
       return { data: { id: 'source-temp' } }
+    },
+    async triggerSync(id: string) {
+      calls.push({ method: 'triggerSync', args: [id] })
     },
     // Lazy picker: the first call lists roots, later calls list one level.
     async listResources(id: string, parentId?: string) {
@@ -78,11 +122,23 @@ async function fixture({
     dataSource: create ? null : dataSource || {
       id: 'source-one', name: 'GitLab', type,
       credentials: { credentials: { configured } },
-      config: { resource_ids: [], settings },
+      config: { resource_ids: resourceIds, settings },
       sync_schedule: '0 0 */6 * * *', sync_mode: 'incremental',
       conflict_strategy: 'overwrite', sync_deletions: true,
     },
   })
+  const auth = reactive({ currentTenantId: 7, currentUserId: 'user-one' })
+  const timers = new Map<number, () => unknown>()
+  let timerId = 0
+  async function runTimer() {
+    await flush()
+    const next = timers.entries().next().value
+    assert.ok(next, 'expected an authorization timer')
+    const [id, callback] = next
+    timers.delete(id)
+    await callback()
+    await flush()
+  }
   const exports: any = {}
   runInNewContext(compiled, {
     exports,
@@ -91,9 +147,13 @@ async function fixture({
       if (name === 'vue-i18n') return { useI18n: () => ({ t: (key: string) => key }) }
       if (name === 'tdesign-vue-next') return { MessagePlugin: { warning(msg: string) { warnings.push(msg) }, success() {}, error() {} } }
       if (name === '@/api/datasource') return api
+      if (name === '@/stores/auth') return { useAuthStore: () => auth }
       return { default: {} }
     },
     URL, console,
+    window: { open: () => popup },
+    setTimeout(callback: () => unknown) { timers.set(++timerId, callback); return timerId },
+    clearTimeout(id: number) { timers.delete(id) },
   })
   const component = exports.default
   component.render = () => null
@@ -113,7 +173,7 @@ async function fixture({
     vm.form.config.credentials = { base_url: 'https://gitlab.example.com', access_token: token }
     await nextTick()
   }
-  return { vm, calls, warnings, replace, storedToken: () => storedToken, close: () => app.unmount() }
+  return { vm, calls, warnings, replace, auth, authorizationCalls, runTimer, popup, storedToken: () => storedToken, close: () => app.unmount() }
 }
 
 test('rotated GitLab credentials are tested without updating the saved data source', async () => {
@@ -442,7 +502,7 @@ test('Cloud hierarchy limitation stays visible after an empty space expansion', 
   } finally { f.close() }
 })
 
-for (const type of ['feishu', 'lark', 'feishu_drive', 'lark_drive']) {
+for (const type of ['lark', 'feishu_drive', 'lark_drive']) {
   test(`${type} preserves inherited parse mode when saving unrelated settings`, async () => {
     const settings = { timezone: 'Asia/Shanghai', resync_required: true }
     const f = await fixture({ type, settings })
@@ -459,9 +519,9 @@ for (const type of ['feishu', 'lark', 'feishu_drive', 'lark_drive']) {
   })
 }
 
-test('Feishu explicit mode changes are saved without mutating the source configuration', async () => {
+test('Lark explicit mode changes are saved without mutating the source configuration', async () => {
   const settings = { parse_mode: 'export', timezone: 'Asia/Shanghai' }
-  const f = await fixture({ type: 'feishu', settings })
+  const f = await fixture({ type: 'lark', settings })
   try {
     assert.equal(f.vm.feishuParseMode, 'export')
     f.vm.feishuParseMode = 'blocks'
@@ -473,16 +533,279 @@ test('Feishu explicit mode changes are saved without mutating the source configu
   } finally { f.close() }
 })
 
-test('new Feishu sources keep the blocks default and do not leak it to another connector', async () => {
+test('new Feishu Wiki uses personal export while Feishu Drive keeps its blocks default', async () => {
   const f = await fixture({ create: true })
   try {
     f.vm.selectType(f.vm.connectorDefs.find((def: any) => def.type === 'feishu'))
+    assert.equal(f.vm.form.config.settings.parse_mode, undefined)
+    f.vm.selectType(f.vm.connectorDefs.find((def: any) => def.type === 'feishu_drive'))
     assert.equal(f.vm.feishuParseMode, 'blocks')
     f.vm.selectType(f.vm.connectorDefs.find((def: any) => def.type === 'gitlab'))
     assert.equal(f.vm.form.config.settings.parse_mode, undefined)
   } finally { f.close() }
 })
 
+const wikiParentURL = 'https://example.feishu.cn/wiki/parent-node'
+const wikiAppCredentials = { app_id: 'cli_fixture', app_secret: 'fixture-secret' }
+const wikiUserAuthorization = { knowledge_base_id: 'kb-one', credentials: wikiAppCredentials }
+
+async function newWikiSource(wikiParentCheck?: (url: string) => Promise<unknown>) {
+  const dialog = await fixture({ create: true, wikiParentCheck })
+  dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'feishu'))
+  dialog.vm.form.config.credentials = { ...wikiAppCredentials }
+  await dialog.runTimer()
+  return dialog
+}
+
+test('Feishu does not validate a parent link until the user authorizes an account', async () => {
+  const dialog = await newWikiSource()
+  try {
+    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.feishuWikiAuthorization = { enabled: true, authorized: false }
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 1)
+    assert.equal(dialog.vm.testErrorMsg, 'feishuWikiUser.authorizationRequired')
+    assert.deepEqual(dialog.calls, [])
+  } finally { dialog.close() }
+})
+
+test('Feishu requires a readable Wiki parent link on the credentials step', async () => {
+  const dialog = await newWikiSource(async () => { throw new Error('app cannot list children') })
+  try {
+    assert.equal(dialog.vm.displayedCredentialFields.some((field: any) => field.key === 'base_url'), false)
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 1)
+    assert.equal(dialog.vm.testErrorMsg, 'datasource.wikiParent.required')
+    assert.equal(dialog.calls.length, 0)
+
+    dialog.vm.wikiParentLink = wikiParentURL
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 1)
+    assert.equal(dialog.vm.testErrorMsg, 'datasource.wikiParent.checkFailed')
+    assert.equal(dialog.vm.showWikiParentError, true)
+    assert.equal(dialog.vm.validatedWikiParents.length, 0)
+    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent'])
+  } finally { dialog.close() }
+})
+
+test('Feishu parent validation shows actionable permission guidance and clears it on edit', async () => {
+  const dialog = await newWikiSource(async () => {
+    throw { code: 'feishu_wiki_read_denied', message: 'raw Feishu API detail' }
+  })
+  try {
+    dialog.vm.wikiParentLink = wikiParentURL
+    await dialog.vm.testConnection()
+    assert.equal(dialog.vm.showWikiParentError, true)
+    assert.equal(dialog.vm.testErrorMsg, 'feishuWikiUser.readDenied')
+    assert.equal(dialog.vm.validatedWikiParents.length, 0)
+    assert.equal(dialog.vm.step, 1)
+
+    dialog.vm.wikiParentLink = wikiParentURL + '-new'
+    assert.equal(dialog.vm.showWikiParentError, false)
+    assert.equal(dialog.vm.testErrorMsg, '')
+  } finally { dialog.close() }
+})
+
+test('Feishu validates without a draft or resource picker and saves only the parent scope', async () => {
+  const dialog = await newWikiSource()
+  try {
+    dialog.vm.wikiParentLink = ` ${wikiParentURL} `
+    await dialog.vm.testConnection()
+    assert.equal(dialog.vm.validatedWikiParents[0].name, '侠客汇 PRD')
+    assert.equal(dialog.vm.step, 1)
+    assert.deepEqual([...dialog.calls], [{
+      method: 'validateFeishuWikiParent', args: [wikiParentURL, wikiUserAuthorization],
+    }])
+
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 3)
+    assert.equal(dialog.vm.stepTitles.some((item: { id: number }) => item.id === 2), false)
+    dialog.vm.prevStep()
+    assert.equal(dialog.vm.step, 1)
+    await dialog.vm.nextStep()
+    await dialog.vm.handleSubmit()
+
+    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent', 'createDataSource', 'triggerSync'])
+    const saved = dialog.calls[1].args[0]
+    assert.equal(saved.sync_deletions, false)
+    assert.equal(saved.sync_mode, 'incremental')
+    assert.equal(saved.conflict_strategy, 'overwrite')
+    assert.deepEqual(saved.config.resource_ids, ['12345:parent-node'])
+    assert.equal(saved.config.settings.wiki_parent_url, wikiParentURL)
+    assert.equal(saved.config.settings.wiki_auth_mode, undefined)
+    assert.deepEqual(saved.config.credentials, wikiAppCredentials)
+  } finally { dialog.close() }
+})
+
+test('a changed Feishu link or authorization invalidates the result, including an in-flight check', async () => {
+  let completeCheck: (result: unknown) => void = () => {}
+  const dialog = await newWikiSource(() => new Promise(resolve => { completeCheck = resolve }))
+  try {
+    dialog.vm.wikiParentLink = wikiParentURL
+    const pendingCheck = dialog.vm.testConnection()
+    const newLink = wikiParentURL + '-new'
+    dialog.vm.wikiParentLink = newLink
+    completeCheck({ data: { external_id: '12345:parent-node', url: wikiParentURL } })
+    await pendingCheck
+    assert.equal(dialog.vm.validatedWikiParents.length, 0)
+
+    const next = dialog.vm.nextStep()
+    completeCheck({ data: { external_id: '12345:parent-node-new', url: newLink } })
+    await next
+    assert.equal(dialog.vm.step, 3)
+    dialog.vm.prevStep()
+    await dialog.vm.authorizeFeishuWikiUser()
+    assert.equal(dialog.vm.testResult, '')
+    assert.equal(dialog.vm.validatedWikiParents.length, 0)
+    await dialog.vm.handleSubmit()
+    assert.equal(dialog.vm.step, 1)
+    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent', 'validateFeishuWikiParent'])
+  } finally { dialog.close() }
+})
+
+test('existing Feishu sources cannot save legacy scope without authorization and parent validation', async () => {
+  const dialog = await fixture({ type: 'feishu', settings: {}, resourceIds: ['12345:legacy-parent', '12345:legacy-other'] })
+  try {
+    await dialog.runTimer()
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 1)
+    assert.equal(dialog.vm.testErrorMsg, 'datasource.wikiParent.required')
+    assert.equal(dialog.calls.length, 0)
+    assert.deepEqual(JSON.parse(JSON.stringify(dialog.vm.form.config.resource_ids)), ['12345:legacy-parent', '12345:legacy-other'])
+
+    dialog.vm.wikiParentLink = wikiParentURL
+    await flush()
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 3)
+    await dialog.vm.handleSubmit()
+    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParent', 'updateDataSource'])
+    assert.deepEqual(dialog.calls[0].args, [wikiParentURL, { knowledge_base_id: 'kb-one', data_source_id: 'source-one' }])
+    assert.deepEqual(dialog.calls[1].args[1].config.credentials, {})
+    assert.deepEqual(dialog.calls[1].args[1].config.resource_ids, ['12345:parent-node'])
+    assert.equal(dialog.calls[1].args[1].sync_deletions, false)
+  } finally { dialog.close() }
+})
+
+test('Feishu renders an in-drawer challenge and ignores a poll after the app changes', async () => {
+  let finishPoll!: (result: { state: string; account_name?: string }) => void
+  const dialog = await fixture({ create: true, wikiStatus: { enabled: true, authorized: false },
+    wikiPoll: () => new Promise(resolve => { finishPoll = resolve }),
+  })
+  try {
+    dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'feishu'))
+    await dialog.vm.authorizeFeishuWikiUser()
+    assert.equal(dialog.vm.feishuWikiAuthError, 'feishuWikiUser.appRequired')
+    dialog.vm.form.config.credentials = { ...wikiAppCredentials }
+    await dialog.runTimer()
+    await dialog.vm.authorizeFeishuWikiUser()
+    assert.equal(dialog.vm.feishuWikiChallenge.verification_url, 'https://accounts.feishu.cn/device')
+    const polling = dialog.runTimer()
+    await flush()
+    assert.deepEqual(dialog.authorizationCalls.slice(1), [
+      { method: 'start', args: [wikiUserAuthorization] }, { method: 'poll', args: ['device-attempt'] },
+    ])
+    dialog.vm.form.config.credentials.app_secret = 'another-secret'
+    await nextTick()
+    finishPoll({ state: 'authorized', account_name: 'previous account' })
+    await polling
+    assert.equal(dialog.vm.feishuWikiChallenge, null)
+    assert.equal(dialog.vm.feishuWikiAuthorization, null)
+  } finally { dialog.close() }
+})
+
+test('Feishu clears an active challenge on account switch and accepts a new completed scan', async () => {
+  const dialog = await fixture({ type: 'feishu', settings: { wiki_parent_url: wikiParentURL },
+    wikiStatus: { enabled: true, authorized: false },
+  })
+  try {
+    await dialog.runTimer()
+    await dialog.vm.authorizeFeishuWikiUser()
+    assert.equal(dialog.vm.feishuWikiChallenge.user_code, 'AB-CD')
+    dialog.auth.currentUserId = 'user-two'
+    await nextTick()
+    assert.equal(dialog.vm.feishuWikiChallenge, null)
+    await dialog.runTimer()
+    await dialog.vm.authorizeFeishuWikiUser()
+    await dialog.runTimer()
+    assert.equal(dialog.vm.feishuWikiAuthorization.account_name, '扫码账号')
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 3)
+  } finally { dialog.close() }
+})
+
+test('Feishu platform app uses browser consent without saving app credentials', async () => {
+  const dialog = await fixture({ create: true, configured: false, type: 'feishu', settings: {},
+    wikiStatus: { enabled: true, authorized: false, browser: true },
+  })
+  try {
+    dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'feishu'))
+    dialog.vm.wikiParentLink = wikiParentURL
+    await dialog.runTimer()
+    await dialog.vm.authorizeFeishuWikiUser()
+    assert.match(dialog.popup.opened, /^https:\/\/accounts\.feishu\.cn\//)
+    assert.equal(dialog.popup.opener, null)
+    assert.equal(dialog.vm.feishuWikiBrowserPending, true)
+    assert.ok(!('credentials' in dialog.authorizationCalls[1].args[0]))
+    await dialog.runTimer()
+    assert.equal(dialog.vm.feishuWikiAuthorization.browser, true)
+    assert.equal(dialog.vm.feishuWikiAuthorization.authorized, true)
+    assert.equal(dialog.popup.closed, true)
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 3)
+    await dialog.vm.handleSubmit()
+    assert.deepEqual(dialog.calls.find(item => item.method === 'createDataSource')?.args[0].config.credentials, {})
+  } finally { dialog.close() }
+})
+
+test('optional Feishu parent links form one validated and saved datasource scope', async () => {
+  const dialog = await newWikiSource()
+  const second = 'https://team.feishu.cn/wiki/second-parent'
+  try {
+    assert.equal(dialog.vm.additionalWikiParentLinks.length, 0)
+    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.additionalWikiParentLinks.push(` ${second} `)
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 3)
+    assert.deepEqual(dialog.calls[0], {
+      method: 'validateFeishuWikiParents', args: [[wikiParentURL, second], wikiUserAuthorization],
+    })
+
+    await dialog.vm.handleSubmit()
+    const saved = dialog.calls[1].args[0]
+    assert.deepEqual(saved.config.resource_ids, ['12345:parent-node', '12345:second-parent'])
+    assert.deepEqual(saved.config.settings.wiki_parent_urls, [wikiParentURL, second])
+    assert.equal(saved.config.settings.wiki_parent_url, undefined)
+    assert.equal(saved.sync_deletions, false)
+  } finally { dialog.close() }
+})
+
+test('an overlapping Feishu scope cannot be saved until the extra link is removed and rechecked', async () => {
+  const dialog = await fixture({
+    create: true, configured: false, type: 'feishu', settings: {},
+    wikiParentsCheck: async () => { throw Object.assign(new Error('第 2 条飞书父文档链接已包含在第 1 条链接的同步范围内'), { code: 'feishu_wiki_scope_conflict' }) },
+  })
+  try {
+    dialog.vm.selectType(dialog.vm.connectorDefs.find((def: any) => def.type === 'feishu'))
+    dialog.vm.form.config.credentials = { ...wikiAppCredentials }
+    await dialog.runTimer()
+    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.additionalWikiParentLinks.push('https://team.feishu.cn/wiki/nested')
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 1)
+    assert.match(dialog.vm.testErrorMsg, /已包含/)
+    await dialog.vm.handleSubmit()
+    assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParents'])
+
+    dialog.vm.additionalWikiParentLinks.pop()
+    assert.equal(dialog.vm.testErrorMsg, '')
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 3)
+    await dialog.vm.handleSubmit()
+    const saved = dialog.calls.find(call => call.method === 'createDataSource')!.args[0]
+    assert.equal(saved.config.settings.wiki_parent_url, wikiParentURL)
+    assert.equal(saved.config.settings.wiki_parent_urls, undefined)
+  } finally { dialog.close() }
+})
 
 test('Confluence PAT permits connection testing and saving without Basic credentials', async () => {
   const f = await fixture({ create: true, configured: false, settings: {} })

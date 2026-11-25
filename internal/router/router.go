@@ -95,6 +95,7 @@ type RouterParams struct {
 	RedisClient                  *redis.Client
 	DataSourceHandler            *handler.DataSourceHandler
 	DataSourceCredentialsHandler *handler.DataSourceCredentialsHandler
+	FeishuWikiOAuthHandler       *handler.FeishuWikiOAuthHandler
 	WeKnoraCloudHandler          *handler.WeKnoraCloudHandler
 	WikiPageHandler              *handler.WikiPageHandler
 	MemoryHandler                *handler.MemoryHandler
@@ -336,6 +337,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterEmbedChannelRoutes(v1, params.EmbedChannelHandler, rbacGuards)
 		RegisterMCPEndpointRoutes(v1, params.MCPEndpointHandler, rbacGuards)
 		RegisterDataSourceRoutes(v1, params.DataSourceHandler, params.DataSourceCredentialsHandler, rbacGuards)
+		if oauth := params.FeishuWikiOAuthHandler; oauth != nil {
+			v1.POST("/feishu-wiki-oauth/start", rbacGuards.Admin(), oauth.Start)
+			v1.POST("/feishu-wiki-oauth/status", rbacGuards.Admin(), oauth.Status)
+			v1.POST("/feishu-wiki-oauth/poll", rbacGuards.Admin(), oauth.Poll)
+			v1.GET("/feishu-wiki-oauth/callback", oauth.Callback)
+		}
 		RegisterWeKnoraCloudRoutes(v1, params.WeKnoraCloudHandler, rbacGuards)
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
