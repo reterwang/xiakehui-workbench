@@ -6,6 +6,13 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+// ParentResourceResolver validates a set of parent links for a connector's sync scope.
+type ParentResourceResolver interface {
+	ResolveParentResources(
+		ctx context.Context, config *types.DataSourceConfig, links []string,
+	) ([]types.Resource, error)
+}
+
 // Connector is the interface that all external data source connectors must implement.
 // Each connector (Feishu, Notion, Confluence, etc.) provides an implementation of this interface.
 type Connector interface {

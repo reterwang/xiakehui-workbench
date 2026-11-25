@@ -37,7 +37,6 @@ func TestStreamingFetch_FeishuUpgradeKeepsDeletionBaseline(t *testing.T) {
 		conn      datasource.StreamingConnector
 		cursorKey string
 	}{
-		{"feishu", wiki.NewConnector(core.RegionFeishu), "space_node_times"},
 		{"lark", wiki.NewConnector(core.RegionLark), "space_node_times"},
 		{"feishu_drive", drive.NewDriveConnector(core.RegionFeishu), "file_times"},
 		{"lark_drive", drive.NewDriveConnector(core.RegionLark), "file_times"},

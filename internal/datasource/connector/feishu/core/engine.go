@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -150,6 +151,9 @@ func runSync[N any](
 		if err != nil {
 			return nil, fmt.Errorf("list %s for resource %s: %w", ops.ResourceNoun(), resourceID, err)
 		}
+		if errors.Is(partial, datasource.ErrFeishuUserReauthorization) {
+			return nil, partial
+		}
 		if partial != nil {
 			for _, item := range ops.ListFailureItems(resourceID, partial) {
 				if eerr := h.Emit(ctx, item); eerr != nil {
@@ -185,6 +189,9 @@ func runSync[N any](
 
 			items, ferr := ops.Fetch(ctx, client, node, resourceID)
 			if ferr != nil {
+				if errors.Is(ferr, datasource.ErrFeishuUserReauthorization) {
+					return nil, ferr
+				}
 				tally.fail()
 				// Do NOT advance the cursor: the content was never fetched.
 				// Retain the prior edit time (if any) so prev != current next

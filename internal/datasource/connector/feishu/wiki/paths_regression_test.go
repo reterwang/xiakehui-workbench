@@ -21,7 +21,7 @@ func TestWikiShortcutOutsideSelectionRemainsSyncable(t *testing.T) {
 			f := newFakeWikiTree(t, []core.WikiNode{shortcut}, map[string][]core.WikiNode{
 				"shortcut": {fileNode("child", "child.pdf")},
 			})
-			conn := NewConnector(core.RegionFeishu)
+			conn := NewConnector(core.RegionLark)
 			cfg := makeConfig(f.cfg, []string{resource})
 			items, cursor, err := conn.FetchIncremental(context.Background(), cfg, nil)
 			require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestWikiAncestorChangesRefreshDescendants(t *testing.T) {
 			f := newFakeWikiTree(t, []core.WikiNode{parent}, map[string][]core.WikiNode{
 				"parent": {fileNode("child", "child.pdf")},
 			})
-			conn := NewConnector(core.RegionFeishu)
+			conn := NewConnector(core.RegionLark)
 			cfg := makeConfig(f.cfg, []string{"space1"})
 			_, cursor, err := conn.FetchIncremental(context.Background(), cfg, nil)
 			require.NoError(t, err)
@@ -111,7 +111,7 @@ func TestWikiAncestorChangesRefreshDescendants(t *testing.T) {
 
 func TestWikiLegacyTimestampCursorRefreshesOnce(t *testing.T) {
 	f := newFakeWikiTree(t, []core.WikiNode{fileNode("doc", "doc.pdf")}, nil)
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	cfg := makeConfig(f.cfg, []string{"space1"})
 	legacy := makeStreamCursor(t, map[string]map[string]string{"space1": {"doc": "100"}})
 	items, cursor, err := conn.FetchIncremental(context.Background(), cfg, legacy)
@@ -133,7 +133,7 @@ func TestWikiPartialListingKeepsAccessibleShortcut(t *testing.T) {
 		"shortcut": {fileNode("child", "child.pdf")},
 	}, "origin")
 	defer server.Close()
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	items, _, err := conn.FetchIncremental(context.Background(), makeConfig(cfg, []string{"space1"}), nil)
 	require.NoError(t, err)
 	var fetched []string

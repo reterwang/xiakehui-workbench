@@ -8,9 +8,9 @@
 // Run it with:
 //
 //	export CPLUS_INCLUDE_PATH="$(xcrun --show-sdk-path)/usr/include/c++/v1"
-//	FEISHU_APP_ID=...  FEISHU_APP_SECRET=...  FEISHU_TEST_SPACE_ID=... \
+//	FEISHU_USER_ACCESS_TOKEN=...  FEISHU_TEST_PARENT_URL=... \
 //	  go test -tags feishu_integration -run TestRealAPI -v \
-//	  ./internal/datasource/connector/feishu/
+//	  ./internal/datasource/connector/feishu/wiki
 //
 // The test is strictly READ-ONLY: it lists and exports documents from the given
 // wiki space but never creates, edits or deletes anything. It whitelists
@@ -24,7 +24,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Tencent/WeKnora/internal/datasource"
 	"github.com/Tencent/WeKnora/internal/datasource/connector/feishu/core"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -89,23 +91,31 @@ func countNodes(m map[string]map[string]string) int {
 	return n
 }
 
-// TestRealAPI_ListSpaces discovers which wiki spaces the app can access, so the
-// space ID for the other tests can be found without guessing. Read-only.
-func TestRealAPI_ListSpaces(t *testing.T) {
-	appID := os.Getenv("FEISHU_APP_ID")
-	appSecret := os.Getenv("FEISHU_APP_SECRET")
-	if appID == "" || appSecret == "" {
-		t.Skip("set FEISHU_APP_ID, FEISHU_APP_SECRET to run")
+func realFeishuUser(t *testing.T) (context.Context, core.UserTokenProvider) {
+	t.Helper()
+	token := os.Getenv("FEISHU_USER_ACCESS_TOKEN")
+	if token == "" {
+		t.Skip("set FEISHU_USER_ACCESS_TOKEN to run")
 	}
+	provider := func(_ context.Context, rejected string) (string, time.Time, error) {
+		if rejected != "" {
+			return "", time.Time{}, datasource.ErrFeishuUserReauthorization
+		}
+		return token, time.Now().Add(time.Hour), nil
+	}
+	return core.WithUserTokenProvider(t.Context(), provider), provider
+}
+
+func TestRealAPI_ListSpaces(t *testing.T) {
+	ctx, provider := realFeishuUser(t)
 	utils.SetSSRFWhitelistFromRaw("*.feishu.cn,*.larksuite.com")
 
-	client := core.NewClient(&core.Config{AppID: appID, AppSecret: appSecret, BaseURL: os.Getenv("FEISHU_BASE_URL")})
-	spaces, err := client.ListWikiSpaces(context.Background())
+	spaces, err := core.NewUserClient(provider).ListWikiSpaces(ctx)
 	if err != nil {
 		t.Fatalf("ListWikiSpaces: %v", err)
 	}
 	if len(spaces) == 0 {
-		t.Fatalf("app can access 0 wiki spaces — add the app as a member of a knowledge base")
+		t.Fatalf("the authorized user can access 0 wiki spaces")
 	}
 	for _, s := range spaces {
 		t.Logf("SPACE space_id=%s name=%q", s.SpaceID, s.Name)
@@ -113,39 +123,37 @@ func TestRealAPI_ListSpaces(t *testing.T) {
 }
 
 func TestRealAPI_FetchStreamResumeConverges(t *testing.T) {
-	appID := os.Getenv("FEISHU_APP_ID")
-	appSecret := os.Getenv("FEISHU_APP_SECRET")
-	spaceID := os.Getenv("FEISHU_TEST_SPACE_ID")
-	if appID == "" || appSecret == "" || spaceID == "" {
-		t.Skip("set FEISHU_APP_ID, FEISHU_APP_SECRET, FEISHU_TEST_SPACE_ID to run")
+	ctx, _ := realFeishuUser(t)
+	parentURL := os.Getenv("FEISHU_TEST_PARENT_URL")
+	if parentURL == "" {
+		t.Skip("set FEISHU_TEST_PARENT_URL to run")
 	}
 
 	// Whitelist the Feishu/Lark hosts for SSRF so the dev-machine fake-ip proxy
 	// (198.18.x) is allowed. No production code change; scoped to these hosts.
 	utils.SetSSRFWhitelistFromRaw("*.feishu.cn,*.larksuite.com")
 
-	baseURL := os.Getenv("FEISHU_BASE_URL") // optional; defaults to region base
-	cfg := &types.DataSourceConfig{
-		Type: types.ConnectorTypeFeishu,
-		Credentials: map[string]interface{}{
-			"app_id":     appID,
-			"app_secret": appSecret,
-			"base_url":   baseURL,
-		},
-		ResourceIDs: []string{spaceID},
-	}
 	c := NewConnector(core.RegionFeishu)
+	cfg := &types.DataSourceConfig{
+		Type:     types.ConnectorTypeFeishu,
+		Settings: map[string]interface{}{parentLinkSetting: parentURL},
+	}
+	parent, err := c.ResolveParentResource(ctx, cfg, parentURL)
+	if err != nil {
+		t.Fatalf("ResolveParentResource: %v", err)
+	}
+	cfg.ResourceIDs = []string{parent.ExternalID}
 
 	// ---- Pass 1: full sync against the real space.
 	h1 := &collectHandler{}
-	cur1, err := c.FetchStream(context.Background(), cfg, nil, h1)
+	cur1, err := c.FetchStream(ctx, cfg, nil, h1)
 	if err != nil {
 		t.Fatalf("pass 1 (full) FetchStream error: %v", err)
 	}
 	n := len(h1.ingested)
 	t.Logf("pass 1: ingested=%d failed=%d cursor_nodes=%d", n, len(h1.failed), countNodes(nodeTimes(t, cur1)))
 	if n == 0 {
-		t.Fatalf("pass 1 ingested 0 documents — create a few docs in the space, or check app scopes (wiki/docx/drive read)")
+		t.Fatalf("pass 1 ingested 0 documents — add documents under the parent or check user read/export rights")
 	}
 	// Every ingested *node* must be recorded in the cursor. A multi-item node (a
 	// docx that fans out into a main document plus attachment/image sub-items)
@@ -154,7 +162,7 @@ func TestRealAPI_FetchStreamResumeConverges(t *testing.T) {
 	// edit-time and intentionally carry no independent cursor entry (the parent's
 	// edit-time gates re-core.Fetch of the whole subtree). Only node-level ids are
 	// required to be present.
-	nt1 := nodeTimes(t, cur1)[spaceID]
+	nt1 := nodeTimes(t, cur1)[parent.ExternalID]
 	for _, id := range h1.ingested {
 		if strings.Contains(id, "#") {
 			continue // attachment/image sub-item, not a top-level cursor node
@@ -168,7 +176,7 @@ func TestRealAPI_FetchStreamResumeConverges(t *testing.T) {
 	// the load-bearing check a fake can't make: real obj_edit_time must be
 	// stable for unchanged docs, so NOTHING is re-ingested.
 	h2 := &collectHandler{}
-	cur2, err := c.FetchStream(context.Background(), cfg, cur1, h2)
+	cur2, err := c.FetchStream(ctx, cfg, cur1, h2)
 	if err != nil {
 		t.Fatalf("pass 2 (incremental) FetchStream error: %v", err)
 	}
@@ -190,7 +198,7 @@ func TestRealAPI_FetchStreamResumeConverges(t *testing.T) {
 	core.FeishuStreamCheckpointInterval = 1 // Checkpoint every node so resume is precise
 	defer func() { core.FeishuStreamCheckpointInterval = prevN }()
 
-	ctx3, cancel3 := context.WithCancel(context.Background())
+	ctx3, cancel3 := context.WithCancel(ctx)
 	h3 := &collectHandler{cancelAfter: 1, cancel: cancel3} // abort after 1 success
 	_, err = c.FetchStream(ctx3, cfg, nil, h3)
 	cancel3()
@@ -205,7 +213,7 @@ func TestRealAPI_FetchStreamResumeConverges(t *testing.T) {
 
 	// Resume from the persisted Checkpoint; must converge to full coverage.
 	h4 := &collectHandler{}
-	_, err = c.FetchStream(context.Background(), cfg, persisted, h4)
+	_, err = c.FetchStream(ctx, cfg, persisted, h4)
 	if err != nil {
 		t.Fatalf("pass 4 (resume) FetchStream error: %v", err)
 	}
@@ -221,7 +229,7 @@ func TestRealAPI_FetchStreamResumeConverges(t *testing.T) {
 		t.Errorf("resume converged to %d docs but full sync had %d — a document was lost across interrupt+resume", len(union), n)
 	}
 	// Resume must not redo already-checkpointed work.
-	done := nodeTimes(t, persisted)[spaceID]
+	done := nodeTimes(t, persisted)[parent.ExternalID]
 	for _, id := range h4.ingested {
 		if _, ok := done[id]; ok {
 			t.Errorf("pass 4 re-ingested already-checkpointed node %s (redundant re-export)", id)

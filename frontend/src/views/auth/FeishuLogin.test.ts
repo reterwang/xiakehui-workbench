@@ -9,8 +9,8 @@ import * as policy from './feishuLoginPolicy'
 
 const { descriptor } = parse(readFileSync(new URL('./FeishuLogin.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'feishu-login-test' }).content
-const authURL = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize?client_id=app&state=browser-bound&response_type=code'
-const response = { authorization_url: authURL, qr_url: `https://accounts.feishu.cn/accounts/auth_login/qr?goto=${encodeURIComponent(authURL)}&sdk_version=1.0.3` }
+const authURL = 'https://passport.feishu.cn/suite/passport/oauth/authorize?client_id=app&state=browser-bound&response_type=code'
+const response = { authorization_url: authURL, qr_url: `https://passport.feishu.cn/suite/passport/sso/qr?goto=${encodeURIComponent(authURL)}&sdk_version=1.0.3` }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 async function fixture(getURL = async () => response) {
@@ -47,7 +47,7 @@ async function fixture(getURL = async () => response) {
   mounted()
   await flush()
   return { state, frame, redirects, expire: () => timer?.(), close: () => unmounted(),
-    scan: (source = frame) => onMessage?.({ source, origin: 'https://accounts.feishu.cn', data: { source: 'qrcode', tmp_code: 'scan-code' } }) }
+    scan: (source = frame) => onMessage?.({ source, origin: 'https://passport.feishu.cn', data: { source: 'qrcode', tmp_code: 'scan-code' } }) }
 }
 
 test('QR component accepts only its own frame and ignores expired scans', async () => {

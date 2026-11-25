@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import {
@@ -8,15 +8,24 @@ import {
   triggerSync,
   validateConnection,
   validateCredentials,
+  validateFeishuWikiParent,
+  validateFeishuWikiParents,
+  getFeishuWikiAuthorization,
+  startFeishuWikiAuthorization,
+  pollFeishuWikiAuthorization,
   listResources,
   resolveResourceAncestors,
   deleteDataSource,
   putDataSourceCredentials,
   deleteDataSourceCredentials,
   type DataSource,
+  type FeishuWikiAppInput,
+  type FeishuWikiAuthorization,
+  type FeishuWikiDeviceChallenge,
   type Resource,
 } from '@/api/datasource'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
+import { useAuthStore } from '@/stores/auth'
 import DataSourceTypeIcon from './DataSourceTypeIcon.vue'
 import { getDatasourceIconUrl } from './datasourceIcons'
 
@@ -28,6 +37,7 @@ const props = defineProps<{
 const visible = defineModel<boolean>('visible', { default: false })
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
+const authStore = useAuthStore()
 
 const isEdit = computed(() => !!props.dataSource)
 const step = ref(0)
@@ -104,7 +114,7 @@ function cancelReplaceCredentials() {
   pendingRemoveCredentials.value = false
   form.value.config.credentials = {}
   rssAuthHeaders.value = []
-  testResult.value = credentialsConfigured.value ? 'success' : ''
+  testResult.value = credentialsConfigured.value && !isFeishuWiki.value ? 'success' : ''
   testErrorMsg.value = ''
 }
 
@@ -266,6 +276,31 @@ const driveFolderTokenError = ref('')
 const driveRootLoaded = ref(false)
 const isDriveConnector = (type: string) => type === 'feishu_drive' || type === 'lark_drive'
 const isGitLabConnector = (type: string) => type === 'gitlab'
+const isFeishuWiki = computed(() => form.value.type === 'feishu')
+const wikiParentLink = ref('')
+const additionalWikiParentLinks = ref<string[]>([])
+const wikiParentLinks = computed(() => [wikiParentLink.value, ...additionalWikiParentLinks.value].map(link => link.trim()))
+const validatedWikiParents = ref<Resource[]>([])
+const maxWikiParents = 20
+const feishuWikiApp = computed<FeishuWikiAppInput | null>(() => {
+  if (!visible.value || !isFeishuWiki.value) return null
+  const scope = { knowledge_base_id: props.kbId, data_source_id: props.dataSource?.id }
+  if (!needsConnectionTest()) return scope
+  const app_id = String(form.value.config.credentials.app_id || '').trim()
+  const app_secret = String(form.value.config.credentials.app_secret || '').trim()
+  if (!app_id && !app_secret && !credentialsConfigured.value) return scope
+  return app_id && app_secret ? { ...scope, credentials: { app_id, app_secret } } : null
+})
+const feishuWikiAuthorization = ref<FeishuWikiAuthorization | null>(null)
+const feishuWikiAuthError = ref('')
+const startingFeishuWikiAuth = ref(false)
+const feishuWikiChallenge = ref<FeishuWikiDeviceChallenge | null>(null)
+const feishuWikiBrowserPending = ref(false)
+let feishuWikiPopup: Window | null = null
+let feishuWikiPollTimer: ReturnType<typeof setTimeout> | undefined
+let feishuWikiStatusTimer: ReturnType<typeof setTimeout> | undefined
+let feishuWikiAuthVersion = 0
+let wikiParentValidationVersion = 0
 // Feishu/Lark wiki + Drive connectors share the docx parse-mode setting.
 const isFeishuFamilyConnector = (type: string) =>
   type === 'feishu' || type === 'lark' || type === 'feishu_drive' || type === 'lark_drive'
@@ -558,6 +593,7 @@ const visibleTree = computed(() => {
 const testing = ref(false)
 const testResult = ref<'success' | 'error' | ''>('')
 const testErrorMsg = ref('')
+const showWikiParentError = computed(() => isFeishuWiki.value && testResult.value === 'error')
 
 // Collapsible prereq in Step 1
 const prereqExpanded = ref(false)
@@ -602,16 +638,10 @@ const connectorDefs = computed<ConnectorDef[]>(() => [
     docUrl: 'https://open.feishu.cn/app',
     permissionDocUrl: 'https://open.feishu.cn/document/server-docs/docs/wiki-v2/wiki-overview',
     permissionPageUrl: 'https://open.feishu.cn/app',
-    requiredPermissions: [
-      'wiki:wiki:readonly',
-      'drive:drive:readonly',
-      'drive:export:readonly',
-      'docx:document:readonly',
-    ],
+    requiredPermissions: [],
     fields: [
       { key: 'app_id', labelKey: 'datasource.field.appId', placeholder: 'cli_xxxx' },
       { key: 'app_secret', labelKey: 'datasource.field.appSecret', placeholder: '', secret: true },
-      { key: 'base_url', labelKey: 'datasource.field.baseUrl', placeholder: 'https://open.feishu.cn', optional: true, hintKey: 'datasource.field.baseUrlHint' },
     ],
   },
   {
@@ -815,24 +845,24 @@ const displayedCredentialFields = computed(() => {
 let drawerSession = 0
 let tempDsPromise: Promise<string> | null = null
 
-watch(visible, async (v) => {
+const editorScope = [visible, () => props.kbId, () => props.dataSource?.id,
+  () => authStore.currentTenantId, () => authStore.currentUserId] as const
+
+watch(editorScope, ([open], previous) => {
   // Both edges start a new session: opening begins one, closing ends it.
   drawerSession++
   // A create from the session that was just left is not something a session
   // starting now may join, so the shared slot is emptied on both edges.
   tempDsPromise = null
-  if (!v) {
-    if (!isEdit.value && tempDsId.value) {
-      try {
-        await deleteDataSource(tempDsId.value)
-      } catch {
-        // Ignore cleanup errors
-      }
-      tempDsId.value = ''
-    }
-    return
+  const abandonedId = previous[2] ? '' : tempDsId.value
+  tempDsId.value = ''
+  if (abandonedId) {
+    void deleteDataSource(abandonedId).catch(() => {})
   }
+  if (!open) return
   step.value = isEdit.value ? 1 : 0
+  submitting.value = false
+  testing.value = false
   testResult.value = ''
   testErrorMsg.value = ''
   tempDsId.value = ''
@@ -847,6 +877,9 @@ watch(visible, async (v) => {
   driveFolderToken.value = ''
   driveFolderTokenError.value = ''
   driveRootLoaded.value = false
+  wikiParentLink.value = ''
+  additionalWikiParentLinks.value = []
+  validatedWikiParents.value = []
   rssAuthHeaders.value = []
   gitlabProjects.value = []
 
@@ -875,6 +908,13 @@ watch(visible, async (v) => {
       sync_deletions: props.dataSource.sync_deletions,
     }
     selectedResourceIds.value = form.value.config?.resource_ids || []
+    if (isFeishuWiki.value) {
+      const { wiki_parent_url, wiki_parent_urls } = form.value.config.settings
+      const savedLinks = Array.isArray(wiki_parent_urls) ? wiki_parent_urls : [wiki_parent_url]
+      wikiParentLink.value = String(savedLinks[0] || '')
+      additionalWikiParentLinks.value = savedLinks.slice(1).map(String)
+      testResult.value = ''
+    }
     if (isGitLabConnector(form.value.type)) {
       const savedProjects = Array.isArray(form.value.config.settings.projects) ? form.value.config.settings.projects : []
       gitlabProjects.value = savedProjects.map((project: any) => ({
@@ -909,6 +949,126 @@ watch(visible, async (v) => {
     }
   }
 })
+
+function invalidateWikiParent() {
+  wikiParentValidationVersion++
+  validatedWikiParents.value = []
+  testResult.value = ''
+  testErrorMsg.value = ''
+}
+
+watch([wikiParentLinks, feishuWikiApp], () => {
+  if (isFeishuWiki.value) invalidateWikiParent()
+}, { flush: 'sync' })
+
+function stopFeishuWikiAuth() {
+  feishuWikiAuthVersion++
+  if (feishuWikiPollTimer !== undefined) clearTimeout(feishuWikiPollTimer)
+  if (feishuWikiStatusTimer !== undefined) clearTimeout(feishuWikiStatusTimer)
+  feishuWikiPollTimer = undefined
+  feishuWikiStatusTimer = undefined
+  feishuWikiChallenge.value = null
+  feishuWikiBrowserPending.value = false
+  feishuWikiPopup?.close()
+  feishuWikiPopup = null
+  startingFeishuWikiAuth.value = false
+}
+
+onBeforeUnmount(stopFeishuWikiAuth)
+
+watch([feishuWikiApp, ...editorScope], ([app]) => {
+  stopFeishuWikiAuth()
+  feishuWikiAuthorization.value = null
+  feishuWikiAuthError.value = ''
+  if (!app) return
+  const version = feishuWikiAuthVersion
+  feishuWikiStatusTimer = setTimeout(async () => {
+    try {
+      const status = await getFeishuWikiAuthorization(app)
+      if (version === feishuWikiAuthVersion) feishuWikiAuthorization.value = status
+    } catch {
+      if (version === feishuWikiAuthVersion) feishuWikiAuthError.value = t('feishuWikiUser.statusFailed')
+    }
+  }, app.credentials ? 400 : 0)
+}, { flush: 'sync' })
+
+async function authorizeFeishuWikiUser() {
+  const app = feishuWikiApp.value
+  if (!app || (!app.credentials && needsConnectionTest() && !feishuWikiAuthorization.value?.browser)) {
+    feishuWikiAuthError.value = t('feishuWikiUser.appRequired')
+    return
+  }
+  stopFeishuWikiAuth()
+  feishuWikiAuthError.value = ''
+  const browser = feishuWikiAuthorization.value?.browser === true
+  if (browser) {
+    feishuWikiPopup = window.open('about:blank', '_blank', 'popup,width=560,height=700')
+    if (!feishuWikiPopup) {
+      feishuWikiAuthError.value = t('feishuWikiUser.popupBlocked')
+      return
+    }
+    feishuWikiPopup.opener = null
+  }
+  startingFeishuWikiAuth.value = true
+  const version = feishuWikiAuthVersion
+  const tenant = authStore.currentTenantId
+  const actor = authStore.currentUserId
+  const isCurrent = () => version === feishuWikiAuthVersion && app === feishuWikiApp.value &&
+    tenant === authStore.currentTenantId && actor === authStore.currentUserId
+  invalidateWikiParent()
+  try {
+    const challenge = await startFeishuWikiAuthorization(app)
+    if (!isCurrent()) return
+    if ('authorization_url' in challenge) {
+      if (!feishuWikiPopup || feishuWikiPopup.closed) throw new Error(t('feishuWikiUser.popupBlocked'))
+      feishuWikiPopup.location.replace(challenge.authorization_url)
+      feishuWikiBrowserPending.value = true
+    } else {
+      feishuWikiChallenge.value = challenge
+    }
+    const until = Date.now() + challenge.expires_in * 1000
+    const finish = (error = '') => {
+      stopFeishuWikiAuth()
+      feishuWikiAuthError.value = error
+    }
+    let delay = challenge.poll_after
+    const poll = async () => {
+      if (!isCurrent()) return
+      if (Date.now() >= until) return finish(t('feishuWikiUser.expired'))
+      try {
+        const result = await pollFeishuWikiAuthorization(challenge.attempt)
+        if (!isCurrent()) return
+        switch (result.state) {
+          case 'authorized':
+            feishuWikiAuthorization.value = { enabled: true, authorized: true, account_name: result.account_name, ...(browser ? { browser } : {}) }
+            return finish()
+          case 'expired':
+            return finish(t('feishuWikiUser.expired'))
+          case 'denied':
+            return finish(t('feishuWikiUser.denied'))
+          case 'failed':
+            return finish(result.message || t('feishuWikiUser.statusFailed'))
+          case 'pending':
+            delay = result.poll_after || delay
+        }
+      } catch {
+        if (!isCurrent()) return
+      }
+      schedulePoll()
+    }
+    const schedulePoll = () => {
+      feishuWikiPollTimer = setTimeout(poll, Math.max(0, Math.min(until - Date.now(), delay * 1000)))
+    }
+    schedulePoll()
+  } catch (error: any) {
+    if (isCurrent()) {
+      stopFeishuWikiAuth()
+      feishuWikiAuthError.value = error?.message || t('feishuWikiUser.statusFailed')
+    }
+  } finally {
+    if (isCurrent()) startingFeishuWikiAuth.value = false
+  }
+}
 
 watch(
   () => form.value.config.credentials,
@@ -945,10 +1105,12 @@ watch(
 
 function selectType(def: ConnectorDef) {
   if (!def.available) return
+  testResult.value = ''
+  testErrorMsg.value = ''
   form.value.type = def.type
   form.value.name = t(`datasource.connector.${def.type}`)
   form.value.config.credentials = def.type === "confluence" ? { edition: "server" } : {}
-  if (isFeishuFamilyConnector(def.type)) {
+  if (isFeishuFamilyConnector(def.type) && !isFeishuWiki.value) {
     form.value.config.settings.parse_mode = form.value.config.settings.parse_mode || 'blocks'
   } else {
     // Backtracking from a Feishu/Lark type must not leak parse_mode into
@@ -971,10 +1133,11 @@ function selectType(def: ConnectorDef) {
 
 // --- Test connection ---
 async function testConnection() {
+  if (testing.value) return
   syncRssAuthHeadersToCredentials()
   syncConfluencePublicFieldsToSettings()
   if (!validateRssFeedUrls()) return
-  if (!isEdit.value || !credentialsConfigured.value || replaceCredentialsMode.value) {
+  if (!isFeishuWiki.value && needsConnectionTest()) {
     const fields = displayedCredentialFields.value
     for (const f of fields) {
       if (f.optional || f.fieldType === 'custom_headers') continue
@@ -985,14 +1148,39 @@ async function testConnection() {
     }
   }
 
+  const checkWikiParent = isFeishuWiki.value
+  const wikiApp = feishuWikiApp.value
+  const parentLinks = wikiParentLinks.value
+  if (checkWikiParent && (!wikiApp || !feishuWikiAuthorization.value?.authorized || startingFeishuWikiAuth.value || feishuWikiChallenge.value || feishuWikiBrowserPending.value)) {
+    testResult.value = 'error'
+    testErrorMsg.value = t(wikiApp ? 'feishuWikiUser.authorizationRequired' : 'feishuWikiUser.appRequired')
+    return
+  }
+  if (checkWikiParent && parentLinks.some(link => !link)) {
+    testResult.value = 'error'
+    testErrorMsg.value = t('datasource.wikiParent.required')
+    return
+  }
+  const session = drawerSession
+  const validationVersion = wikiParentValidationVersion
+  const isCurrent = () => session === drawerSession && (
+    !checkWikiParent || (isFeishuWiki.value && wikiApp === feishuWikiApp.value && validationVersion === wikiParentValidationVersion)
+  )
   testing.value = true
   testResult.value = ''
   testErrorMsg.value = ''
   try {
-    // The main update endpoint ignores credentials. Only use the saved
-    // connection when keeping its credentials; test replacements directly
-    // without persisting them until the user saves the data source.
-    if (isEdit.value && tempDsId.value && !needsConnectionTest()) {
+    if (checkWikiParent && wikiApp) {
+      validatedWikiParents.value = []
+      const parents = parentLinks.length === 1
+        ? [(await validateFeishuWikiParent(parentLinks[0], wikiApp))?.data]
+        : (await validateFeishuWikiParents(parentLinks, wikiApp))?.data
+      if (!isCurrent()) return
+      if (!Array.isArray(parents) || parents.length !== parentLinks.length || parents.some(parent => !parent?.external_id || !parent.url)) {
+        throw new Error(t('datasource.connectionFailed'))
+      }
+      validatedWikiParents.value = parents
+    } else if (isEdit.value && tempDsId.value && !needsConnectionTest()) {
       await updateDataSource(tempDsId.value, {
         ...form.value,
         knowledge_base_id: props.kbId,
@@ -1006,14 +1194,31 @@ async function testConnection() {
       }
       await validateCredentials(form.value.type, creds)
     }
+    if (!isCurrent()) return
     testResult.value = 'success'
     MessagePlugin.success(t('datasource.testSuccess'))
   } catch (e: any) {
+    if (!isCurrent()) return
     testResult.value = 'error'
-    testErrorMsg.value = e?.message || e?.error || ''
-    MessagePlugin.error(t('datasource.testFailed'))
+    if (checkWikiParent) {
+      const messages: Record<string, string> = {
+        feishu_wiki_authorization_required: 'feishuWikiUser.authorizationRequired',
+        feishu_wiki_scope_missing: 'feishuWikiUser.scopeMissing',
+        feishu_wiki_read_denied: 'feishuWikiUser.readDenied',
+      }
+      if (e?.code === 'feishu_wiki_authorization_required') {
+        feishuWikiAuthorization.value = { ...feishuWikiAuthorization.value, enabled: true, authorized: false }
+      }
+      testErrorMsg.value = e?.code === 'feishu_wiki_scope_conflict' && e?.message
+        ? e.message
+        : t(messages[e?.code] || 'datasource.wikiParent.checkFailed')
+    } else {
+      testErrorMsg.value = e?.message || e?.error || ''
+      MessagePlugin.error(t('datasource.testFailed'))
+    }
+  } finally {
+    if (session === drawerSession) testing.value = false
   }
-  testing.value = false
 }
 
 // --- Load resources ---
@@ -1276,6 +1481,7 @@ function validateRssFeedUrls(): boolean {
 function validateStep1Fields(): boolean {
   syncRssAuthHeadersToCredentials()
   if (!validateRssFeedUrls()) return false
+  if (isFeishuWiki.value) return true
   if (isEdit.value && credentialsConfigured.value && !replaceCredentialsMode.value) {
     return true
   }
@@ -1294,6 +1500,11 @@ function validateStep1Fields(): boolean {
 async function nextStep() {
   if (step.value === 1) {
     if (!validateStep1Fields()) return
+    if (isFeishuWiki.value) {
+      if (!validatedWikiParents.value.length) await testConnection()
+      if (validatedWikiParents.value.length) step.value = 3
+      return
+    }
     if (needsConnectionTest() && testResult.value !== 'success') {
       await testConnection()
       if ((testResult.value as string) !== 'success') return
@@ -1342,6 +1553,10 @@ async function nextStep() {
 }
 
 function prevStep() {
+  if (isFeishuWiki.value && step.value === 3) {
+    step.value = 1
+    return
+  }
   step.value--
 }
 
@@ -1350,15 +1565,13 @@ function prevStep() {
 // Create mode: credentials flow inline so the initial data source row
 // already carries them.
 //
-// Edit mode: credentials NEVER flow through the main PUT — they go via the
-// /credentials subresource, committed before the main submit (see
-// commitCredentialsIfNeeded). Sending an empty map keeps the backend
-// validator happy.
+// Other connectors edit credentials through the /credentials subresource.
 function buildConfigPayload(): Record<string, unknown> {
   syncGitLabProjectsToSettings()
   syncConfluencePublicFieldsToSettings()
   return {
-    credentials: isEdit.value ? {} : { ...form.value.config.credentials },
+    credentials: isFeishuWiki.value ? feishuWikiApp.value?.credentials || {} :
+      (isEdit.value ? {} : { ...form.value.config.credentials }),
     resource_ids: form.value.config.resource_ids,
     settings: form.value.config.settings,
   }
@@ -1390,8 +1603,31 @@ async function commitCredentialsIfNeeded(dsId: string): Promise<boolean> {
 
 // --- Final submit ---
 async function handleSubmit() {
-  form.value.config.resource_ids = selectedResourceIds.value
+  if (submitting.value) return
+  const savingWiki = isFeishuWiki.value
+  if (savingWiki) {
+    const parents = validatedWikiParents.value
+    if (!parents.length || !feishuWikiApp.value || !feishuWikiAuthorization.value?.authorized) {
+      step.value = 1
+      return
+    }
+    form.value.config.resource_ids = parents.map(parent => parent.external_id)
+    const settings = form.value.config.settings
+    if (parents.length === 1) {
+      settings.wiki_parent_url = parents[0].url
+      delete settings.wiki_parent_urls
+    } else {
+      settings.wiki_parent_urls = parents.map(parent => parent.url)
+      delete settings.wiki_parent_url
+    }
+    form.value.sync_deletions = false
+    form.value.sync_mode = 'incremental'
+    form.value.conflict_strategy = 'overwrite'
+  } else {
+    form.value.config.resource_ids = selectedResourceIds.value
+  }
   submitting.value = true
+  const session = drawerSession
   try {
     let dataSourceId = tempDsId.value
 
@@ -1399,7 +1635,8 @@ async function handleSubmit() {
       // Commit credential replacement BEFORE the main PUT so a validation
       // failure on credentials doesn't leave us with an updated row that
       // still points at the old broken token.
-      const credsOk = await commitCredentialsIfNeeded(tempDsId.value)
+      const credsOk = savingWiki || await commitCredentialsIfNeeded(tempDsId.value)
+      if (session !== drawerSession) return
       if (!credsOk) {
         submitting.value = false
         return
@@ -1419,9 +1656,9 @@ async function handleSubmit() {
       } as any)
       const created = res?.data || res
       dataSourceId = created.id
-      tempDsId.value = created.id
     }
 
+    if (session !== drawerSession) return
     if (isEdit.value) {
       MessagePlugin.warning(t('datasource.updateSuccessSyncHint'))
     } else {
@@ -1433,6 +1670,7 @@ async function handleSubmit() {
       }
     }
 
+    if (session !== drawerSession) return
     emit('saved')
     // Clear before close — otherwise the visible watcher treats the just-saved
     // row as an abandoned temp draft and DELETEs it (loadResources creates the
@@ -1440,9 +1678,10 @@ async function handleSubmit() {
     tempDsId.value = ''
     visible.value = false
   } catch (e: any) {
-    MessagePlugin.error(e?.message || e?.error || t('datasource.saveFailed'))
+    if (session === drawerSession) MessagePlugin.error(e?.message || e?.error || t('datasource.saveFailed'))
+  } finally {
+    if (session === drawerSession) submitting.value = false
   }
-  submitting.value = false
 }
 
 function handleClose() {
@@ -1519,17 +1758,17 @@ function resourceRowState(id: string): CheckState {
 }
 
 const stepTitles = computed(() => [
-  t('datasource.step.selectType'),
-  t('datasource.step.credentials'),
-  t('datasource.step.resources'),
-  t('datasource.step.strategy'),
-])
+  { id: 0, title: t('datasource.step.selectType') },
+  { id: 1, title: t('datasource.step.credentials') },
+  { id: 2, title: t('datasource.step.resources') },
+  { id: 3, title: t('datasource.step.strategy') },
+].filter(item => item.id !== 2 || !isFeishuWiki.value))
 
 const drawerTitle = computed(() =>
   isEdit.value ? t('datasource.editTitle') : t('datasource.createTitle'),
 )
 
-const drawerDescription = computed(() => stepTitles.value[step.value] ?? '')
+const drawerDescription = computed(() => stepTitles.value.find(item => item.id === step.value)?.title ?? '')
 
 const drawerConfirmText = computed(() => {
   if (step.value === 3) {
@@ -1563,7 +1802,7 @@ const drawerConfirmText = computed(() => {
     </template>
 
     <template v-if="step === 1" #footer-left>
-      <t-button v-if="!isEdit" variant="outline" @click="step = 0">
+      <t-button v-if="!isEdit" variant="outline" :disabled="testing" @click="step = 0">
         {{ t('datasource.back') }}
       </t-button>
       <t-button variant="outline" :loading="testing" @click="testConnection">
@@ -1582,13 +1821,13 @@ const drawerConfirmText = computed(() => {
         {{ testing ? t('model.editor.testing') : t('datasource.testConnection') }}
       </t-button>
       <span
-        v-if="testResult"
+        v-if="testResult && !showWikiParentError"
         :class="['footer-test-message', testResult === 'success' ? 'success' : 'error']"
         :title="testResult === 'error' ? testErrorMsg : t('datasource.connected')"
       >
         {{
           testResult === 'success'
-            ? t('datasource.connected')
+            ? (validatedWikiParents.length ? t('datasource.wikiParent.verified') : t('datasource.connected'))
             : (testErrorMsg || t('datasource.connectionFailed'))
         }}
       </span>
@@ -1603,15 +1842,15 @@ const drawerConfirmText = computed(() => {
     <!-- Step indicator -->
     <div class="ds-steps">
       <div
-        v-for="(title, i) in stepTitles"
-        :key="i"
-        :class="['ds-step', { active: step === i, done: step > i }]"
+        v-for="(item, index) in stepTitles"
+        :key="item.id"
+        :class="['ds-step', { active: step === item.id, done: step > item.id }]"
       >
         <span class="ds-step-num">
-          <t-icon v-if="step > i" name="check" class="ds-step-check" />
-          <template v-else>{{ i + 1 }}</template>
+          <t-icon v-if="step > item.id" name="check" class="ds-step-check" />
+          <template v-else>{{ index + 1 }}</template>
         </span>
-        <span class="ds-step-title">{{ title }}</span>
+        <span class="ds-step-title">{{ item.title }}</span>
       </div>
     </div>
 
@@ -1640,7 +1879,7 @@ const drawerConfirmText = computed(() => {
     <!-- Step 1: Credentials -->
     <template v-if="step === 1">
       <div
-        v-if="currentDef && currentDef.requiredPermissions.length > 0"
+        v-if="!isFeishuWiki && currentDef && currentDef.requiredPermissions.length > 0"
         class="ds-setup-guide ds-setup-guide--standalone"
       >
         <button
@@ -1774,8 +2013,8 @@ const drawerConfirmText = computed(() => {
                 <t-button size="small" variant="text" @click="enterReplaceCredentials">
                   {{ t('credential.update') }}
                 </t-button>
-                <span class="action-divider" />
-                <t-button size="small" variant="text" theme="danger" @click="requestRemoveCredentials">
+                <span v-if="!isFeishuWiki" class="action-divider" />
+                <t-button v-if="!isFeishuWiki" size="small" variant="text" theme="danger" @click="requestRemoveCredentials">
                   {{ t('credential.remove') }}
                 </t-button>
               </div>
@@ -1784,7 +2023,7 @@ const drawerConfirmText = computed(() => {
         </div>
 
         <div
-          v-else-if="isEdit && !credentialsConfigured && !replaceCredentialsMode"
+          v-else-if="!isFeishuWiki && isEdit && !credentialsConfigured && !replaceCredentialsMode"
           class="form-item"
         >
           <div
@@ -1883,6 +2122,80 @@ const drawerConfirmText = computed(() => {
             </t-button>
           </div>
         </template>
+        <div v-if="isFeishuWiki" class="form-item">
+          <p class="form-desc">{{ t('feishuWikiUser.permissions') }}</p>
+          <p v-if="isEdit && !dataSource?.feishu_user_auth" class="form-desc">{{ t('feishuWikiUser.legacyHint') }}</p>
+          <div class="feishu-wiki-account">
+            <t-button
+              variant="outline"
+              :loading="startingFeishuWikiAuth"
+              :disabled="testing || feishuWikiBrowserPending || feishuWikiAuthorization?.enabled !== true"
+              @click="authorizeFeishuWikiUser"
+            >
+              {{ t(feishuWikiChallenge ? 'feishuWikiUser.newCode' : feishuWikiAuthorization?.authorized ? 'feishuWikiUser.reauthorize' : 'feishuWikiUser.authorize') }}
+            </t-button>
+            <span v-if="feishuWikiAuthorization?.authorized && !feishuWikiChallenge" role="status">
+              {{ t('feishuWikiUser.authorized', { name: feishuWikiAuthorization.account_name }) }}
+            </span>
+          </div>
+          <p class="form-desc">{{ t('feishuWikiUser.accountHint') }}</p>
+          <p v-if="feishuWikiAuthorization?.browser" class="form-desc">{{ t('feishuWikiUser.platformAppHint') }}</p>
+          <p v-if="feishuWikiBrowserPending" class="form-desc" role="status">{{ t('feishuWikiUser.browserPending') }}</p>
+          <div v-if="feishuWikiChallenge" class="feishu-wiki-qr">
+            <t-qrcode :value="feishuWikiChallenge.verification_url" type="svg" color="#000" bg-color="#fff" :size="176" />
+            <div>
+              <p class="form-desc" role="status">{{ t('feishuWikiUser.pending') }}</p>
+              <p class="form-desc">{{ t('feishuWikiUser.deviceCode', { code: feishuWikiChallenge.user_code }) }}</p>
+              <a :href="feishuWikiChallenge.verification_url" target="_blank" rel="noopener noreferrer">{{ t('feishuWikiUser.openFeishu') }}</a>
+            </div>
+          </div>
+          <p v-if="feishuWikiAuthorization?.enabled === false" class="form-desc">{{ t('feishuWikiUser.unavailable') }}</p>
+          <p v-if="feishuWikiAuthError" class="form-desc wiki-parent-error" role="alert">{{ feishuWikiAuthError }}</p>
+        </div>
+        <div v-if="isFeishuWiki" class="form-item">
+          <label for="datasource-wiki-parent-link" class="form-label required">
+            {{ t('datasource.wikiParent.label') }}
+          </label>
+          <div class="wiki-parent-row">
+            <t-input
+              id="datasource-wiki-parent-link"
+              v-model="wikiParentLink"
+              placeholder="https://example.feishu.cn/wiki/…"
+              :status="showWikiParentError ? 'error' : 'default'"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <t-button v-if="additionalWikiParentLinks.length" variant="text" @click="wikiParentLink = additionalWikiParentLinks.shift() || ''">
+              {{ t('datasource.wikiParent.removeLink') }}
+            </t-button>
+          </div>
+          <div v-for="(_, index) in additionalWikiParentLinks" :key="index" class="wiki-parent-row">
+            <t-input
+              v-model="additionalWikiParentLinks[index]"
+              :aria-label="`${t('datasource.wikiParent.label')} ${index + 2}`"
+              placeholder="https://example.feishu.cn/wiki/…"
+              :status="showWikiParentError ? 'error' : 'default'"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <t-button variant="text" @click="additionalWikiParentLinks.splice(index, 1)">
+              {{ t('datasource.wikiParent.removeLink') }}
+            </t-button>
+          </div>
+          <div v-if="wikiParentLinks.length < maxWikiParents" class="wiki-parent-row">
+            <t-button variant="outline" @click="additionalWikiParentLinks.push('')">
+              {{ t('datasource.wikiParent.addLink') }}
+            </t-button>
+          </div>
+          <p v-if="showWikiParentError" class="form-desc wiki-parent-error" role="alert">
+            {{ testErrorMsg }}
+          </p>
+          <p class="form-desc">{{ t('datasource.wikiParent.hint') }}</p>
+          <p v-for="parent in validatedWikiParents" :key="parent.external_id" class="form-desc" role="status">
+            {{ t('datasource.wikiParent.resolved', { name: parent.name }) }}
+            {{ parent.has_children ? '' : t('datasource.wikiParent.empty') }}
+          </p>
+        </div>
       </section>
     </template>
 
@@ -2106,6 +2419,8 @@ const drawerConfirmText = computed(() => {
 
       <section class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ t('datasource.syncModeLabel') }}</h4>
+        <p v-if="isFeishuWiki" class="form-desc">{{ t('feishuWikiUser.strategy') }}</p>
+        <template v-else>
         <div class="form-item form-item--flat">
           <div class="option-group" role="radiogroup" :aria-label="t('datasource.syncModeLabel')">
             <button
@@ -2157,7 +2472,8 @@ const drawerConfirmText = computed(() => {
           </div>
         </div>
 
-        <div v-if="isFeishuFamilyConnector(form.type)" class="form-item form-item--flat">
+        </template>
+        <div v-if="!isFeishuWiki && isFeishuFamilyConnector(form.type)" class="form-item form-item--flat">
           <label class="form-label">{{ t('datasource.parseModeLabel') }}</label>
           <div class="option-group" role="radiogroup" :aria-label="t('datasource.parseModeLabel')">
             <button
@@ -2195,7 +2511,10 @@ const drawerConfirmText = computed(() => {
           <p class="form-desc">{{ t('datasource.parseModeHint') }}</p>
         </div>
 
-        <div class="form-item form-item--flat">
+        <p v-if="isFeishuWiki" class="form-desc">
+          {{ t('datasource.wikiParent.keepImported') }}
+        </p>
+        <div v-else class="form-item form-item--flat">
           <t-checkbox v-model="form.sync_deletions">{{ t('datasource.syncDeletions') }}</t-checkbox>
         </div>
       </section>
@@ -2643,6 +2962,11 @@ const drawerConfirmText = computed(() => {
   color: var(--td-text-color-placeholder);
 }
 
+.wiki-parent-error {
+  color: var(--td-error-color);
+  overflow-wrap: anywhere;
+}
+
 .status-icon {
   font-size: var(--app-text-xl);
   flex-shrink: 0;
@@ -2672,6 +2996,37 @@ const drawerConfirmText = computed(() => {
 
 .footer-test-message.error {
   color: var(--td-error-color);
+}
+
+.feishu-wiki-account {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.feishu-wiki-qr {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 8px;
+}
+
+.wiki-parent-error {
+  color: var(--td-error-color);
+  overflow-wrap: anywhere;
+}
+
+.wiki-parent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wiki-parent-row + .wiki-parent-row {
+  margin-top: 8px;
 }
 
 /* --- Step 2: resource picker (compact flat tree, matches KB selector) --- */
@@ -3158,6 +3513,21 @@ const drawerConfirmText = computed(() => {
   width: 24px;
   height: 24px;
   object-fit: contain;
+}
+
+@media (max-width: 480px) {
+  .datasource-editor-drawer--feishu .setting-drawer__footer {
+    flex-wrap: wrap;
+  }
+
+  .datasource-editor-drawer--feishu .setting-drawer__footer-left {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+  }
+
+  .datasource-editor-drawer--feishu .setting-drawer__footer-right {
+    margin-left: auto;
+  }
 }
 
 /* Step 2「选择范围」:整步不滚动 —— token 输入区固定,下方资源区域

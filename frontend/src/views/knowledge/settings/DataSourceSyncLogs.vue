@@ -147,7 +147,7 @@ function failedItems(log: SyncLog): SyncItemError[] {
 function formatSyncError(e: SyncItemError): string {
   let reason = ''
   if (e.code) {
-    const key = `datasource.syncError.${e.code}`
+    const key = e.code === 'feishu_user_export_denied' ? 'feishuWikiUser.exportDenied' : `datasource.syncError.${e.code}`
     const localised = t(key, (e.params || {}) as Record<string, unknown>)
     reason = localised === key ? (e.message || e.code) : localised
   } else {

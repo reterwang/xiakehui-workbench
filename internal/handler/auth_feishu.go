@@ -39,16 +39,16 @@ func (h *AuthHandler) GetFeishuURL(c *gin.Context) {
 		return
 	}
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(feishuNonceCookie, encoded, 600, "/api/v1/auth/feishu", "", true, true)
+	c.SetCookie(feishuNonceCookie, encoded, 600, "/api/v1/auth/feishu", "", !f.LocalHTTPCallback(), true)
 	query := url.Values{"client_id": {f.ClientID}, "response_type": {"code"}, "redirect_uri": {f.RedirectURI}, "state": {state}}
-	if scopes := strings.Join(strings.Fields(f.Scopes), " "); scopes != "" {
-		query.Set("scope", scopes)
-	}
-	authorizationURL := "https://accounts.feishu.cn/open-apis/authen/v1/authorize?" + query.Encode()
+	// Use the complete flow documented for the embedded QR SDK. The newer
+	// authorize/token APIs are not documented as compatible with this SDK.
+	authorizationURL := "https://passport.feishu.cn/suite/passport/oauth/authorize?" + query.Encode()
 	c.Header("Cache-Control", "no-store")
-	// Match the non-legacy URL produced by Feishu's QRLogin 1.0.3 SDK.
-	c.JSON(http.StatusOK, gin.H{"authorization_url": authorizationURL,
-		"qr_url": "https://accounts.feishu.cn/accounts/auth_login/qr?goto=" + url.QueryEscape(authorizationURL) + "&sdk_version=1.0.3"})
+	// Match the documented flow's URL produced by Feishu QRLogin 1.0.3.
+	qrURL := "https://passport.feishu.cn/suite/passport/sso/qr?goto=" +
+		url.QueryEscape(authorizationURL) + "&sdk_version=1.0.3"
+	c.JSON(http.StatusOK, gin.H{"authorization_url": authorizationURL, "qr_url": qrURL})
 }
 
 func (h *AuthHandler) FeishuCallback(c *gin.Context) {
@@ -64,7 +64,8 @@ func (h *AuthHandler) FeishuCallback(c *gin.Context) {
 	state, err := secutils.VerifyOIDCState(c.Query("state"))
 	cookie, cookieErr := c.Cookie(feishuNonceCookie)
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(feishuNonceCookie, "", -1, "/api/v1/auth/feishu", "", true, true)
+	c.SetCookie(feishuNonceCookie, "", -1, "/api/v1/auth/feishu", "",
+		!h.configInfo.FeishuAuth.LocalHTTPCallback(), true)
 	if err != nil || cookieErr != nil || cookie == "" || state == nil || subtle.ConstantTimeCompare([]byte(cookie), []byte(state.Nonce)) != 1 || state.RedirectURI != h.configInfo.FeishuAuth.RedirectURI {
 		fail("二维码已过期或登录状态无效，请刷新二维码后重试")
 		return

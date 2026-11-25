@@ -2,10 +2,12 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/Tencent/WeKnora/internal/datasource"
+	"github.com/Tencent/WeKnora/internal/datasource/connector/feishu/core"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -67,8 +69,11 @@ func (h *DataSourceHandler) getOwnedDataSource(
 	id string,
 ) (*types.DataSource, int, string) {
 	ds, err := h.service.GetDataSource(ctx, id)
-	if err != nil {
+	if err != nil || ds == nil {
 		return nil, http.StatusNotFound, "data source not found"
+	}
+	if ds.FeishuUserID != "" && ds.TenantID != tenantID {
+		return nil, http.StatusForbidden, "access denied"
 	}
 
 	if _, status, msg := h.getOwnedKnowledgeBase(ctx, tenantID, ds.KnowledgeBaseID); status != http.StatusOK {
@@ -340,6 +345,57 @@ func (h *DataSourceHandler) ValidateCredentials(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"status": "connected"})
+}
+
+// ValidateFeishuWikiParent checks the proposed sync scope for the current workspace member.
+func (h *DataSourceHandler) ValidateFeishuWikiParent(c *gin.Context) {
+	tenantID, userID, ok := feishuWikiActor(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		feishuWikiAppRequest
+		ParentURL  string   `json:"parent_url" binding:"max=4096"`
+		ParentURLs []string `json:"parent_urls" binding:"dive,required,max=4096"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 96<<10)
+	if err := c.ShouldBindJSON(&req); err != nil || (req.ParentURL != "") == (req.ParentURLs != nil) ||
+		(req.ParentURLs != nil && (len(req.ParentURLs) == 0 || len(req.ParentURLs) > types.MaxFeishuWikiParents)) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "one to twenty Feishu Wiki parent links are required"})
+		return
+	}
+	source, ok := h.feishuWikiSource(c, tenantID, userID, req.feishuWikiAppRequest)
+	if !ok {
+		return
+	}
+	var resource interface{}
+	var err error
+	if req.ParentURLs != nil {
+		resource, err = h.service.ValidateFeishuWikiParents(c.Request.Context(),
+			req.ParentURLs, source, req.Credentials)
+	} else {
+		resource, err = h.service.ValidateFeishuWikiParent(c.Request.Context(), req.ParentURL, source, req.Credentials)
+	}
+	if err != nil {
+		var feishuError *core.APIError
+		var scopeError *datasource.FeishuWikiScopeError
+		var code, message string
+		switch {
+		case errors.Is(err, datasource.ErrFeishuUserReauthorization):
+			code, message = "feishu_wiki_authorization_required", datasource.ErrFeishuUserReauthorization.Error()
+		case errors.As(err, &scopeError):
+			code, message = "feishu_wiki_scope_conflict", err.Error()
+		case errors.As(err, &feishuError) && (feishuError.Code == 99991672 || feishuError.Code == 99991679):
+			code, message = "feishu_wiki_scope_missing", "飞书应用缺少所需的用户身份接口权限"
+		case errors.As(err, &feishuError) && feishuError.Code == core.WikiNodeReadDeniedCode:
+			code, message = "feishu_wiki_read_denied", "已授权的飞书账号无法访问父文档或其下级节点"
+		default:
+			code, message = "feishu_wiki_check_failed", "无法校验飞书父文档，请检查链接和授权账号的权限"
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"code": code, "error": message})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": resource})
 }
 
 // @Summary List available resources in data source

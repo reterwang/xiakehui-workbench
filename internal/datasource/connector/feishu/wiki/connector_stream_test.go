@@ -54,7 +54,7 @@ func TestFetchStream_FailedFetchRetainsPriorCursor(t *testing.T) {
 
 	cursor := makeStreamCursor(t, map[string]map[string]string{"space1": {"nt1": "50"}}) // prior, older
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{}
 	next, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), cursor, h)
 	if err != nil {
@@ -85,7 +85,7 @@ func TestFetchStream_FailedFetchNoPriorOmitsFromCursor(t *testing.T) {
 	ts, cfg := fakeFeishuFailingExport(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{}
 	next, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), nil, h)
 	if err != nil {
@@ -152,7 +152,7 @@ func TestFetchStream_EmitsSupportedSkipsUnsupported(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{}
 	next, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), nil, h)
 	if err != nil {
@@ -189,7 +189,7 @@ func TestFetchStream_SkipsUnchangedNodesFromCursor(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	_, firstCursor, err := c.FetchIncremental(context.Background(), makeConfig(cfg, []string{"space1"}), nil)
 	if err != nil {
 		t.Fatalf("first sync: %v", err)
@@ -227,7 +227,7 @@ func TestFetchStream_CheckpointsProgress(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{}
 	if _, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), nil, h); err != nil {
 		t.Fatalf("FetchStream() error: %v", err)
@@ -265,7 +265,7 @@ func TestFetchStream_CheckpointsOnElapsedTime(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{}
 	if _, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), nil, h); err != nil {
 		t.Fatalf("FetchStream() error: %v", err)
@@ -287,7 +287,7 @@ func TestFetchStream_EmitErrorAborts(t *testing.T) {
 	defer ts.Close()
 
 	boom := errors.New("ingest failed")
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{emitErr: func(item types.FetchedItem) error { return boom }}
 	_, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), nil, h)
 	if !errors.Is(err, boom) {
@@ -328,7 +328,7 @@ func TestFetchStream_DocxMultiItem(t *testing.T) {
 	ts, cfg := fakeFeishuWithBlocks(nodes, objToken, attToken, attName, attContent)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{}
 	_, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), nil, h)
 	if err != nil {
@@ -459,7 +459,7 @@ func TestFetchStream_DocxBlocksFallback(t *testing.T) {
 	ts, cfg := fakeFeishuWithBlocksFallback(nodes, objToken)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	h := &recordingHandler{}
 	_, err := c.FetchStream(context.Background(), makeConfig(cfg, []string{"space1"}), nil, h)
 	if err != nil {

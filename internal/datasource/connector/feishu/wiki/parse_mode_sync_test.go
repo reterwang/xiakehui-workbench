@@ -13,7 +13,7 @@ func TestParseModeChangeRefetchesExistingDocument(t *testing.T) {
 	defer ts.Close()
 	conf := makeConfig(cfg, []string{"space1"})
 	conf.Settings = map[string]interface{}{"parse_mode": "export"}
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, cursor, err := c.FetchIncremental(context.Background(), conf, nil)
 	if err != nil {
 		t.Fatal(err)

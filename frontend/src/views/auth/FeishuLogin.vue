@@ -1,13 +1,18 @@
 <template>
   <section class="feishu-login" :aria-label="t('auth.feishu.title')">
-    <h3>{{ t('auth.feishu.title') }}</h3>
-    <p>{{ t('auth.feishu.hint') }}</p>
-    <div v-if="error" role="alert" class="login-error">{{ error }}</div>
-    <t-loading v-if="loading" size="small" :text="t('auth.feishu.loading')" />
-    <iframe v-if="qrURL && !expired" ref="qrFrame" :src="qrURL" :title="t('auth.feishu.title')"
-      width="300" height="300" frameborder="0" referrerpolicy="no-referrer" />
-    <p v-if="expired" role="status">{{ t('auth.feishu.expired') }}</p>
-    <t-button variant="text" :loading="loading" @click="loadQRCode">{{ t('auth.feishu.refresh') }}</t-button>
+    <div class="qr-panel" :aria-busy="loading">
+      <t-loading v-if="loading" size="small" :text="t('auth.feishu.loading')" />
+      <iframe v-if="qrURL && !expired" ref="qrFrame" :src="qrURL" :title="t('auth.feishu.title')"
+        width="300" height="300" frameborder="0" referrerpolicy="no-referrer" />
+      <div v-if="error || expired" class="qr-status" :role="error ? 'alert' : 'status'">
+        <t-icon :name="error ? 'error-circle' : 'time'" size="32px" />
+        <p>{{ error || t('auth.feishu.expired') }}</p>
+      </div>
+    </div>
+    <t-button variant="text" theme="primary" :loading="loading" @click="loadQRCode">
+      <template #icon><t-icon name="refresh" /></template>
+      {{ t('auth.feishu.refresh') }}
+    </t-button>
   </section>
 </template>
 
@@ -62,7 +67,19 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(expiryTimer); window.remov
 
 <style scoped>
 .feishu-login { text-align: center; }
-.feishu-login iframe { max-width: 100%; display: block; margin: 0 auto; }
-.feishu-login p { color: var(--td-text-color-secondary); margin: 12px 0; }
-.login-error { color: var(--td-error-color); padding: 12px; }
+.qr-panel {
+  width: min(300px, 100%);
+  min-height: 300px;
+  margin: 0 auto 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+.qr-panel iframe { max-width: 100%; display: block; }
+.qr-status { padding: 24px; color: var(--td-text-color-secondary); }
+.qr-status p { margin: 12px 0 0; font-size: var(--app-text-base); line-height: 1.6; }
 </style>

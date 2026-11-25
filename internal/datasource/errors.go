@@ -19,8 +19,10 @@ var (
 	ErrDataSourceNotActive = errors.New("data source is not active")
 
 	// Configuration errors
-	ErrInvalidConfig      = errors.New("invalid configuration")
-	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrInvalidConfig             = errors.New("invalid configuration")
+	ErrInvalidCredentials        = errors.New("invalid credentials")
+	ErrFeishuUserReauthorization = errors.New("飞书账号授权已失效，请在数据源第二步重新授权")
+	ErrFeishuOAuthUnavailable    = errors.New("飞书账号授权未配置，请联系平台管理员")
 
 	// Sync errors
 	ErrSyncFailed       = errors.New("sync operation failed")
@@ -48,3 +50,10 @@ func (e *PartialFetchError) Error() string {
 	}
 	return fmt.Sprintf("partial fetch: %s", strings.Join(e.Details, "; "))
 }
+
+// FeishuWikiScopeError describes an invalid or inaccessible Wiki sync scope.
+type FeishuWikiScopeError struct {
+	Message string
+}
+
+func (e *FeishuWikiScopeError) Error() string { return e.Message }

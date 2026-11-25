@@ -178,7 +178,7 @@ func TestGolden_RichDocxAllCapabilities(t *testing.T) {
 	ts, cfg := fakeFeishuGolden(nodes, docToken, blocks, media)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll error: %v", err)

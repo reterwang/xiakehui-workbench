@@ -15,6 +15,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/datasource"
+	"github.com/Tencent/WeKnora/internal/datasource/connector/feishu/userauth"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -35,6 +36,7 @@ type DataSourceService struct {
 	tenantRepo        interfaces.TenantRepository
 	tagService        interfaces.KnowledgeTagService
 	audit             interfaces.AuditLogService
+	feishuWikiOAuth   feishuWikiUserTokens
 }
 
 // NewDataSourceService creates a new data source service
@@ -49,6 +51,7 @@ func NewDataSourceService(
 	tenantRepo interfaces.TenantRepository,
 	tagService interfaces.KnowledgeTagService,
 	audit interfaces.AuditLogService,
+	feishuWikiOAuth *userauth.Service,
 ) interfaces.DataSourceService {
 	return &DataSourceService{
 		dsRepo:            dsRepo,
@@ -61,6 +64,7 @@ func NewDataSourceService(
 		tenantRepo:        tenantRepo,
 		tagService:        tagService,
 		audit:             audit,
+		feishuWikiOAuth:   feishuWikiOAuth,
 	}
 }
 
@@ -89,10 +93,17 @@ func (s *DataSourceService) CreateDataSource(ctx context.Context, ds *types.Data
 	}
 
 	// Validate configuration
-	if cfg, err := ds.ParseConfig(); err == nil && cfg != nil {
+	cfg, err := ds.ParseConfig()
+	if err != nil || (ds.Type == types.ConnectorTypeFeishu && cfg == nil) {
+		return nil, datasource.ErrInvalidConfig
+	}
+	if cfg != nil {
 		cfg.StripNonSecretCredentials(ds.Type)
 		if blob, err := cfg.ToJSON(); err == nil {
 			ds.Config = blob
+		}
+		if err := s.prepareFeishuUserSource(ctx, ds, nil, cfg, nil); err != nil {
+			return nil, err
 		}
 	}
 	if err := s.validateDataSourceConfig(ctx, ds); err != nil {
@@ -174,6 +185,19 @@ func (s *DataSourceService) updateDataSource(
 	if err != nil {
 		return nil, err
 	}
+	if ds.Type == "" {
+		ds.Type = existing.Type
+	}
+	isFeishuWiki := ds.Type == types.ConnectorTypeFeishu
+	if ds.Type != existing.Type && (isFeishuWiki || existing.Type == types.ConnectorTypeFeishu) {
+		return nil, datasource.ErrInvalidConfig
+	}
+	if isFeishuWiki && before != nil {
+		if slices.Contains(fields, "config") || ds.SyncDeletions ||
+			ds.SyncMode != types.SyncModeIncremental || ds.ConflictStrategy != types.ConflictStrategyOverwrite {
+			return nil, errors.New("请在数据源第二步授权并验证飞书父文档后修改同步范围")
+		}
+	}
 
 	if ds.KnowledgeBaseID == "" {
 		ds.KnowledgeBaseID = existing.KnowledgeBaseID
@@ -192,26 +216,25 @@ func (s *DataSourceService) updateDataSource(
 		return nil, err
 	}
 
-	// Credentials NEVER flow through this endpoint — they live behind the
-	// /credentials subresource. Force-preserve the stored credentials map
-	// regardless of what the body says. Log a warning if a stale caller
-	// passes one so we can spot them and migrate later. Non-credential
-	// fields of Config (Type / ResourceIDs / Settings) flow through.
+	// Feishu Wiki saves replacement app credentials and the verified parent
+	// together. Other connectors use the separate credentials subresource.
 	var mergedCfg, existingParsedCfg *types.DataSourceConfig
 	if len(ds.Config) > 0 {
 		incomingCfg, parseIncErr := ds.ParseConfig()
 		existingCfg, parseExErr := existing.ParseConfig()
 		if parseIncErr == nil && parseExErr == nil && incomingCfg != nil {
-			if incomingCfg.HasCredentials() {
+			useNewApp := isFeishuWiki && before == nil && incomingCfg.HasCredentials()
+			if incomingCfg.HasCredentials() && !useNewApp {
 				logger.Warnf(ctx,
 					"deprecated: credentials in PUT /datasource/%s body are ignored; use PUT /credentials instead",
 					secutils.SanitizeForLog(ds.ID))
 			}
 			merged := *incomingCfg
-			if existingCfg != nil {
-				merged.Credentials = existingCfg.Credentials
-			} else {
+			if !useNewApp {
 				merged.Credentials = nil
+				if existingCfg != nil {
+					merged.Credentials = existingCfg.Credentials
+				}
 			}
 			merged.StripNonSecretCredentials(ds.Type)
 			if blob, err := merged.ToJSON(); err == nil {
@@ -230,11 +253,22 @@ func (s *DataSourceService) updateDataSource(
 	if mergedCfg != nil && existingParsedCfg != nil {
 		configActuallyChanged = !reflect.DeepEqual(*mergedCfg, *existingParsedCfg)
 	}
+	rebind := isFeishuWiki && before == nil
+	if rebind {
+		if err := s.prepareFeishuUserSource(ctx, ds, existing, mergedCfg, existingParsedCfg); err != nil {
+			return nil, err
+		}
+	}
 	hasCreds := mergedCfg != nil && mergedCfg.HasConfiguredCredentials(ds.Type)
-	if hasCreds && (ds.Type != existing.Type || configActuallyChanged) {
+	if rebind || (!isFeishuWiki && hasCreds && (ds.Type != existing.Type || configActuallyChanged)) {
 		if err := s.validateDataSourceConfig(ctx, ds); err != nil {
 			return nil, err
 		}
+	}
+	if rebind && (existing.Status == types.DataSourceStatusError ||
+		existing.ErrorMessage == datasource.ErrFeishuUserReauthorization.Error()) {
+		ds.Status = types.DataSourceStatusActive
+		ds.ErrorMessage = ""
 	}
 
 	if before != nil {
@@ -282,6 +316,9 @@ func (s *DataSourceService) UpdateDataSourceCredentials(
 	if err != nil {
 		return nil, err
 	}
+	if existing.Type == types.ConnectorTypeFeishu {
+		return nil, errors.New("请在数据源第二步管理飞书账号授权")
+	}
 	parsed, err := existing.ParseConfig()
 	if err != nil {
 		return nil, err
@@ -322,6 +359,9 @@ func (s *DataSourceService) ClearDataSourceCredentials(ctx context.Context, id s
 	existing, err := s.dsRepo.FindByID(ctx, id)
 	if err != nil {
 		return err
+	}
+	if existing.Type == types.ConnectorTypeFeishu {
+		return errors.New("请在数据源第二步管理飞书账号授权")
 	}
 	parsed, err := existing.ParseConfig()
 	if err != nil {
@@ -403,7 +443,12 @@ func (s *DataSourceService) ValidateConnection(ctx context.Context, dsID string)
 	}
 
 	// Validate connection
-	if err := connector.Validate(ctx, config); err != nil {
+	if err := connector.Validate(s.dataSourceContext(ctx, ds, config), config); err != nil {
+		if ds.Type == types.ConnectorTypeFeishu && errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+			s.pauseFeishuAuthorization(ds)
+			_ = s.dsRepo.UpdateSyncState(ctx, ds)
+			return datasource.ErrFeishuUserReauthorization
+		}
 		// Update data source with error
 		ds.Status = types.DataSourceStatusError
 		ds.ErrorMessage = err.Error()
@@ -430,6 +475,9 @@ func (s *DataSourceService) ListAvailableResources(
 	ds, err := s.GetDataSource(ctx, dsID)
 	if err != nil {
 		return nil, err
+	}
+	if ds.Type == types.ConnectorTypeFeishu {
+		return nil, errors.New("请在数据源第二步使用自己的飞书账号验证父文档")
 	}
 
 	// Get connector
@@ -467,6 +515,9 @@ func (s *DataSourceService) ResolveResourceAncestors(
 	if err != nil {
 		return nil, err
 	}
+	if ds.Type == types.ConnectorTypeFeishu {
+		return nil, errors.New("请在数据源第二步使用自己的飞书账号验证父文档")
+	}
 
 	connector, err := s.connectorRegistry.Get(ds.Type)
 	if err != nil {
@@ -498,6 +549,9 @@ func (s *DataSourceService) ManualSync(ctx context.Context, dsID string) (*types
 		ds.Status != types.DataSourceStatusError &&
 		ds.Status != types.DataSourceStatusPaused {
 		return nil, datasource.ErrDataSourceNotActive
+	}
+	if feishuAuthorizationRequired(ds) {
+		return nil, datasource.ErrFeishuUserReauthorization
 	}
 
 	// Create sync log
@@ -587,6 +641,9 @@ func (s *DataSourceService) ResumeDataSource(ctx context.Context, id string) err
 	if err := datasource.ValidateSyncSchedule(ds.SyncSchedule); err != nil {
 		return err
 	}
+	if feishuAuthorizationRequired(ds) {
+		return datasource.ErrFeishuUserReauthorization
+	}
 
 	ds.Status = types.DataSourceStatusActive
 	if err := s.dsRepo.Update(ctx, ds); err != nil {
@@ -656,6 +713,15 @@ func (s *DataSourceService) ProcessSync(ctx context.Context, task *asynq.Task) e
 		logger.Errorf(ctx, "failed to get sync log: %v", err)
 		return nil
 	}
+	if feishuAuthorizationRequired(ds) {
+		s.pauseFeishuAuthorization(ds)
+		_ = s.dsRepo.UpdateSyncState(ctx, ds)
+		syncLog.Status = types.SyncLogStatusCanceled
+		syncLog.FinishedAt = timePtr(time.Now().UTC())
+		syncLog.ErrorMessage = ds.ErrorMessage
+		_ = s.syncLogRepo.Update(ctx, syncLog)
+		return asynq.SkipRetry
+	}
 
 	kb, kbErr := s.kbService.GetKnowledgeBaseByID(ctx, ds.KnowledgeBaseID)
 	if kbErr != nil {
@@ -709,7 +775,7 @@ func (s *DataSourceService) ProcessSync(ctx context.Context, task *asynq.Task) e
 	// checkpoint so a large sync bounds memory and resumes after a timeout
 	// instead of restarting (Tencent/WeKnora#2136). Others fall back below.
 	if sc, ok := connector.(datasource.StreamingConnector); ok {
-		return s.processSyncStreaming(ctx, sc, ds, syncLog, config, payload, wasPaused)
+		return s.processSyncStreaming(s.dataSourceContext(ctx, ds, config), sc, ds, syncLog, config, payload, wasPaused)
 	}
 
 	// Fetch items based on sync mode
@@ -985,7 +1051,9 @@ func (s *DataSourceService) applyFetchedItem(
 			logger.Warnf(ctx, "item %q (external_id=%s) fetch failed: %s", item.Title, item.ExternalID, errMsg)
 			result.Failed++
 			recordSyncError(result, fetchFailureSyncError(item, errMsg))
-			return item.Metadata["error_reason_code"] == "dingtalk_document_too_large", nil
+			reason := item.Metadata["error_reason_code"]
+			permissionDenied := reason == "feishu_user_export_denied" || reason == "feishu_auth_or_permission"
+			return reason == "dingtalk_document_too_large" || (ds.FeishuUserID != "" && permissionDenied), nil
 		} else {
 			logger.Infof(ctx, "skipping item %q (external_id=%s): no content or URL", item.Title, item.ExternalID)
 			result.Skipped++
@@ -1249,6 +1317,13 @@ func (s *DataSourceService) processSyncStreaming(
 		// it in place so the Asynq retry resumes from there. Persist counts.
 		logger.Errorf(ctx, "streaming fetch failed: %v", fetchErr)
 		resultJSON, _ := result.ToJSON()
+		if ds.Type == types.ConnectorTypeFeishu && errors.Is(fetchErr, datasource.ErrFeishuUserReauthorization) {
+			wasPaused = true
+			s.pauseFeishuAuthorization(ds)
+			s.updateSyncRunResult(ctx, ds, syncLog, result, resultJSON,
+				types.SyncLogStatusFailed, ds.ErrorMessage, wasPaused)
+			return asynq.SkipRetry
+		}
 		s.updateSyncRunResult(ctx, ds, syncLog, result, resultJSON,
 			types.SyncLogStatusFailed, fmt.Sprintf("Fetch failed: %v", fetchErr), wasPaused)
 		return fetchErr
@@ -1321,7 +1396,7 @@ func (s *DataSourceService) updateSyncRunResult(
 		logger.Errorf(ctx, "failed to update sync log: %v", err)
 	}
 
-	if status == types.SyncLogStatusFailed {
+	if status == types.SyncLogStatusFailed && ds.FeishuUserID == "" {
 		if !wasPaused {
 			ds.Status = types.DataSourceStatusError
 		}
@@ -1405,6 +1480,53 @@ func (s *DataSourceService) ValidateCredentials(ctx context.Context, connectorTy
 	return nil
 }
 
+// ValidateFeishuWikiParent checks one Wiki parent using the current user's grant.
+func (s *DataSourceService) ValidateFeishuWikiParent(
+	ctx context.Context, link string, source *types.DataSource, credentials map[string]interface{},
+) (types.Resource, error) {
+	resources, err := s.ValidateFeishuWikiParents(ctx, []string{link}, source, credentials)
+	if err != nil {
+		return types.Resource{}, err
+	}
+	return resources[0], nil
+}
+
+// ValidateFeishuWikiParents checks a data source's proposed Wiki scope using the current user's grant.
+func (s *DataSourceService) ValidateFeishuWikiParents(
+	ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
+) ([]types.Resource, error) {
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	userID, err := feishuWikiWebUser(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := s.connectorRegistry.Get(types.ConnectorTypeFeishu)
+	if err != nil {
+		return nil, err
+	}
+	resolver, ok := connector.(datasource.ParentResourceResolver)
+	if !ok {
+		return nil, datasource.ErrInvalidConfig
+	}
+	config := &types.DataSourceConfig{Type: types.ConnectorTypeFeishu, Credentials: credentials}
+	if source != nil {
+		if source.Type != types.ConnectorTypeFeishu || source.TenantID != tenantID ||
+			(source.FeishuUserID != "" && source.FeishuUserID != userID) {
+			return nil, datasource.ErrInvalidConfig
+		}
+		if len(credentials) == 0 {
+			config, err = source.ParseConfig()
+			if err != nil || config == nil {
+				return nil, datasource.ErrInvalidConfig
+			}
+		}
+	}
+	if _, err := s.feishuWikiApp(config.Credentials); err != nil {
+		return nil, err
+	}
+	return resolver.ResolveParentResources(s.feishuUserContext(ctx, tenantID, userID, config), config, links)
+}
+
 // Helper functions
 
 func (s *DataSourceService) validateDataSourceConfig(ctx context.Context, ds *types.DataSource) error {
@@ -1418,7 +1540,7 @@ func (s *DataSourceService) validateDataSourceConfig(ctx context.Context, ds *ty
 		return datasource.ErrInvalidConfig
 	}
 
-	return connector.Validate(ctx, config)
+	return connector.Validate(s.dataSourceContext(ctx, ds, config), config)
 }
 
 // ingestItem writes a single FetchedItem into the knowledge base.

@@ -140,7 +140,7 @@ func TestWikiFetchAll_PathQualifiedMultiLevel(t *testing.T) {
 		},
 	)
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(f.cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -191,7 +191,7 @@ func TestWikiFetchAll_ShortcutSubtreeDeduped(t *testing.T) {
 		},
 	)
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, cursor, err := c.FetchIncremental(context.Background(), makeConfig(f.cfg, []string{"space1"}), nil)
 	if err != nil {
 		t.Fatalf("FetchIncremental() error: %v", err)
@@ -234,7 +234,7 @@ func TestWikiFetchIncremental_MoveFollowsNewPath(t *testing.T) {
 		map[string][]core.WikiNode{"nt-dirA": {doc}},
 	)
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	cfg := makeConfig(f.cfg, []string{"space1"})
 
 	items1, cursor, err := c.FetchIncremental(context.Background(), cfg, nil)

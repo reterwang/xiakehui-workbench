@@ -402,7 +402,7 @@ func TestConnectorValidate(t *testing.T) {
 	ts, cfg := fakeFeishu(nil)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	err := c.Validate(context.Background(), makeConfig(cfg, nil))
 	if err != nil {
 		t.Fatalf("Validate() error: %v", err)
@@ -410,7 +410,7 @@ func TestConnectorValidate(t *testing.T) {
 }
 
 func TestConnectorValidate_BadCredentials(t *testing.T) {
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	err := c.Validate(context.Background(), &types.DataSourceConfig{
 		Credentials: map[string]interface{}{
 			"app_id":     "bad",
@@ -427,7 +427,7 @@ func TestConnectorListResources(t *testing.T) {
 	ts, cfg := fakeFeishu(nil)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	resources, err := c.ListResources(context.Background(), makeConfig(cfg, nil), "")
 	if err != nil {
 		t.Fatalf("ListResources() error: %v", err)
@@ -466,7 +466,7 @@ func TestConnectorListResources_LazyLoadsOneLevel(t *testing.T) {
 	ts, cfg := fakeFeishuHierarchy(topNodes, childNodes, "")
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 
 	// Root listing: only the space, no descendants.
 	spaces, err := c.ListResources(context.Background(), makeConfig(cfg, nil), "")
@@ -529,7 +529,7 @@ func TestConnectorResolveResourceAncestors(t *testing.T) {
 	ts, cfg := fakeFeishuHierarchy(topNodes, childNodes, "")
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 
 	// A deeply nested node resolves to its space plus every intermediate parent.
 	ancestors, err := c.ResolveResourceAncestors(
@@ -592,7 +592,7 @@ func TestFetchAll_DocxNode(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -655,7 +655,7 @@ func TestFetchAll_SheetNode(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -680,7 +680,7 @@ func TestFetchAll_BitableNode(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -704,7 +704,7 @@ func TestFetchAll_FileNode(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -734,7 +734,7 @@ func TestFetchAll_SkipsMindnoteAndSlides(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -758,7 +758,7 @@ func TestFetchAll_MixedTypes(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	items, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -786,7 +786,7 @@ func TestFetchAll_LogsSummaryWithSkipBreakdown(t *testing.T) {
 	logger.SetOutput(&buf)
 	defer logger.SetOutput(os.Stderr)
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	if _, err := c.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"}); err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
 	}
@@ -814,7 +814,7 @@ func TestFetchAll_ChildNodeListErrorReturnsPartialItems(t *testing.T) {
 	ts, cfg := fakeFeishuWithChildFailure(nodes, "nt-parent")
 	defer ts.Close()
 
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	items, err := conn.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll must not abort when one child listing fails: %v", err)
@@ -870,7 +870,7 @@ func TestFetchAll_WikiNodeResourceSyncsSelectedSubtree(t *testing.T) {
 	defer ts.Close()
 
 	resourceID := "space1:nt-root"
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	items, err := conn.FetchAll(context.Background(), makeConfig(cfg, []string{resourceID}), []string{resourceID})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -909,7 +909,7 @@ func TestFetchIncremental_FirstSync(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	dsConfig := makeConfig(cfg, []string{"space1"})
 
 	// First sync with no cursor → all items should be fetched
@@ -944,7 +944,7 @@ func TestFetchIncremental_NoChanges(t *testing.T) {
 	ts, cfg := fakeFeishu(nodes)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	dsConfig := makeConfig(cfg, []string{"space1"})
 
 	// First sync
@@ -972,7 +972,7 @@ func TestFetchIncremental_DetectsDeleted(t *testing.T) {
 	}
 	ts, cfg := fakeFeishu(allNodes)
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	dsConfig := makeConfig(cfg, []string{"space1"})
 
 	_, cursor1, err := c.FetchIncremental(context.Background(), dsConfig, nil)
@@ -1012,7 +1012,7 @@ func TestFetchIncremental_NoResourceIDs(t *testing.T) {
 	ts, cfg := fakeFeishu(nil)
 	defer ts.Close()
 
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 	dsConfig := makeConfig(cfg, nil) // no resource IDs
 	dsConfig.ResourceIDs = nil
 
@@ -1033,7 +1033,7 @@ func TestFetchIncremental_ChildNodeListErrorReturnsPartialItemsAndCursor(t *test
 	ts, cfg := fakeFeishuWithChildFailure(nodes, "nt-parent")
 	defer ts.Close()
 
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	items, cursor, err := conn.FetchIncremental(context.Background(), makeConfig(cfg, []string{"space1"}), nil)
 	if err != nil {
 		t.Fatalf("FetchIncremental must not abort when one child listing fails: %v", err)
@@ -1071,7 +1071,7 @@ func TestFetchIncremental_ChildNodeListErrorDoesNotDeletePreviouslySeenChildren(
 	}
 	ts, cfg := fakeFeishuHierarchy(firstNodes, firstChildren, "")
 
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	firstItems, cursor, err := conn.FetchIncremental(context.Background(), makeConfig(cfg, []string{"space1"}), nil)
 	if err != nil {
 		t.Fatalf("first sync error: %v", err)
@@ -1420,7 +1420,7 @@ func TestFetchDocxWithBlocks_MultiItem(t *testing.T) {
 	ts, cfg := fakeFeishuWithBlocks(nodes, objToken, attToken, attName, attContent)
 	defer ts.Close()
 
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	items, err := conn.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -1544,7 +1544,7 @@ func TestFetchDocxWithBlocks_AttachmentDownloadFailure(t *testing.T) {
 	ts, cfg := fakeFeishuWithBlocksAndDownloadStatus(nodes, objToken, attToken, attName, http.StatusInternalServerError)
 	defer ts.Close()
 
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	ctx := context.Background()
 	client := core.NewClient(cfg)
 
@@ -1768,7 +1768,7 @@ func TestFetchDocxWithBlocks_NonWhitelistedExtNotPromoted(t *testing.T) {
 	ts, cfg := fakeFeishuWithBlocks(nodes, objToken, attToken, attName, attContent)
 	defer ts.Close()
 
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	items, err := conn.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)
@@ -1808,7 +1808,7 @@ func TestFetchDocxWithBlocks_WhitelistedTinyAttachmentNotPromoted(t *testing.T) 
 	ts, cfg := fakeFeishuWithBlocks(nodes, objToken, attToken, attName, attContent)
 	defer ts.Close()
 
-	conn := NewConnector(core.RegionFeishu)
+	conn := NewConnector(core.RegionLark)
 	items, err := conn.FetchAll(context.Background(), makeConfig(cfg, []string{"space1"}), []string{"space1"})
 	if err != nil {
 		t.Fatalf("FetchAll() error: %v", err)

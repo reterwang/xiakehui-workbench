@@ -170,7 +170,7 @@ func TestFetchStream_ResumeConvergesAfterTimeoutAndTransientFailure(t *testing.T
 	ts, cfg, srv := newStatefulFeishu(nodes)
 	defer ts.Close()
 	cfgDS := makeConfig(cfg, []string{"space1"})
-	c := NewConnector(core.RegionFeishu)
+	c := NewConnector(core.RegionLark)
 
 	// ---- Pass 1: obj2 export fails transiently; task "times out" on the 3rd
 	// Emit call (nt1 success, nt2 failure-item, then cancel as nt3 is emitted).

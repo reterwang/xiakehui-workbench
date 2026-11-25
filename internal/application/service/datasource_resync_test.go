@@ -107,6 +107,7 @@ func newResyncHarness(
 		KnowledgeBaseID: "kb-1",
 		Name:            "Feishu Legacy",
 		Type:            types.ConnectorTypeFeishu,
+		FeishuUserID:    "configurator",
 		Config:          configJSON,
 		SyncMode:        types.SyncModeIncremental,
 		Status:          types.DataSourceStatusActive,
@@ -205,7 +206,10 @@ func TestProcessSync_FailedResyncKeepsMarker(t *testing.T) {
 		SyncLogID:    syncLog.ID,
 	})
 	require.NoError(t, err)
-	assert.Error(t, svc.ProcessSync(context.Background(), asynq.NewTask(types.TypeDataSourceSync, payload)))
+	err = svc.ProcessSync(context.Background(), asynq.NewTask(types.TypeDataSourceSync, payload))
+	require.ErrorContains(t, err, "fetch failed")
+	require.Len(t, conn.startCursors, 1)
+	assert.Nil(t, conn.startCursors[0])
 
 	// No config writes on the failed run: the marker stays armed.
 	assert.Equal(t, 0, dsRepo.updates)
