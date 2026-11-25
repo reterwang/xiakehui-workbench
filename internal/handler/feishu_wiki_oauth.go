@@ -16,11 +16,13 @@ type feishuWikiAppRequest struct {
 
 const feishuWikiVerifierCookie = "weknora_feishu_wiki_verifier"
 
+// FeishuWikiOAuthHandler exposes user consent for Feishu Wiki data sources.
 type FeishuWikiOAuthHandler struct {
 	oauth   *userauth.Service
 	sources *DataSourceHandler
 }
 
+// NewFeishuWikiOAuthHandler wires the grant service to data source authorization routes.
 func NewFeishuWikiOAuthHandler(oauth *userauth.Service, sources *DataSourceHandler) *FeishuWikiOAuthHandler {
 	return &FeishuWikiOAuthHandler{oauth: oauth, sources: sources}
 }
@@ -37,7 +39,9 @@ func feishuWikiActor(c *gin.Context) (uint64, string, bool) {
 	return tenantID, userID, true
 }
 
-func (h *DataSourceHandler) feishuWikiSource(c *gin.Context, tenantID uint64, userID string, req feishuWikiAppRequest) (*types.DataSource, bool) {
+func (h *DataSourceHandler) feishuWikiSource(
+	c *gin.Context, tenantID uint64, userID string, req feishuWikiAppRequest,
+) (*types.DataSource, bool) {
 	ctx := c.Request.Context()
 	if req.DataSourceID == "" {
 		if _, status, msg := h.getOwnedKnowledgeBase(ctx, tenantID, req.KnowledgeBaseID); status != http.StatusOK {
@@ -88,6 +92,7 @@ func (h *FeishuWikiOAuthHandler) app(c *gin.Context, tenantID uint64, userID str
 	return app, false, true
 }
 
+// Start begins browser or device consent for the current workspace member.
 func (h *FeishuWikiOAuthHandler) Start(c *gin.Context) {
 	tenantID, userID, ok := feishuWikiActor(c)
 	if !ok {
@@ -104,7 +109,8 @@ func (h *FeishuWikiOAuthHandler) Start(c *gin.Context) {
 			return
 		}
 		c.SetSameSite(http.SameSiteLaxMode)
-		c.SetCookie(feishuWikiVerifierCookie, verifier, int(userauth.BrowserOAuthTTL.Seconds()), userauth.CallbackPath, "", h.oauth.SecureBrowserCookie(), true)
+		c.SetCookie(feishuWikiVerifierCookie, verifier, int(userauth.BrowserOAuthTTL.Seconds()),
+			userauth.CallbackPath, "", h.oauth.SecureBrowserCookie(), true)
 		c.JSON(http.StatusOK, challenge)
 		return
 	}
@@ -116,6 +122,7 @@ func (h *FeishuWikiOAuthHandler) Start(c *gin.Context) {
 	c.JSON(http.StatusOK, challenge)
 }
 
+// Status returns the member's authorization state for the selected app.
 func (h *FeishuWikiOAuthHandler) Status(c *gin.Context) {
 	tenantID, userID, ok := feishuWikiActor(c)
 	if !ok {
@@ -140,6 +147,7 @@ func (h *FeishuWikiOAuthHandler) Status(c *gin.Context) {
 	}{status, browser})
 }
 
+// Callback completes browser consent using the verifier cookie.
 func (h *FeishuWikiOAuthHandler) Callback(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
@@ -157,6 +165,7 @@ func (h *FeishuWikiOAuthHandler) Callback(c *gin.Context) {
 	c.String(http.StatusOK, "已授权飞书账号。请关闭此窗口，返回数据源配置并测试连接。")
 }
 
+// Poll returns the progress of the current member's authorization attempt.
 func (h *FeishuWikiOAuthHandler) Poll(c *gin.Context) {
 	tenantID, userID, ok := feishuWikiActor(c)
 	if !ok {

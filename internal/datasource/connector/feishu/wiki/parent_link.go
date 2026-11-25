@@ -39,6 +39,7 @@ func parseWikiParentLink(link string) (string, string, error) {
 	return match[1], canonical.String(), nil
 }
 
+// ResolveParentResource validates one Wiki parent link and returns its resource.
 func (c *Connector) ResolveParentResource(
 	ctx context.Context, config *types.DataSourceConfig, link string,
 ) (types.Resource, error) {
@@ -49,6 +50,7 @@ func (c *Connector) ResolveParentResource(
 	return resources[0], nil
 }
 
+// ResolveParentResources validates the supplied Wiki parents as a non-overlapping sync scope.
 func (c *Connector) ResolveParentResources(
 	ctx context.Context, config *types.DataSourceConfig, links []string,
 ) ([]types.Resource, error) {
@@ -72,10 +74,14 @@ func wikiParentRowError(index, count int, err error) error {
 }
 
 func wikiParentCovered(index, covering int) error {
-	return &datasource.FeishuWikiScopeError{Message: fmt.Sprintf("第 %d 条飞书父文档链接已包含在第 %d 条链接的同步范围内，请移除重复项", index+1, covering+1)}
+	return &datasource.FeishuWikiScopeError{
+		Message: fmt.Sprintf("第 %d 条飞书父文档链接已包含在第 %d 条链接的同步范围内，请移除重复项", index+1, covering+1),
+	}
 }
 
-func (c *Connector) resolveParentResources(ctx context.Context, client *core.Client, links []string) ([]types.Resource, error) {
+func (c *Connector) resolveParentResources(
+	ctx context.Context, client *core.Client, links []string,
+) ([]types.Resource, error) {
 	parents, err := resolveParentNodes(ctx, client, links)
 	if err != nil {
 		return nil, err
@@ -85,10 +91,14 @@ func (c *Connector) resolveParentResources(ctx context.Context, client *core.Cli
 		node := parent.node
 		children, err := client.ListWikiNodes(ctx, node.SpaceID, node.NodeToken)
 		if err != nil {
-			return nil, wikiParentRowError(index, len(links), fmt.Errorf("cannot list children of the Feishu parent page with %s: %w", wikiParentIdentity(client), err))
+			return nil, wikiParentRowError(index, len(links),
+				fmt.Errorf("cannot list children of the Feishu parent page with %s: %w",
+					wikiParentIdentity(client), err))
 		}
 		if node.HasChild && len(children) == 0 {
-			return nil, wikiParentRowError(index, len(links), fmt.Errorf("the Feishu parent page has children but none are visible to %s", wikiParentIdentity(client)))
+			return nil, wikiParentRowError(index, len(links),
+				fmt.Errorf("the Feishu parent page has children but none are visible to %s",
+					wikiParentIdentity(client)))
 		}
 		resource := c.wikiNodeToResource(node.SpaceID, node)
 		resource.URL = parent.url
@@ -132,10 +142,12 @@ func resolveParentNodes(ctx context.Context, client *core.Client, links []string
 	for index, token := range tokens {
 		node, err := client.GetWikiNode(ctx, "", token)
 		if err != nil {
-			return nil, wikiParentRowError(index, len(links), fmt.Errorf("cannot read the Feishu parent page with %s: %w", wikiParentIdentity(client), err))
+			return nil, wikiParentRowError(index, len(links),
+				fmt.Errorf("cannot read the Feishu parent page with %s: %w", wikiParentIdentity(client), err))
 		}
 		if !wikiSpaceID.MatchString(node.SpaceID) || node.NodeToken != token {
-			return nil, wikiParentRowError(index, len(links), errors.New("Feishu did not return a valid Wiki parent node for this link"))
+			return nil, wikiParentRowError(index, len(links),
+				errors.New("the Feishu response did not contain a valid Wiki parent node for this link"))
 		}
 		parents[index].node = node
 		nodes[token] = node
@@ -148,7 +160,8 @@ func resolveParentNodes(ctx context.Context, client *core.Client, links []string
 		}
 		visited := map[string]bool{parent.node.NodeToken: true}
 		for token := parent.node.ParentNodeID; token != ""; {
-			if covering, exists := selected[token]; exists && parents[covering].node.SpaceID == spaceID && covering != index {
+			if covering, exists := selected[token]; exists && covering != index &&
+				parents[covering].node.SpaceID == spaceID {
 				return nil, wikiParentCovered(index, covering)
 			}
 			if visited[token] {
@@ -177,10 +190,15 @@ func resolveParentNodes(ctx context.Context, client *core.Client, links []string
 	for index, parent := range parents {
 		folder := types.NormalizeKnowledgeFolderPath(core.SanitizeFileName(parent.node.Title))
 		if folder == "" {
-			return nil, wikiParentRowError(index, len(links), &datasource.FeishuWikiScopeError{Message: "父文档名称不能作为目录名，请修改飞书标题"})
+			return nil, wikiParentRowError(index, len(links), &datasource.FeishuWikiScopeError{
+				Message: "父文档名称不能作为目录名，请修改飞书标题",
+			})
 		}
 		if previous, exists := folders[folder]; exists {
-			return nil, &datasource.FeishuWikiScopeError{Message: fmt.Sprintf("第 %d 条和第 %d 条飞书父文档对应同一个目录名 %q，请使用不同名称的父文档", previous+1, index+1, folder)}
+			return nil, &datasource.FeishuWikiScopeError{
+				Message: fmt.Sprintf("第 %d 条和第 %d 条飞书父文档对应同一个目录名 %q，请使用不同名称的父文档",
+					previous+1, index+1, folder),
+			}
 		}
 		folders[folder] = index
 	}

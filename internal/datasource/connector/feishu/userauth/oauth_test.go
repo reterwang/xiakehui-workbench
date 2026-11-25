@@ -26,7 +26,10 @@ func (transport testTransport) RoundTrip(request *http.Request) (*http.Response,
 }
 
 func oauthJSONResponse(status int, raw string) (*http.Response, error) {
-	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(raw)), Header: http.Header{"Content-Type": {"application/json"}}}, nil
+	return &http.Response{
+		StatusCode: status, Body: io.NopCloser(strings.NewReader(raw)),
+		Header: http.Header{"Content-Type": {"application/json"}},
+	}, nil
 }
 
 func newTestOAuth(t *testing.T) *Service {
@@ -39,9 +42,13 @@ func newTestOAuth(t *testing.T) *Service {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&types.User{}, &types.TenantMember{}, &grant{}))
 	for _, userID := range []string{"alice", "bob"} {
-		require.NoError(t, db.Omit("Preferences").Create(&types.User{ID: userID, Username: userID, Email: userID + "@example.com", IsActive: true}).Error)
+		user := types.User{ID: userID, Username: userID, Email: userID + "@example.com", IsActive: true}
+		require.NoError(t, db.Omit("Preferences").Create(&user).Error)
 		for _, tenantID := range []uint64{7, 8} {
-			require.NoError(t, db.Create(&types.TenantMember{UserID: userID, TenantID: tenantID, Role: types.TenantRoleAdmin, Status: types.TenantMemberStatusActive}).Error)
+			member := types.TenantMember{
+				UserID: userID, TenantID: tenantID, Role: types.TenantRoleAdmin, Status: types.TenantMemberStatusActive,
+			}
+			require.NoError(t, db.Create(&member).Error)
 		}
 	}
 	return NewService(db)
@@ -67,7 +74,10 @@ func TestFeishuWikiDeviceAuthorizationBindsConsentToWorkspaceUserAndApp(t *testi
 			require.NoError(t, request.ParseForm())
 			require.Equal(t, testApp.ID, request.Form.Get("client_id"))
 			require.Equal(t, scopes, request.Form.Get("scope"))
-			return oauthJSONResponse(http.StatusOK, `{"device_code":"fixture-device","user_code":"AB-CD","verification_uri":"https://accounts.feishu.cn/device","verification_uri_complete":"https://accounts.feishu.cn/device?user_code=AB-CD","expires_in":600,"interval":5}`)
+			return oauthJSONResponse(http.StatusOK, `{"device_code":"fixture-device","user_code":"AB-CD",`+
+				`"verification_uri":"https://accounts.feishu.cn/device",`+
+				`"verification_uri_complete":"https://accounts.feishu.cn/device?user_code=AB-CD",`+
+				`"expires_in":600,"interval":5}`)
 		case tokenURL:
 			tokenCalls++
 			require.Equal(t, http.MethodPost, request.Method)
@@ -79,12 +89,17 @@ func TestFeishuWikiDeviceAuthorizationBindsConsentToWorkspaceUserAndApp(t *testi
 			if providerState != "" {
 				return oauthJSONResponse(http.StatusBadRequest, `{"error":"`+providerState+`"}`)
 			}
-			tokens, err := json.Marshal(oauthTokens{AccessToken: "test-access", RefreshToken: "test-refresh", ExpiresIn: 7200, RefreshExpiresIn: 604800, Scope: scopes})
+			tokens, err := json.Marshal(oauthTokens{
+				AccessToken: "test-access", RefreshToken: "test-refresh",
+				ExpiresIn: 7200, RefreshExpiresIn: 604800, Scope: scopes,
+			})
 			require.NoError(t, err)
 			return oauthJSONResponse(http.StatusOK, string(tokens))
 		case profileURL:
 			require.Equal(t, "Bearer test-access", request.Header.Get("Authorization"))
-			profile, err := json.Marshal(map[string]any{"data": map[string]string{"name": "Alice", "open_id": openID, "tenant_key": company}})
+			profile, err := json.Marshal(map[string]any{
+				"data": map[string]string{"name": "Alice", "open_id": openID, "tenant_key": company},
+			})
 			require.NoError(t, err)
 			return oauthJSONResponse(http.StatusOK, string(profile))
 		default:
@@ -128,7 +143,12 @@ func TestFeishuWikiDeviceAuthorizationBindsConsentToWorkspaceUserAndApp(t *testi
 		tenant uint64
 		user   string
 		app    App
-	}{{7, "bob", testApp}, {8, "alice", testApp}, {7, "alice", App{ID: "cli_other", Secret: testApp.Secret}}, {7, "alice", App{ID: testApp.ID, Secret: "different"}}} {
+	}{
+		{7, "bob", testApp},
+		{8, "alice", testApp},
+		{7, "alice", App{ID: "cli_other", Secret: testApp.Secret}},
+		{7, "alice", App{ID: testApp.ID, Secret: "different"}},
+	} {
 		_, _, err := service.AccessToken(ctx, other.tenant, other.user, other.app, "")
 		require.ErrorIs(t, err, datasource.ErrFeishuUserReauthorization)
 	}
@@ -147,15 +167,24 @@ func TestFeishuWikiDeviceAuthorizationBindsConsentToWorkspaceUserAndApp(t *testi
 func TestFeishuWikiOAuthRefreshRotatesOnceAndRevocationStopsAccess(t *testing.T) {
 	ctx := context.Background()
 	service := newTestOAuth(t)
-	first := oauthTokens{AccessToken: "first-access", RefreshToken: "first-refresh", ExpiresIn: 1, RefreshExpiresIn: 604800, Scope: scopes}
-	require.NoError(t, service.saveGrant(ctx, grant{TenantID: 7, UserID: "alice", ClientID: testApp.ID, ClientFingerprint: testApp.fingerprint(), TenantKey: "test-company", OpenID: "ou-alice"}, first))
+	first := oauthTokens{
+		AccessToken: "first-access", RefreshToken: "first-refresh",
+		ExpiresIn: 1, RefreshExpiresIn: 604800, Scope: scopes,
+	}
+	require.NoError(t, service.saveGrant(ctx, grant{
+		TenantID: 7, UserID: "alice", ClientID: testApp.ID, ClientFingerprint: testApp.fingerprint(),
+		TenantKey: "test-company", OpenID: "ou-alice",
+	}, first))
 	var refreshes atomic.Int32
 	service.client.Transport = testTransport(func(request *http.Request) (*http.Response, error) {
 		if err := request.ParseForm(); err != nil {
 			return nil, err
 		}
 		if refreshes.Add(1) == 1 && request.Form.Get("refresh_token") == "first-refresh" {
-			encoded, _ := json.Marshal(oauthTokens{AccessToken: "second-access", RefreshToken: "second-refresh", ExpiresIn: 7200, RefreshExpiresIn: 604800, Scope: scopes})
+			encoded, _ := json.Marshal(oauthTokens{
+				AccessToken: "second-access", RefreshToken: "second-refresh",
+				ExpiresIn: 7200, RefreshExpiresIn: 604800, Scope: scopes,
+			})
 			return oauthJSONResponse(http.StatusOK, string(encoded))
 		}
 		return oauthJSONResponse(http.StatusBadRequest, `{"code":20064}`)

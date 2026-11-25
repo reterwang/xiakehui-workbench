@@ -25,22 +25,26 @@ import (
 )
 
 const (
-	deviceURL         = "https://accounts.feishu.cn/oauth/v1/device_authorization"
-	tokenURL          = "https://accounts.feishu.cn/oauth/v3/token"
-	profileURL        = "https://open.feishu.cn/open-apis/authen/v1/user_info"
-	scopes            = "offline_access wiki:node:read wiki:node:retrieve docs:permission.member:auth docs:document:export docs:document.content:read docx:document:readonly docs:document.media:download board:whiteboard:node:read drive:file:download"
+	deviceURL  = "https://accounts.feishu.cn/oauth/v1/device_authorization"
+	tokenURL   = "https://accounts.feishu.cn/oauth/v3/token"
+	profileURL = "https://open.feishu.cn/open-apis/authen/v1/user_info"
+	scopes     = "offline_access wiki:node:read wiki:node:retrieve docs:permission.member:auth " +
+		"docs:document:export docs:document.content:read docx:document:readonly docs:document.media:download " +
+		"board:whiteboard:node:read drive:file:download"
 	maxPending        = 512
 	maxDeviceLifetime = 15 * time.Minute
 )
 
 var appIDPattern = regexp.MustCompile(`^cli_[A-Za-z0-9_-]{3,100}$`)
 
+// App holds the app identity used for device or browser authorization.
 type App struct {
 	ID      string
 	Secret  string
 	browser bool
 }
 
+// AppFromCredentials parses and validates the data source's device authorization app.
 func AppFromCredentials(credentials map[string]interface{}) (App, error) {
 	id, _ := credentials["app_id"].(string)
 	secret, _ := credentials["app_secret"].(string)
@@ -52,7 +56,8 @@ func AppFromCredentials(credentials map[string]interface{}) (App, error) {
 }
 
 func (app App) valid() bool {
-	return appIDPattern.MatchString(app.ID) && len(app.Secret) > 0 && len(app.Secret) <= 512 && !strings.HasPrefix(app.Secret, utils.EncPrefix)
+	return appIDPattern.MatchString(app.ID) && len(app.Secret) > 0 && len(app.Secret) <= 512 &&
+		!strings.HasPrefix(app.Secret, utils.EncPrefix)
 }
 
 func (app App) fingerprint() string {
@@ -77,6 +82,7 @@ type deviceAttempt struct {
 	result     PollResult
 }
 
+// Service manages pending authorizations and stored user grants per workspace and app.
 type Service struct {
 	db          *gorm.DB
 	client      *http.Client
@@ -86,6 +92,7 @@ type Service struct {
 	browser     browserOAuthConfig
 }
 
+// NewService constructs a grant service backed by the workspace database.
 func NewService(db *gorm.DB) *Service {
 	return &Service{db: db, pending: make(map[attemptOwner]*deviceAttempt), client: &http.Client{
 		Timeout:       12 * time.Second,
@@ -93,10 +100,12 @@ func NewService(db *gorm.DB) *Service {
 	}}
 }
 
+// Enabled reports whether the service can store encrypted user grants.
 func (s *Service) Enabled() bool {
 	return s != nil && s.db != nil && utils.GetAESKey() != nil
 }
 
+// DeviceChallenge contains the information needed to start device consent.
 type DeviceChallenge struct {
 	Attempt         string `json:"attempt"`
 	VerificationURL string `json:"verification_url"`
@@ -105,6 +114,7 @@ type DeviceChallenge struct {
 	PollAfter       int64  `json:"poll_after"`
 }
 
+// PollResult reports the current attempt state and when to poll again.
 type PollResult struct {
 	State       string `json:"state"`
 	AccountName string `json:"account_name,omitempty"`
@@ -126,6 +136,7 @@ type oauthTokens struct {
 	Scope            string `json:"scope"`
 }
 
+// Start requests device consent for the active workspace member.
 func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app App) (DeviceChallenge, error) {
 	if !s.Enabled() || !app.valid() {
 		return DeviceChallenge{}, datasource.ErrFeishuOAuthUnavailable
@@ -155,7 +166,8 @@ func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app
 		ExpiresIn   int64  `json:"expires_in"`
 		Interval    int64  `json:"interval"`
 	}
-	status, err := s.request(ctx, http.MethodPost, deviceURL, url.Values{"client_id": {app.ID}, "scope": {scopes}}, app, "", &response)
+	params := url.Values{"client_id": {app.ID}, "scope": {scopes}}
+	status, err := s.request(ctx, http.MethodPost, deviceURL, params, app, "", &response)
 	if err != nil {
 		return DeviceChallenge{}, errors.New("飞书授权服务暂时不可用，请重试")
 	}
@@ -167,7 +179,8 @@ func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app
 		verificationURL = response.URI
 	}
 	if response.DeviceCode == "" || response.UserCode == "" || !trustedVerificationURL(verificationURL) ||
-		response.ExpiresIn < 1 || response.ExpiresIn > int64(maxDeviceLifetime.Seconds()) || response.Interval > response.ExpiresIn {
+		response.ExpiresIn < 1 || response.ExpiresIn > int64(maxDeviceLifetime.Seconds()) ||
+		response.Interval > response.ExpiresIn {
 		return DeviceChallenge{}, errors.New("飞书未返回有效的设备授权请求，请联系应用管理员")
 	}
 	if response.Interval < 1 {
@@ -207,6 +220,7 @@ func (s *Service) reserveAttempt(owner attemptOwner, attempt *deviceAttempt) (fu
 	}, nil
 }
 
+// Poll advances or reads the member's matching authorization attempt.
 func (s *Service) Poll(ctx context.Context, tenantID uint64, userID, id string) PollResult {
 	expired := PollResult{State: "expired"}
 	if !s.Enabled() || id == "" {
@@ -236,7 +250,9 @@ func (s *Service) Poll(ctx context.Context, tenantID uint64, userID, id string) 
 	if err := s.checkMember(ctx, tenantID, userID); err != nil {
 		return attempt.finish("failed", "", "无法验证当前工作空间的授权身份")
 	}
-	params := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}, "device_code": {attempt.deviceCode}}
+	params := url.Values{
+		"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}, "device_code": {attempt.deviceCode},
+	}
 	tokens, status, err := s.exchange(ctx, attempt.app, params)
 	switch {
 	case err != nil || status == http.StatusTooManyRequests || status >= 500:
@@ -275,7 +291,9 @@ func (a *deviceAttempt) finish(state, account, message string) PollResult {
 	return a.result
 }
 
-func (s *Service) complete(ctx context.Context, owner attemptOwner, attempt *deviceAttempt, tokens oauthTokens) (string, error) {
+func (s *Service) complete(
+	ctx context.Context, owner attemptOwner, attempt *deviceAttempt, tokens oauthTokens,
+) (string, error) {
 	var profile struct {
 		Code int `json:"code"`
 		Data struct {
@@ -285,7 +303,8 @@ func (s *Service) complete(ctx context.Context, owner attemptOwner, attempt *dev
 		} `json:"data"`
 	}
 	status, err := s.request(ctx, http.MethodGet, profileURL, nil, App{}, tokens.AccessToken, &profile)
-	if err != nil || status != http.StatusOK || profile.Code != 0 || profile.Data.OpenID == "" || profile.Data.TenantKey == "" || profile.Data.Name == "" {
+	if err != nil || status != http.StatusOK || profile.Code != 0 ||
+		profile.Data.OpenID == "" || profile.Data.TenantKey == "" || profile.Data.Name == "" {
 		return "", errors.New("无法读取飞书授权账号信息，请重新授权")
 	}
 	if attempt.app.browser && profile.Data.TenantKey != s.browser.tenantKey {
@@ -297,7 +316,8 @@ func (s *Service) complete(ctx context.Context, owner attemptOwner, attempt *dev
 		return "", errors.New("本次飞书授权已失效，请重新扫码")
 	}
 	err = s.saveGrant(ctx, grant{
-		TenantID: owner.TenantID, UserID: owner.UserID, ClientID: attempt.app.ID, ClientFingerprint: attempt.app.fingerprint(),
+		TenantID: owner.TenantID, UserID: owner.UserID,
+		ClientID: attempt.app.ID, ClientFingerprint: attempt.app.fingerprint(),
 		TenantKey: profile.Data.TenantKey, OpenID: profile.Data.OpenID, AccountName: profile.Data.Name,
 	}, tokens)
 	return profile.Data.Name, err
@@ -324,7 +344,8 @@ func (s *Service) exchange(ctx context.Context, app App, params url.Values) (oau
 		if err != nil {
 			return tokens, 0, err
 		}
-		status, err := s.requestBody(ctx, http.MethodPost, tokenURL, bytes.NewReader(payload), "application/json", App{}, "", &tokens)
+		status, err := s.requestBody(ctx, http.MethodPost, tokenURL, bytes.NewReader(payload),
+			"application/json", App{}, "", &tokens)
 		return tokens, status, err
 	}
 	status, err := s.request(ctx, http.MethodPost, tokenURL, params, App{}, "", &tokens)
@@ -333,7 +354,8 @@ func (s *Service) exchange(ctx context.Context, app App, params url.Values) (oau
 
 func validateTokens(tokens oauthTokens, refreshing bool) error {
 	if tokens.AccessToken == "" || tokens.RefreshToken == "" || tokens.ExpiresIn <= 0 || tokens.RefreshExpiresIn <= 0 ||
-		tokens.ExpiresIn > int64((24*time.Hour).Seconds()) || tokens.RefreshExpiresIn > int64((365*24*time.Hour).Seconds()) {
+		tokens.ExpiresIn > int64((24*time.Hour).Seconds()) ||
+		tokens.RefreshExpiresIn > int64((365*24*time.Hour).Seconds()) {
 		return errors.New("飞书未返回可续期授权，请确认已授权 offline_access")
 	}
 	if refreshing && tokens.Scope == "" {
@@ -351,14 +373,20 @@ func validateTokens(tokens oauthTokens, refreshing bool) error {
 	return nil
 }
 
-func (s *Service) request(ctx context.Context, method, endpoint string, params url.Values, basic App, bearer string, dest any) (int, error) {
+func (s *Service) request(
+	ctx context.Context, method, endpoint string, params url.Values, basic App, bearer string, dest any,
+) (int, error) {
 	if params != nil {
-		return s.requestBody(ctx, method, endpoint, strings.NewReader(params.Encode()), "application/x-www-form-urlencoded", basic, bearer, dest)
+		return s.requestBody(ctx, method, endpoint, strings.NewReader(params.Encode()),
+			"application/x-www-form-urlencoded", basic, bearer, dest)
 	}
 	return s.requestBody(ctx, method, endpoint, nil, "", basic, bearer, dest)
 }
 
-func (s *Service) requestBody(ctx context.Context, method, endpoint string, body io.Reader, contentType string, basic App, bearer string, dest any) (int, error) {
+func (s *Service) requestBody(
+	ctx context.Context, method, endpoint string, body io.Reader,
+	contentType string, basic App, bearer string, dest any,
+) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return 0, err
@@ -376,6 +404,6 @@ func (s *Service) requestBody(ctx context.Context, method, endpoint string, body
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	return response.StatusCode, json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(dest)
 }

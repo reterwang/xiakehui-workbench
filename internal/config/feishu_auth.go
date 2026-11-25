@@ -52,8 +52,10 @@ func validateFeishuAuth(c *Config) error {
 		return fmt.Errorf("feishu_auth requires client_id, client_secret and tenant_key")
 	}
 	u, err := url.Parse(f.RedirectURI)
-	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(f.RedirectURI, "?#") || u.RawPath != "" || u.Path != "/api/v1/auth/feishu/callback" || (u.Scheme != "https" && !f.LocalHTTPCallback()) {
-		return fmt.Errorf("feishu_auth.redirect_uri requires HTTPS (HTTP is allowed only for localhost/loopback) and /api/v1/auth/feishu/callback without credentials, query or fragment")
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(f.RedirectURI, "?#") ||
+		u.RawPath != "" || u.Path != "/api/v1/auth/feishu/callback" || (u.Scheme != "https" && !f.LocalHTTPCallback()) {
+		return fmt.Errorf("feishu_auth.redirect_uri requires HTTPS (HTTP is allowed only for localhost/loopback) " +
+			"and /api/v1/auth/feishu/callback without credentials, query or fragment")
 	}
 	if port := u.Port(); port != "" {
 		value, err := strconv.Atoi(port)

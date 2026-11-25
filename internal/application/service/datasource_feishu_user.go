@@ -15,7 +15,9 @@ import (
 const feishuWikiParentURL = types.FeishuWikiParentURLSetting
 
 type feishuWikiUserTokens interface {
-	AccessToken(ctx context.Context, tenantID uint64, userID string, app userauth.App, rejected string) (string, time.Time, error)
+	AccessToken(
+		ctx context.Context, tenantID uint64, userID string, app userauth.App, rejected string,
+	) (string, time.Time, error)
 }
 
 func (s *DataSourceService) feishuWikiApp(credentials map[string]interface{}) (userauth.App, error) {
@@ -38,7 +40,9 @@ func feishuWikiWebUser(ctx context.Context, tenantID uint64) (string, error) {
 	return userID, nil
 }
 
-func (s *DataSourceService) feishuUserContext(ctx context.Context, tenantID uint64, userID string, config *types.DataSourceConfig) context.Context {
+func (s *DataSourceService) feishuUserContext(
+	ctx context.Context, tenantID uint64, userID string, config *types.DataSourceConfig,
+) context.Context {
 	return core.WithUserTokenProvider(ctx, func(ctx context.Context, rejected string) (string, time.Time, error) {
 		if userID == "" || config == nil {
 			return "", time.Time{}, datasource.ErrFeishuUserReauthorization
@@ -54,14 +58,18 @@ func (s *DataSourceService) feishuUserContext(ctx context.Context, tenantID uint
 	})
 }
 
-func (s *DataSourceService) dataSourceContext(ctx context.Context, ds *types.DataSource, config *types.DataSourceConfig) context.Context {
+func (s *DataSourceService) dataSourceContext(
+	ctx context.Context, ds *types.DataSource, config *types.DataSourceConfig,
+) context.Context {
 	if ds.Type == types.ConnectorTypeFeishu {
 		return s.feishuUserContext(ctx, ds.TenantID, ds.FeishuUserID, config)
 	}
 	return ctx
 }
 
-func (s *DataSourceService) prepareFeishuUserSource(ctx context.Context, ds, existing *types.DataSource, cfg, oldCfg *types.DataSourceConfig) error {
+func (s *DataSourceService) prepareFeishuUserSource(
+	ctx context.Context, ds, existing *types.DataSource, cfg, oldCfg *types.DataSourceConfig,
+) error {
 	if existing != nil {
 		ds.FeishuUserID = existing.FeishuUserID
 	}
@@ -119,7 +127,8 @@ func (s *DataSourceService) prepareFeishuUserSource(ctx context.Context, ds, exi
 }
 
 func feishuAuthorizationRequired(ds *types.DataSource) bool {
-	return ds.Type == types.ConnectorTypeFeishu && (ds.FeishuUserID == "" || ds.ErrorMessage == datasource.ErrFeishuUserReauthorization.Error())
+	return ds.Type == types.ConnectorTypeFeishu &&
+		(ds.FeishuUserID == "" || ds.ErrorMessage == datasource.ErrFeishuUserReauthorization.Error())
 }
 
 func (s *DataSourceService) pauseFeishuAuthorization(ds *types.DataSource) {

@@ -31,8 +31,10 @@ func NewConnector(region core.Region) *Connector {
 
 // Feishu supports resumable streaming sync; the service prefers FetchStream over
 // FetchAll/FetchIncremental when a connector implements StreamingConnector.
-var _ datasource.StreamingConnector = (*Connector)(nil)
-var _ datasource.FullStreamingConnector = (*Connector)(nil)
+var (
+	_ datasource.StreamingConnector     = (*Connector)(nil)
+	_ datasource.FullStreamingConnector = (*Connector)(nil)
+)
 
 // Type returns the connector type identifier.
 func (c *Connector) Type() string {
@@ -261,7 +263,9 @@ func (c *Connector) FetchFullStream(
 	return core.FetchFullStreamEngine(ctx, client, config, cursor, h, ops)
 }
 
-func (c *Connector) syncClient(ctx context.Context, config *types.DataSourceConfig, resourceIDs []string) (*core.Client, *wikiOps, error) {
+func (c *Connector) syncClient(
+	ctx context.Context, config *types.DataSourceConfig, resourceIDs []string,
+) (*core.Client, *wikiOps, error) {
 	client, mode, err := c.client(ctx, config)
 	if err != nil {
 		return nil, nil, err

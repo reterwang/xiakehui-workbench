@@ -102,7 +102,9 @@ type testFeishuWikiTokens struct {
 	app      userauth.App
 }
 
-func (tokens *testFeishuWikiTokens) AccessToken(_ context.Context, tenantID uint64, userID string, app userauth.App, _ string) (string, time.Time, error) {
+func (tokens *testFeishuWikiTokens) AccessToken(
+	_ context.Context, tenantID uint64, userID string, app userauth.App, _ string,
+) (string, time.Time, error) {
 	tokens.tenantID = tenantID
 	tokens.userID = userID
 	tokens.app = app

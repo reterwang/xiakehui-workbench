@@ -18,10 +18,14 @@ import (
 
 type stubDataSourceService struct {
 	interfaces.DataSourceService
-	getSyncLogs         func(ctx context.Context, dsID string, limit int, offset int) ([]*types.SyncLog, error)
-	getDataSource       func(ctx context.Context, id string) (*types.DataSource, error)
-	validateWikiParent  func(link string, source *types.DataSource, credentials map[string]interface{}) (types.Resource, error)
-	validateWikiParents func(links []string, source *types.DataSource, credentials map[string]interface{}) ([]types.Resource, error)
+	getSyncLogs        func(ctx context.Context, dsID string, limit int, offset int) ([]*types.SyncLog, error)
+	getDataSource      func(ctx context.Context, id string) (*types.DataSource, error)
+	validateWikiParent func(
+		link string, source *types.DataSource, credentials map[string]interface{},
+	) (types.Resource, error)
+	validateWikiParents func(
+		links []string, source *types.DataSource, credentials map[string]interface{},
+	) ([]types.Resource, error)
 }
 
 func (s *stubDataSourceService) GetSyncLogs(ctx context.Context, dsID string, limit int, offset int) ([]*types.SyncLog, error) {
@@ -38,16 +42,16 @@ func (s *stubDataSourceService) GetDataSource(ctx context.Context, id string) (*
 	return nil, nil
 }
 
-func (stub *stubDataSourceService) ValidateFeishuWikiParent(
+func (s *stubDataSourceService) ValidateFeishuWikiParent(
 	_ context.Context, link string, source *types.DataSource, credentials map[string]interface{},
 ) (types.Resource, error) {
-	return stub.validateWikiParent(link, source, credentials)
+	return s.validateWikiParent(link, source, credentials)
 }
 
-func (stub *stubDataSourceService) ValidateFeishuWikiParents(
+func (s *stubDataSourceService) ValidateFeishuWikiParents(
 	_ context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
 ) ([]types.Resource, error) {
-	return stub.validateWikiParents(links, source, credentials)
+	return s.validateWikiParents(links, source, credentials)
 }
 
 type stubKBServiceForDS struct {
@@ -88,9 +92,11 @@ func TestValidateFeishuWikiParentChecksSavedSourceOwnership(t *testing.T) {
 		{"owned source", 7, `,"data_source_id":"wiki-source"`, http.StatusOK},
 		{"other tenant", 8, `,"data_source_id":"wiki-source"`, http.StatusForbidden},
 		{"anonymous", 0, `,"data_source_id":"wiki-source"`, http.StatusUnauthorized},
-		{"new credentials", 7, `,"knowledge_base_id":"private-kb","credentials":{"app_id":"cli_example"}`, http.StatusOK},
+		{"new credentials", 7,
+			`,"knowledge_base_id":"private-kb","credentials":{"app_id":"cli_example"}`, http.StatusOK},
 		{"no scope", 7, "", http.StatusBadRequest},
-		{"replacement credentials", 7, `,"data_source_id":"wiki-source","credentials":{"app_id":"cli_example"}`, http.StatusOK},
+		{"replacement credentials", 7,
+			`,"data_source_id":"wiki-source","credentials":{"app_id":"cli_example"}`, http.StatusOK},
 		{"different configurator", 7, `,"data_source_id":"another-source"`, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,13 +104,17 @@ func TestValidateFeishuWikiParentChecksSavedSourceOwnership(t *testing.T) {
 			handler := &DataSourceHandler{
 				service: &stubDataSourceService{
 					getDataSource: func(_ context.Context, id string) (*types.DataSource, error) {
-						source := &types.DataSource{ID: id, TenantID: 7, KnowledgeBaseID: "private-kb", Type: types.ConnectorTypeFeishu}
+						source := &types.DataSource{
+							ID: id, TenantID: 7, KnowledgeBaseID: "private-kb", Type: types.ConnectorTypeFeishu,
+						}
 						if id == "another-source" {
 							source.FeishuUserID = "another-user"
 						}
 						return source, nil
 					},
-					validateWikiParent: func(link string, source *types.DataSource, credentials map[string]interface{}) (types.Resource, error) {
+					validateWikiParent: func(
+						link string, source *types.DataSource, credentials map[string]interface{},
+					) (types.Resource, error) {
 						checked = true
 						if link != parentURL || (source == nil && len(credentials) == 0) {
 							t.Errorf("expected parent URL and saved or replacement credentials")
@@ -112,9 +122,11 @@ func TestValidateFeishuWikiParentChecksSavedSourceOwnership(t *testing.T) {
 						return types.Resource{ExternalID: "12345:parent-node", Name: "PRD", URL: link}, nil
 					},
 				},
-				kbService: &stubKBServiceForDS{getByID: func(_ context.Context, id string) (*types.KnowledgeBase, error) {
-					return &types.KnowledgeBase{ID: id, TenantID: 7}, nil
-				}},
+				kbService: &stubKBServiceForDS{
+					getByID: func(_ context.Context, id string) (*types.KnowledgeBase, error) {
+						return &types.KnowledgeBase{ID: id, TenantID: 7}, nil
+					},
+				},
 			}
 			router := newDataSourceTestRouter(handler)
 			request := httptest.NewRequest(http.MethodPost, "/datasource/validate-feishu-wiki-parent",
@@ -124,16 +136,18 @@ func TestValidateFeishuWikiParentChecksSavedSourceOwnership(t *testing.T) {
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, request)
 			if response.Code != tc.wantStatus || checked != (tc.wantStatus == http.StatusOK) {
-				t.Errorf("status = %d, called validator = %t, want status %d: %s", response.Code, checked, tc.wantStatus, response.Body)
+				t.Errorf("status = %d, called validator = %t, want status %d: %s",
+					response.Code, checked, tc.wantStatus, response.Body)
 			}
 		})
 	}
 }
 
 func TestValidateFeishuWikiParentReportsPermissionWithoutUpstreamDetails(t *testing.T) {
-	handler := &DataSourceHandler{kbService: &stubKBServiceForDS{getByID: func(_ context.Context, id string) (*types.KnowledgeBase, error) {
+	kbService := &stubKBServiceForDS{getByID: func(_ context.Context, id string) (*types.KnowledgeBase, error) {
 		return &types.KnowledgeBase{ID: id, TenantID: 7}, nil
-	}}, service: &stubDataSourceService{
+	}}
+	handler := &DataSourceHandler{kbService: kbService, service: &stubDataSourceService{
 		validateWikiParent: func(string, *types.DataSource, map[string]interface{}) (types.Resource, error) {
 			return types.Resource{}, fmt.Errorf("get wiki node: %w", &core.APIError{
 				Code: core.WikiNodeReadDeniedCode, Message: `status=400 body={"log_id":"upstream-details"}`,
@@ -141,7 +155,8 @@ func TestValidateFeishuWikiParentReportsPermissionWithoutUpstreamDetails(t *test
 		},
 	}}
 	request := httptest.NewRequest(http.MethodPost, "/datasource/validate-feishu-wiki-parent", strings.NewReader(
-		`{"parent_url":"https://example.feishu.cn/wiki/parent-node","knowledge_base_id":"private-kb","credentials":{"app_id":"cli_example"}}`,
+		`{"parent_url":"https://example.feishu.cn/wiki/parent-node",`+
+			`"knowledge_base_id":"private-kb","credentials":{"app_id":"cli_example"}}`,
 	))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -164,10 +179,13 @@ func withFeishuWikiWebContext(req *http.Request, tenantID uint64) *http.Request 
 
 func TestValidateFeishuWikiParentAcceptsBatchWithOneCredentialSet(t *testing.T) {
 	called := 0
-	router := newDataSourceTestRouter(&DataSourceHandler{kbService: &stubKBServiceForDS{getByID: func(_ context.Context, id string) (*types.KnowledgeBase, error) {
+	kbService := &stubKBServiceForDS{getByID: func(_ context.Context, id string) (*types.KnowledgeBase, error) {
 		return &types.KnowledgeBase{ID: id, TenantID: 7}, nil
-	}}, service: &stubDataSourceService{
-		validateWikiParents: func(links []string, source *types.DataSource, credentials map[string]interface{}) ([]types.Resource, error) {
+	}}
+	router := newDataSourceTestRouter(&DataSourceHandler{kbService: kbService, service: &stubDataSourceService{
+		validateWikiParents: func(
+			links []string, source *types.DataSource, credentials map[string]interface{},
+		) ([]types.Resource, error) {
 			called++
 			if len(links) != 2 || source != nil || credentials["app_id"] != "example" {
 				t.Fatalf("expected two links and a single credential set")
@@ -183,13 +201,18 @@ func TestValidateFeishuWikiParentAcceptsBatchWithOneCredentialSet(t *testing.T) 
 		status  int
 		code    string
 	}{
-		{`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/second"]`, http.StatusOK, ""},
-		{`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/first"]`, http.StatusBadRequest, "feishu_wiki_scope_conflict"},
-		{`"parent_url":"https://example.feishu.cn/wiki/first","parent_urls":["https://example.feishu.cn/wiki/second"]`, http.StatusBadRequest, ""},
+		{`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/second"]`,
+			http.StatusOK, ""},
+		{`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/first"]`,
+			http.StatusBadRequest, "feishu_wiki_scope_conflict"},
+		{`"parent_url":"https://example.feishu.cn/wiki/first","parent_urls":["https://example.feishu.cn/wiki/second"]`,
+			http.StatusBadRequest, ""},
 		{`"parent_urls":[]`, http.StatusBadRequest, ""},
 	} {
 		payload := `{"knowledge_base_id":"private-kb","credentials":{"app_id":"example"},` + tc.payload + `}`
-		request := withFeishuWikiWebContext(httptest.NewRequest(http.MethodPost, "/datasource/validate-feishu-wiki-parent", strings.NewReader(payload)), 7)
+		request := httptest.NewRequest(http.MethodPost, "/datasource/validate-feishu-wiki-parent",
+			strings.NewReader(payload))
+		request = withFeishuWikiWebContext(request, 7)
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
@@ -198,11 +221,13 @@ func TestValidateFeishuWikiParentAcceptsBatchWithOneCredentialSet(t *testing.T) 
 		}
 		if tc.status == http.StatusOK {
 			var result struct{ Data []types.Resource }
-			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || len(result.Data) != 2 || result.Data[1].ExternalID != "12345:second" {
+			err := json.Unmarshal(response.Body.Bytes(), &result)
+			if err != nil || len(result.Data) != 2 || result.Data[1].ExternalID != "12345:second" {
 				t.Fatalf("expected a resource list: %s", response.Body)
 			}
 		}
-		if tc.code != "" && (!strings.Contains(response.Body.String(), tc.code) || !strings.Contains(response.Body.String(), "已包含")) {
+		body := response.Body.String()
+		if tc.code != "" && (!strings.Contains(body, tc.code) || !strings.Contains(body, "已包含")) {
 			t.Fatalf("expected scope conflict details: %s", response.Body)
 		}
 	}

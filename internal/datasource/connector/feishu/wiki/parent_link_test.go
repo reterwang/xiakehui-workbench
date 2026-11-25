@@ -33,7 +33,9 @@ func TestParseWikiParentLink(t *testing.T) {
 	}
 }
 
-func newParentWikiServer(t *testing.T, parentStatus, parentCode, childrenCode int, hasChildren, showChildren bool) *core.Config {
+func newParentWikiServer(
+	t *testing.T, parentStatus, parentCode, childrenCode int, hasChildren, showChildren bool,
+) *core.Config {
 	t.Helper()
 	parent := fileNode("parent-node", "PRD")
 	parent.SpaceID, parent.ParentNodeID, parent.HasChild = "12345", "outside-parent", hasChildren
@@ -77,7 +79,8 @@ func newParentWikiServer(t *testing.T, parentStatus, parentCode, childrenCode in
 		})
 	})
 	for _, node := range []core.WikiNode{rootChild, grandchild} {
-		mux.HandleFunc("/open-apis/drive/v1/files/"+node.ObjToken+"/download", func(w http.ResponseWriter, _ *http.Request) {
+		downloadPath := "/open-apis/drive/v1/files/" + node.ObjToken + "/download"
+		mux.HandleFunc(downloadPath, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("document"))
 		})
 	}
@@ -102,14 +105,17 @@ func TestResolveParentResourceChecksNodeAndChildAccess(t *testing.T) {
 		{name: "readable_parent", hasChildren: true, showChildren: true},
 		{name: "empty_parent"},
 		{name: "parent_denied", parentCode: 131006, errorText: "cannot read the Feishu parent page"},
-		{name: "parent_denied_http_400", parentStatus: http.StatusBadRequest, parentCode: 131006, errorText: "cannot read the Feishu parent page"},
+		{name: "parent_denied_http_400", parentStatus: http.StatusBadRequest, parentCode: 131006,
+			errorText: "cannot read the Feishu parent page"},
 		{name: "list_denied", hasChildren: true, childrenCode: 131006, errorText: "cannot list children"},
 		{name: "children_hidden", hasChildren: true, errorText: "none are visible"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := newParentWikiServer(t, tc.parentStatus, tc.parentCode, tc.childrenCode, tc.hasChildren, tc.showChildren)
+			server := newParentWikiServer(t, tc.parentStatus, tc.parentCode, tc.childrenCode,
+				tc.hasChildren, tc.showChildren)
 			connector := NewConnector(core.RegionLark)
-			resource, err := connector.ResolveParentResource(context.Background(), makeConfig(server, nil), wikiParentTestURL+"?from=copy")
+			resource, err := connector.ResolveParentResource(context.Background(), makeConfig(server, nil),
+				wikiParentTestURL+"?from=copy")
 			if tc.errorText != "" {
 				require.ErrorContains(t, err, tc.errorText)
 				if tc.parentCode != 0 || tc.childrenCode != 0 {
@@ -150,7 +156,9 @@ func TestWikiParentSyncFetchesOnlyDescendants(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, items)
 
-	for _, invalidIDs := range [][]string{nil, {"12345"}, {"12345:other"}, {"12345:parent-node", "12345:outside-parent"}} {
+	for _, invalidIDs := range [][]string{
+		nil, {"12345"}, {"12345:other"}, {"12345:parent-node", "12345:outside-parent"},
+	} {
 		_, err = connector.FetchAll(ctx, config, invalidIDs)
 		require.ErrorContains(t, err, "must contain only the validated parent page")
 	}
@@ -159,9 +167,10 @@ func TestWikiParentSyncFetchesOnlyDescendants(t *testing.T) {
 func TestWikiMultipleParentsValidateAndSyncSeparateSubtrees(t *testing.T) {
 	const baseURL = "https://team.feishu.cn/wiki/"
 	nodes := map[string]core.WikiNode{
-		"shared":  {NodeToken: "shared", Title: "业务空间", SpaceID: "12345", HasChild: true},
-		"prd":     {NodeToken: "prd", Title: "产品文档", SpaceID: "12345", ParentNodeID: "shared", HasChild: true},
-		"nested":  {NodeToken: "nested", Title: "流程", SpaceID: "12345", ParentNodeID: "prd", HasChild: true, ObjType: "folder"},
+		"shared": {NodeToken: "shared", Title: "业务空间", SpaceID: "12345", HasChild: true},
+		"prd":    {NodeToken: "prd", Title: "产品文档", SpaceID: "12345", ParentNodeID: "shared", HasChild: true},
+		"nested": {NodeToken: "nested", Title: "流程", SpaceID: "12345",
+			ParentNodeID: "prd", HasChild: true, ObjType: "folder"},
 		"meeting": {NodeToken: "meeting", Title: "会议纪要", SpaceID: "12345", ParentNodeID: "shared", HasChild: true},
 		"spec": fileNode("spec", "流程.pdf", func(node *core.WikiNode) {
 			node.SpaceID, node.ParentNodeID = "12345", "nested"
@@ -193,14 +202,16 @@ func TestWikiMultipleParentsValidateAndSyncSeparateSubtrees(t *testing.T) {
 		writeJSON(w, core.WikiNodeListResponse{Data: core.WikiNodeListData{Items: children}})
 	})
 	for _, node := range []core.WikiNode{nodes["spec"], nodes["notes"]} {
-		mux.HandleFunc("/open-apis/drive/v1/files/"+node.ObjToken+"/download", func(w http.ResponseWriter, _ *http.Request) {
+		downloadPath := "/open-apis/drive/v1/files/" + node.ObjToken + "/download"
+		mux.HandleFunc(downloadPath, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("document"))
 		})
 	}
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	connector := NewConnector(core.RegionLark)
-	config := makeConfig(&core.Config{AppID: "test-app", AppSecret: "test-secret", BaseURL: server.URL}, []string{"12345:prd", "12345:meeting"})
+	clientConfig := &core.Config{AppID: "test-app", AppSecret: "test-secret", BaseURL: server.URL}
+	config := makeConfig(clientConfig, []string{"12345:prd", "12345:meeting"})
 	links := []string{baseURL + "prd", baseURL + "meeting"}
 	ctx := context.Background()
 	parents, err := connector.ResolveParentResources(ctx, config, links)

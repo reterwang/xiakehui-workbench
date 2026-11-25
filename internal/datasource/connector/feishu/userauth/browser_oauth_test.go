@@ -33,12 +33,16 @@ func TestFeishuWikiBrowserConsentBindsVerifierUserAndCompany(t *testing.T) {
 			require.Equal(t, expectedVerifier, payload["code_verifier"])
 			require.Equal(t, origin+CallbackPath, payload["redirect_uri"])
 			require.Equal(t, testApp.ID, payload["client_id"])
-			body, err := json.Marshal(oauthTokens{AccessToken: "browser-access", RefreshToken: "browser-refresh", ExpiresIn: 7200, RefreshExpiresIn: 86400, Scope: scopes})
+			body, err := json.Marshal(oauthTokens{
+				AccessToken: "browser-access", RefreshToken: "browser-refresh",
+				ExpiresIn: 7200, RefreshExpiresIn: 86400, Scope: scopes,
+			})
 			require.NoError(t, err)
 			return oauthJSONResponse(http.StatusOK, string(body))
 		case profileURL:
 			require.Equal(t, "Bearer browser-access", request.Header.Get("Authorization"))
-			return oauthJSONResponse(http.StatusOK, `{"data":{"open_id":"ou-alice","tenant_key":"`+company+`","name":"Alice"}}`)
+			profile := `{"data":{"open_id":"ou-alice","tenant_key":"` + company + `","name":"Alice"}}`
+			return oauthJSONResponse(http.StatusOK, profile)
 		default:
 			t.Fatalf("unexpected OAuth endpoint %s", request.URL.Path)
 			return nil, nil
@@ -70,7 +74,8 @@ func TestFeishuWikiBrowserConsentBindsVerifierUserAndCompany(t *testing.T) {
 	company = "company"
 	challenge, state = start()
 	require.NoError(t, service.CompleteBrowser(ctx, state, expectedVerifier, "fake-code"))
-	require.Equal(t, PollResult{State: "authorized", AccountName: "Alice"}, service.Poll(ctx, 7, "alice", challenge.Attempt))
+	require.Equal(t, PollResult{State: "authorized", AccountName: "Alice"},
+		service.Poll(ctx, 7, "alice", challenge.Attempt))
 	require.Error(t, service.CompleteBrowser(ctx, state, expectedVerifier, "fake-code"))
 	token, _, err := service.AccessToken(ctx, 7, "alice", app, "")
 	require.NoError(t, err)

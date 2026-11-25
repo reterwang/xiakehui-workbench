@@ -347,6 +347,7 @@ func (h *DataSourceHandler) ValidateCredentials(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "connected"})
 }
 
+// ValidateFeishuWikiParent checks the proposed sync scope for the current workspace member.
 func (h *DataSourceHandler) ValidateFeishuWikiParent(c *gin.Context) {
 	tenantID, userID, ok := feishuWikiActor(c)
 	if !ok {
@@ -370,7 +371,8 @@ func (h *DataSourceHandler) ValidateFeishuWikiParent(c *gin.Context) {
 	var resource interface{}
 	var err error
 	if req.ParentURLs != nil {
-		resource, err = h.service.ValidateFeishuWikiParents(c.Request.Context(), req.ParentURLs, source, req.Credentials)
+		resource, err = h.service.ValidateFeishuWikiParents(c.Request.Context(),
+			req.ParentURLs, source, req.Credentials)
 	} else {
 		resource, err = h.service.ValidateFeishuWikiParent(c.Request.Context(), req.ParentURL, source, req.Credentials)
 	}

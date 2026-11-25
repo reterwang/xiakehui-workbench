@@ -51,6 +51,7 @@ func (e *PartialFetchError) Error() string {
 	return fmt.Sprintf("partial fetch: %s", strings.Join(e.Details, "; "))
 }
 
+// FeishuWikiScopeError describes an invalid or inaccessible Wiki sync scope.
 type FeishuWikiScopeError struct {
 	Message string
 }
