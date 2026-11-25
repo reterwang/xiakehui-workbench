@@ -105,8 +105,10 @@ func TestResolveParentResourceChecksNodeAndChildAccess(t *testing.T) {
 		{name: "readable_parent", hasChildren: true, showChildren: true},
 		{name: "empty_parent"},
 		{name: "parent_denied", parentCode: 131006, errorText: "cannot read the Feishu parent page"},
-		{name: "parent_denied_http_400", parentStatus: http.StatusBadRequest, parentCode: 131006,
-			errorText: "cannot read the Feishu parent page"},
+		{
+			name: "parent_denied_http_400", parentStatus: http.StatusBadRequest, parentCode: 131006,
+			errorText: "cannot read the Feishu parent page",
+		},
 		{name: "list_denied", hasChildren: true, childrenCode: 131006, errorText: "cannot list children"},
 		{name: "children_hidden", hasChildren: true, errorText: "none are visible"},
 	} {
@@ -169,8 +171,10 @@ func TestWikiMultipleParentsValidateAndSyncSeparateSubtrees(t *testing.T) {
 	nodes := map[string]core.WikiNode{
 		"shared": {NodeToken: "shared", Title: "业务空间", SpaceID: "12345", HasChild: true},
 		"prd":    {NodeToken: "prd", Title: "产品文档", SpaceID: "12345", ParentNodeID: "shared", HasChild: true},
-		"nested": {NodeToken: "nested", Title: "流程", SpaceID: "12345",
-			ParentNodeID: "prd", HasChild: true, ObjType: "folder"},
+		"nested": {
+			NodeToken: "nested", Title: "流程", SpaceID: "12345",
+			ParentNodeID: "prd", HasChild: true, ObjType: "folder",
+		},
 		"meeting": {NodeToken: "meeting", Title: "会议纪要", SpaceID: "12345", ParentNodeID: "shared", HasChild: true},
 		"spec": fileNode("spec", "流程.pdf", func(node *core.WikiNode) {
 			node.SpaceID, node.ParentNodeID = "12345", "nested"

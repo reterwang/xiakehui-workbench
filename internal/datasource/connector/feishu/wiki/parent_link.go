@@ -135,7 +135,7 @@ func resolveParentNodes(ctx context.Context, client *core.Client, links []string
 		parents[index].url = canonicalURL
 	}
 	if err := client.Ping(ctx); err != nil {
-		return nil, fmt.Errorf("Feishu connection failed: %w", err)
+		return nil, fmt.Errorf("connect to Feishu: %w", err)
 	}
 	nodes := make(map[string]core.WikiNode, len(links))
 	spaceCounts := make(map[string]int)
@@ -210,7 +210,7 @@ func validateParentSelection(config *types.DataSourceConfig, resourceIDs []strin
 	if err != nil || len(links) == 0 {
 		return nil, err
 	}
-	scopeMismatch := errors.New("Feishu Wiki scope must contain only the validated parent pages")
+	scopeMismatch := errors.New("sync scope must contain only the validated parent pages in Feishu Wiki")
 	if len(resourceIDs) != len(links) {
 		return nil, scopeMismatch
 	}

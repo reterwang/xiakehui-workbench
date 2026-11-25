@@ -92,11 +92,15 @@ func TestValidateFeishuWikiParentChecksSavedSourceOwnership(t *testing.T) {
 		{"owned source", 7, `,"data_source_id":"wiki-source"`, http.StatusOK},
 		{"other tenant", 8, `,"data_source_id":"wiki-source"`, http.StatusForbidden},
 		{"anonymous", 0, `,"data_source_id":"wiki-source"`, http.StatusUnauthorized},
-		{"new credentials", 7,
-			`,"knowledge_base_id":"private-kb","credentials":{"app_id":"cli_example"}`, http.StatusOK},
+		{
+			"new credentials", 7, `,"knowledge_base_id":"private-kb","credentials":{"app_id":"cli_example"}`,
+			http.StatusOK,
+		},
 		{"no scope", 7, "", http.StatusBadRequest},
-		{"replacement credentials", 7,
-			`,"data_source_id":"wiki-source","credentials":{"app_id":"cli_example"}`, http.StatusOK},
+		{
+			"replacement credentials", 7, `,"data_source_id":"wiki-source","credentials":{"app_id":"cli_example"}`,
+			http.StatusOK,
+		},
 		{"different configurator", 7, `,"data_source_id":"another-source"`, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,12 +205,19 @@ func TestValidateFeishuWikiParentAcceptsBatchWithOneCredentialSet(t *testing.T) 
 		status  int
 		code    string
 	}{
-		{`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/second"]`,
-			http.StatusOK, ""},
-		{`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/first"]`,
-			http.StatusBadRequest, "feishu_wiki_scope_conflict"},
-		{`"parent_url":"https://example.feishu.cn/wiki/first","parent_urls":["https://example.feishu.cn/wiki/second"]`,
-			http.StatusBadRequest, ""},
+		{
+			`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/second"]`,
+			http.StatusOK, "",
+		},
+		{
+			`"parent_urls":["https://example.feishu.cn/wiki/first","https://example.feishu.cn/wiki/first"]`,
+			http.StatusBadRequest, "feishu_wiki_scope_conflict",
+		},
+		{
+			`"parent_url":"https://example.feishu.cn/wiki/first",` +
+				`"parent_urls":["https://example.feishu.cn/wiki/second"]`,
+			http.StatusBadRequest, "",
+		},
 		{`"parent_urls":[]`, http.StatusBadRequest, ""},
 	} {
 		payload := `{"knowledge_base_id":"private-kb","credentials":{"app_id":"example"},` + tc.payload + `}`
