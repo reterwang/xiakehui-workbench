@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/approval"
@@ -1469,6 +1470,13 @@ func (s *agentService) registerTools(
 		var toolToRegister types.Tool
 
 		switch toolName {
+		case tools.ToolCreatePersonalSkill:
+			if s.db == nil || repository.ToolUserID(ctx) == "" {
+				continue
+			}
+			// This writer only needs catalog storage, avoiding a dependency on the skill installer.
+			writer := &TenantSkillService{skills: repository.NewTenantSkillRepository(s.db), resolver: s.storageResolver, now: time.Now}
+			toolToRegister = tools.NewCreatePersonalSkillTool(writer)
 		case tools.ToolZloop:
 			gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
 			tools.RegisterZloop(ctx, registry, s.db, sessionID, operations.Access{Level: config.AssistantAccess}, gate)
@@ -1596,12 +1604,13 @@ func (s *agentService) registerTools(
 // change data outside the operation catalog. Its access level decides which
 // of them ask the user first, as it does for catalog operations.
 var assistantWriteToolRisk = map[string]operations.Risk{
-	tools.ToolWikiWritePage:   operations.RiskWrite,
-	tools.ToolWikiReplaceText: operations.RiskWrite,
-	tools.ToolWikiRenamePage:  operations.RiskWrite,
-	tools.ToolWikiFlagIssue:   operations.RiskWrite,
-	tools.ToolWikiUpdateIssue: operations.RiskWrite,
-	tools.ToolWikiDeletePage:  operations.RiskDestructive,
+	tools.ToolCreatePersonalSkill: operations.RiskWrite,
+	tools.ToolWikiWritePage:       operations.RiskWrite,
+	tools.ToolWikiReplaceText:     operations.RiskWrite,
+	tools.ToolWikiRenamePage:      operations.RiskWrite,
+	tools.ToolWikiFlagIssue:       operations.RiskWrite,
+	tools.ToolWikiUpdateIssue:     operations.RiskWrite,
+	tools.ToolWikiDeletePage:      operations.RiskDestructive,
 }
 
 // withoutWikiWriteTools drops the tools that write Wiki state. They execute
