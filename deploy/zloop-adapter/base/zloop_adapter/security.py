@@ -13,6 +13,8 @@ from typing import Any
 
 import jwt
 
+from .history import HISTORY_ROUTES
+
 
 @dataclass(frozen=True)
 class Actor:
@@ -246,6 +248,8 @@ class RequestVerifier:
             ("POST", "/v1/check-connection"): "connection_check",
         }
         expected_operation = control_routes.get((method, path))
+        if method == "POST" and path in HISTORY_ROUTES:
+            expected_operation = HISTORY_ROUTES[path]
         if method == "GET" and re.fullmatch(r"/v1/binding-attempts/[A-Za-z0-9_-]{1,128}", path):
             expected_operation = "binding_status"
         if expected_operation is None or actor.operation != expected_operation:

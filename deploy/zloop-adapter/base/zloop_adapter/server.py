@@ -11,6 +11,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .config import Config
+from .history import HISTORY_ROUTES
+from .runner import _strict_json
 from .security import RequestVerifier, SecurityError
 from .service import AdapterService, ServiceError
 
@@ -135,8 +137,8 @@ class RequestAuthentication:
             actor = self.verifier.verify(
                 authorization[0][7:].decode("ascii"), scope["method"], path, body,
             )
-            self.service.policy(actor, require_enabled=path == "/mcp")
-            if path.startswith("/v1/") and scope["method"] == "POST" and body not in {b"", b"{}"}:
+            self.service.policy(actor, require_enabled=path == "/mcp" or path in HISTORY_ROUTES)
+            if path.startswith("/v1/") and path not in HISTORY_ROUTES and scope["method"] == "POST" and body not in {b"", b"{}"}:
                 raise ServiceError("INVALID_ARGUMENTS", "Control endpoints do not accept user-supplied fields.")
             scope.setdefault("state", {})["actor"] = actor
         except (SecurityError, ServiceError) as error:
@@ -230,6 +232,12 @@ def create_app(config: Config, service: AdapterService | None = None):
                 data = await service.revoke(actor)
             elif actor.operation == "connection_check":
                 data = await service.check_connection(actor)
+            elif actor.operation in HISTORY_ROUTES.values():
+                try:
+                    arguments = _strict_json((await request.body()).decode("utf-8"))
+                except (UnicodeError, ValueError, RecursionError):
+                    raise ServiceError("INVALID_ARGUMENTS", "The history arguments are invalid.") from None
+                data = await service.history(actor, arguments)
             else:
                 raise ServiceError("FORBIDDEN", "The operation is not allowed.", 403)
             return _response({"data": data})
@@ -248,6 +256,7 @@ def create_app(config: Config, service: AdapterService | None = None):
             Route("/v1/binding-attempts/{attempt_id}", control, methods=["GET"]),
             Route("/v1/binding", control, methods=["DELETE"]),
             Route("/v1/check-connection", control, methods=["POST"]),
+            *(Route(path, control, methods=["POST"]) for path in HISTORY_ROUTES),
         ],
     )
     application.state.service = service

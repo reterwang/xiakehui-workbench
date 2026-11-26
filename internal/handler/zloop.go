@@ -26,6 +26,7 @@ func RegisterZloopRoutes(router *gin.RouterGroup, db *gorm.DB, auth *AuthHandler
 	routes.GET("/binding-attempts/:id", zloopControl(client, db, auth, zloop.Attempt))
 	routes.POST("/check-connection", zloopControl(client, db, auth, zloop.Check))
 	routes.DELETE("/binding", zloopControl(client, db, auth, zloop.Revoke))
+	registerZloopHistoryRoutes(routes, db, client)
 }
 
 func zloopControl(client *zloop.Client, db *gorm.DB, auth *AuthHandler, operation string) gin.HandlerFunc {
