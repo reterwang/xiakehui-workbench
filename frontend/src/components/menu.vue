@@ -136,6 +136,10 @@
                         :aria-label="t('sessionManagement.search')">
                         <template #prefix-icon><t-icon name="search" /></template>
                     </t-input>
+                    <t-button v-if="zloopHistoryAvailable && !webFilters.archived" variant="outline"
+                        :title="t('zloopConnection.history.title')" @click="zloopHistoryOpen = true">
+                        <template #icon><t-icon name="download" /></template>{{ t('zloopConnection.history.button') }}
+                    </t-button>
                 </div>
                 <div v-if="isWebBucket && foldersFailed" class="session-project-error" role="status">
                     {{ t('sessionManagement.folderLoadFailed') }}
@@ -257,6 +261,8 @@
         </t-dialog>
         <SessionShareDialog v-if="shareSession" :session-id="shareSession.id" :title="shareSession.title || t('menu.newSession')"
             @close="shareSession = null" />
+        <ZloopHistoryImportDialog v-if="zloopHistoryOpen" :key="sessionScopeKey"
+            @close="zloopHistoryOpen = false" @imported="resetWebBucket()" @open="openImportedSession" />
 
         <!-- 下半部分：用户菜单 -->
         <div class="menu_bottom">
@@ -268,9 +274,10 @@
 
 <script setup lang="ts">
 import { storeToRefs } from 'pinia';
-import { onMounted, onUnmounted, watch, computed, ref, h, nextTick } from 'vue';
+import { onMounted, onUnmounted, watch, computed, ref, h, nextTick, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getSessionsList, getSession, listSessionFolders, saveSessionFolder, updateSessionFolderState, type SessionFolder } from '@/api/chat';
+import { getZloopStatus } from '@/api/zloop';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { listAllIMChannels } from '@/api/agent/index';
 import SessionSidebarRow from './SessionSidebarRow.vue';
@@ -417,6 +424,23 @@ const embedChannelNames = ref<Record<string, string>>({});
 const activeSessionBucketKey = ref(DEFAULT_SESSION_BUCKET_KEY);
 const isWebBucket = computed(() => activeSessionBucketKey.value === DEFAULT_SESSION_BUCKET_KEY);
 const sessionScopeKey = computed(() => `${authStore.currentUserId}:${authStore.effectiveTenantId ?? ''}`);
+const ZloopHistoryImportDialog = defineAsyncComponent(() => import('./ZloopHistoryImportDialog.vue'));
+const zloopHistoryAvailable = ref(false);
+const zloopHistoryOpen = ref(false);
+watch(sessionScopeKey, async (_, __, onCleanup) => {
+    zloopHistoryOpen.value = false;
+    zloopHistoryAvailable.value = false;
+    if (!authStore.currentUserId || !authStore.effectiveTenantId) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+        const status = await getZloopStatus(controller.signal);
+        if (!controller.signal.aborted) zloopHistoryAvailable.value = status.available && status.data?.history_import === true;
+    } catch {
+        return;
+    }
+}, { immediate: true, flush: 'sync' });
+const openImportedSession = (id: string) => void router.push({ name: 'chat', params: { chatid: id } });
 const webFilters = ref({ archived: false, keyword: '' });
 const isWebSearch = computed(() => isWebBucket.value && Boolean(webFilters.value.keyword.trim()));
 const sessionFolders = ref<SessionFolder[]>([]);
@@ -1860,6 +1884,9 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 
     .session-history-controls {
         margin: 4px 8px 10px var(--sidebar-inset-x);
+        display: flex;
+        gap: 6px;
+        :deep(.t-input__wrap) { min-width: 0; flex: 1; }
     }
 
     .session-section + .session-section { margin-top: 9px; }

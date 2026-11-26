@@ -200,10 +200,12 @@ func (client *Client) send(ctx context.Context, actor Actor, method, path, opera
 	}
 	request.Header.Set("Authorization", "Bearer "+signed)
 	request.Header.Set("Accept", "application/json")
+	if len(body) > 0 {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	if path == "/mcp" {
 		request.Header.Set("MCP-Protocol-Version", protocolVersion)
 		request.Header.Set("Accept", "application/json, text/event-stream")
-		request.Header.Set("Content-Type", "application/json")
 	}
 	response, err := client.http.Do(request)
 	if err != nil {

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from .commands import TOOL_NAMES, build_command
 from .config import Config, WorkspacePolicy
+from .history import candidates, list_command, messages, selection
 from .runner import CliRunner, RunnerError
 from .security import Actor
 from .state_lock import StateLock
@@ -152,6 +153,7 @@ class AdapterService:
             status = "reauth_required"
         return {
             "execution_mode": self.config.execution_mode,
+            "history_import": policy.enabled and self.config.execution_mode == "live",
             "authorization": {
                 "status": status,
                 "binding_id": binding["binding_id"] if binding else None,
@@ -377,6 +379,74 @@ class AdapterService:
         if error.code in {"AUTH_REQUIRED", "REAUTH_REQUIRED"}:
             self.store.mark_reauth(actor.sub, binding["binding_id"], binding["revision"])
         raise ServiceError(error.code, error.message, 502) from None
+
+    async def history(self, actor: Actor, arguments: dict) -> dict:
+        started = time.monotonic()
+        outcome = "INTERNAL_ERROR"
+        try:
+            self.policy(actor)
+            if self.config.execution_mode != "live":
+                raise ServiceError("HISTORY_UNAVAILABLE", "Live Zloop history is not available.", 503)
+            self._require_runner()
+            operation = actor.operation
+            try:
+                if operation == "history_list":
+                    list_command(arguments)
+                elif operation in {"history_resolve", "history_messages"}:
+                    handle, offset = selection(arguments, read=operation == "history_messages")
+                else:
+                    raise ServiceError("FORBIDDEN", "This history operation is not allowed.", 403)
+            except ValueError:
+                raise ServiceError("INVALID_ARGUMENTS", "The history arguments are invalid.") from None
+            binding = self._active_binding(actor)
+            scope = (actor.sub, actor.workspace_id, binding["binding_id"], binding["revision"])
+            async with self._locks.setdefault(actor.sub, asyncio.Lock()):
+                self._assert_current(actor, binding)
+                if operation != "history_list":
+                    stored = self.store.resolve_history_handle(*scope, handle)
+                    if stored is None:
+                        raise ServiceError("INVALID_HANDLE", "List your sessions again to refresh your selection.", 409)
+                    upstream_id, metadata = stored
+                    if operation == "history_resolve":
+                        outcome = "OK"
+                        return json.loads(metadata)
+                worker = self._worker_path(binding["worker_ref"])
+                current_task = asyncio.current_task()
+                self._running.setdefault(actor.sub, set()).add(current_task)
+                try:
+                    if operation == "history_list":
+                        envelope = await self.runner.history_list(worker, arguments)
+                    else:
+                        envelope = await self.runner.history_messages(worker, upstream_id, arguments)
+                    self._assert_current(actor, binding)
+                except RunnerError as error:
+                    self._handle_runner_error(actor, binding, error)
+                except asyncio.CancelledError:
+                    self._assert_current(actor, binding)
+                    raise
+                finally:
+                    self._running[actor.sub].discard(current_task)
+                try:
+                    if operation == "history_list":
+                        rows, cursor = candidates(envelope["data"], binding["uid"])
+                        results = []
+                        for upstream_id, metadata in rows:
+                            handle = self.store.save_handle(*scope, upstream_id, ttl_seconds=self.config.handle_ttl,
+                                                            history_metadata=json.dumps(metadata, ensure_ascii=False))
+                            results.append({**metadata, "handle": handle})
+                        result = {"items": results, "next_cursor": cursor}
+                    else:
+                        result = messages(envelope["data"], upstream_id, offset)
+                except (KeyError, TypeError, ValueError):
+                    raise ServiceError("UPSTREAM_SCHEMA_MISMATCH", "The upstream history format is unsupported.", 502) from None
+                outcome = "OK"
+                return result
+        except ServiceError as error:
+            outcome = error.code
+            raise
+        finally:
+            self.store.audit(actor.request_id, actor.sub, actor.workspace_id, actor.operation, outcome,
+                             int((time.monotonic() - started) * 1000))
 
     def allowed_tools(self, actor: Actor) -> list[str]:
         policy = self.policy(actor)

@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 from .commands import validate_command
+from .history import list_command, messages_command, selection
 
 
 _ERROR_MESSAGES = {
@@ -269,6 +270,16 @@ class CliRunner:
 
     async def run(self, private_dir: Path, command: tuple[str, ...]) -> dict[str, Any]:
         validate_command(command)
+        return await self._run_json(private_dir, command)
+
+    async def history_list(self, private_dir: Path, arguments: dict) -> dict:
+        return await self._run_json(private_dir, list_command(arguments))
+
+    async def history_messages(self, private_dir: Path, upstream_id: str, arguments: dict) -> dict:
+        _, offset = selection(arguments, read=True)
+        return await self._run_json(private_dir, messages_command(upstream_id, offset))
+
+    async def _run_json(self, private_dir: Path, command: tuple[str, ...]) -> dict[str, Any]:
         stdout, returncode = await self._run_locked(private_dir, command, self.timeout)
         try:
             envelope = _strict_json(stdout.decode("utf-8-sig"))

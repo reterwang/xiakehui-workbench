@@ -142,10 +142,13 @@ func loadAndProcessHistory(
 	}
 
 	historyMap := make(map[string]*types.History)
+	ordered := make([]*types.History, 0, len(history)/2)
 	for _, message := range history {
 		h, ok := historyMap[message.RequestID]
 		if !ok {
 			h = &types.History{}
+			historyMap[message.RequestID] = h
+			ordered = append(ordered, h)
 		}
 		if message.Role == "user" {
 			// RenderedContent is a snapshot of the prompt/context format used by
@@ -168,25 +171,19 @@ func loadAndProcessHistory(
 			h.Answer = regThinkTags.ReplaceAllString(message.Content, "")
 			h.KnowledgeReferences = message.KnowledgeReferences
 		}
-		historyMap[message.RequestID] = h
 	}
 
-	historyList := make([]*types.History, 0, len(historyMap))
-	for _, h := range historyMap {
-		if h.Answer != "" && h.Query != "" {
-			historyList = append(historyList, h)
-		}
-	}
-
-	sort.Slice(historyList, func(i, j int) bool {
-		return historyList[i].CreateAt.After(historyList[j].CreateAt)
+	historyList := slices.DeleteFunc(ordered, func(turn *types.History) bool {
+		return turn.Answer == "" || turn.Query == ""
+	})
+	sort.SliceStable(historyList, func(left, right int) bool {
+		return historyList[left].CreateAt.Before(historyList[right].CreateAt)
 	})
 
 	if len(historyList) > maxRounds {
-		historyList = historyList[:maxRounds]
+		historyList = historyList[len(historyList)-maxRounds:]
 	}
 
-	slices.Reverse(historyList)
 	return historyList, nil
 }
 
