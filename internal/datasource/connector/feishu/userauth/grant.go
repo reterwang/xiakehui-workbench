@@ -32,6 +32,7 @@ type grant struct {
 
 func (grant) TableName() string { return "feishu_wiki_oauth_grants" }
 
+// Status describes whether the selected app has a usable grant for the workspace member.
 type Status struct {
 	Enabled     bool   `json:"enabled"`
 	Authorized  bool   `json:"authorized"`
@@ -42,14 +43,20 @@ func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) 
 	if err := row.setTokens(tokens); err != nil {
 		return err
 	}
-	if s.db.Dialector.Name() == "sqlite" {
+	if s.db.Name() == "sqlite" {
 		s.sqliteWrite.Lock()
 		defer s.sqliteWrite.Unlock()
 	}
 	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "user_id"}, {Name: "client_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"client_fingerprint", "account_name", "access_token", "refresh_token", "access_expires_at", "refresh_expires_at"}),
-		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("feishu_wiki_oauth_grants.open_id = excluded.open_id AND feishu_wiki_oauth_grants.tenant_key = excluded.tenant_key")}},
+		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "user_id"}, {Name: "client_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"client_fingerprint", "account_name", "access_token", "refresh_token",
+			"access_expires_at", "refresh_expires_at",
+		}),
+		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr(
+			"feishu_wiki_oauth_grants.open_id = excluded.open_id AND " +
+				"feishu_wiki_oauth_grants.tenant_key = excluded.tenant_key",
+		)}},
 	}).Create(&row)
 	if result.Error != nil {
 		return errors.New("无法保存飞书账号授权，请联系管理员")
@@ -62,7 +69,8 @@ func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) 
 
 func (row *grant) setTokens(tokens oauthTokens) error {
 	key := utils.GetAESKey()
-	if key == nil || strings.HasPrefix(tokens.AccessToken, utils.EncPrefix) || strings.HasPrefix(tokens.RefreshToken, utils.EncPrefix) {
+	if key == nil || strings.HasPrefix(tokens.AccessToken, utils.EncPrefix) ||
+		strings.HasPrefix(tokens.RefreshToken, utils.EncPrefix) {
 		return datasource.ErrFeishuOAuthUnavailable
 	}
 	var err error
@@ -80,6 +88,7 @@ func (row *grant) setTokens(tokens oauthTokens) error {
 	return nil
 }
 
+// Status reads the current grant status without returning any credentials.
 func (s *Service) Status(ctx context.Context, tenantID uint64, userID string, app App) (Status, error) {
 	status := Status{Enabled: s.Enabled()}
 	if !status.Enabled {
@@ -97,7 +106,10 @@ func (s *Service) Status(ctx context.Context, tenantID uint64, userID string, ap
 	return status, nil
 }
 
-func (s *Service) AccessToken(ctx context.Context, tenantID uint64, userID string, app App, rejected string) (string, time.Time, error) {
+// AccessToken returns a usable token, refreshing expired or rejected credentials when possible.
+func (s *Service) AccessToken(
+	ctx context.Context, tenantID uint64, userID string, app App, rejected string,
+) (string, time.Time, error) {
 	if !s.Enabled() {
 		return "", time.Time{}, datasource.ErrFeishuOAuthUnavailable
 	}
@@ -111,7 +123,7 @@ func (s *Service) AccessToken(ctx context.Context, tenantID uint64, userID strin
 	if token, err := row.reusableToken(rejected); err != nil || token != "" {
 		return token, row.AccessExpiresAt, err
 	}
-	if s.db.Dialector.Name() == "sqlite" {
+	if s.db.Name() == "sqlite" {
 		s.sqliteWrite.Lock()
 		defer s.sqliteWrite.Unlock()
 	}
@@ -138,7 +150,8 @@ func (s *Service) AccessToken(ctx context.Context, tenantID uint64, userID strin
 		if err != nil {
 			return datasource.ErrFeishuOAuthUnavailable
 		}
-		tokens, status, err := s.exchange(refreshCtx, app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}})
+		params := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}
+		tokens, status, err := s.exchange(refreshCtx, app, params)
 		if err != nil || status == http.StatusTooManyRequests || status >= 500 {
 			return errors.New("飞书授权服务暂时不可用，请稍后重试")
 		}
@@ -170,8 +183,10 @@ func (s *Service) checkMember(ctx context.Context, tenantID uint64, userID strin
 	}
 	var count int64
 	err := s.db.WithContext(ctx).Model(&types.TenantMember{}).
-		Joins("JOIN users ON users.id = tenant_members.user_id AND users.is_active = ? AND users.deleted_at IS NULL", true).
-		Where("tenant_members.tenant_id = ? AND tenant_members.user_id = ? AND tenant_members.status = ?", tenantID, userID, types.TenantMemberStatusActive).
+		Joins("JOIN users ON users.id = tenant_members.user_id AND users.is_active = ? AND users.deleted_at IS NULL",
+			true).
+		Where("tenant_members.tenant_id = ? AND tenant_members.user_id = ? AND tenant_members.status = ?",
+			tenantID, userID, types.TenantMemberStatusActive).
 		Count(&count).Error
 	if err == nil && count == 0 {
 		return datasource.ErrFeishuUserReauthorization
@@ -181,7 +196,8 @@ func (s *Service) checkMember(ctx context.Context, tenantID uint64, userID strin
 
 func (s *Service) load(db *gorm.DB, tenantID uint64, userID string, app App) (grant, error) {
 	var row grant
-	err := db.Where("tenant_id = ? AND user_id = ? AND client_id = ? AND client_fingerprint = ?", tenantID, userID, app.ID, app.fingerprint()).Take(&row).Error
+	err := db.Where("tenant_id = ? AND user_id = ? AND client_id = ? AND client_fingerprint = ?",
+		tenantID, userID, app.ID, app.fingerprint()).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && app.browser && row.TenantKey != s.browser.tenantKey) {
 		return row, datasource.ErrFeishuUserReauthorization
 	}

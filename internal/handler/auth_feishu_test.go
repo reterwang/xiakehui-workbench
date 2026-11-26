@@ -94,11 +94,15 @@ func TestFeishuURLAndBrowserBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	auth, _ := url.Parse(payload["authorization_url"])
-	if auth.Host != "passport.feishu.cn" || auth.Path != "/suite/passport/oauth/authorize" || auth.Query().Get("redirect_uri") != h.configInfo.FeishuAuth.RedirectURI || auth.Query().Get("response_type") != "code" || auth.Query().Get("client_id") != "app" || auth.Query().Has("scope") {
+	query := auth.Query()
+	if auth.Host != "passport.feishu.cn" || auth.Path != "/suite/passport/oauth/authorize" ||
+		query.Get("redirect_uri") != h.configInfo.FeishuAuth.RedirectURI ||
+		query.Get("response_type") != "code" || query.Get("client_id") != "app" || query.Has("scope") {
 		t.Fatal("incorrect authorize URL")
 	}
 	qr, err := url.Parse(payload["qr_url"])
-	if err != nil || qr.Host != auth.Host || qr.Path != "/suite/passport/sso/qr" || qr.Query().Get("goto") != auth.String() || qr.Query().Get("sdk_version") != "1.0.3" {
+	if err != nil || qr.Host != auth.Host || qr.Path != "/suite/passport/sso/qr" ||
+		qr.Query().Get("goto") != auth.String() || qr.Query().Get("sdk_version") != "1.0.3" {
 		t.Fatal("QR URL does not match the official SDK's authorize target")
 	}
 	if strings.Contains(w.Body.String(), "client_secret") {
@@ -127,10 +131,15 @@ func TestFeishuURLAndBrowserBinding(t *testing.T) {
 
 func TestFeishuLocalHTTPBrowserBindingAndCallback(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, origin := range []string{"http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "https://login.example.com"} {
+	for _, origin := range []string{
+		"http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "https://login.example.com",
+	} {
 		t.Run(origin, func(t *testing.T) {
 			svc := &stubFeishuCallbackUserService{}
-			h := NewAuthHandler(&config.Config{FeishuAuth: &config.FeishuAuthConfig{Enable: true, ClientID: "app", RedirectURI: origin + "/api/v1/auth/feishu/callback"}}, svc, nil, nil, nil)
+			cfg := &config.Config{FeishuAuth: &config.FeishuAuthConfig{
+				Enable: true, ClientID: "app", RedirectURI: origin + "/api/v1/auth/feishu/callback",
+			}}
+			h := NewAuthHandler(cfg, svc, nil, nil, nil)
 			r := gin.New()
 			r.GET("/api/v1/auth/feishu/url", h.GetFeishuURL)
 			r.GET("/api/v1/auth/feishu/callback", h.FeishuCallback)
@@ -146,10 +155,12 @@ func TestFeishuLocalHTTPBrowserBindingAndCallback(t *testing.T) {
 			auth, _ := url.Parse(payload["authorization_url"])
 			cookie := w.Result().Cookies()[0]
 			wantSecure := strings.HasPrefix(origin, "https:")
-			if cookie.Secure != wantSecure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/api/v1/auth/feishu" || cookie.Domain != "" {
+			if cookie.Secure != wantSecure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode ||
+				cookie.Path != "/api/v1/auth/feishu" || cookie.Domain != "" {
 				t.Fatalf("incorrect browser binding attributes: %+v", cookie)
 			}
-			callback := origin + "/api/v1/auth/feishu/callback?code=local-code&state=" + url.QueryEscape(auth.Query().Get("state"))
+			callback := cfg.FeishuAuth.RedirectURI + "?code=local-code&state=" +
+				url.QueryEscape(auth.Query().Get("state"))
 			// Local development does not skip browser binding.
 			w = httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, callback, nil))
@@ -164,7 +175,8 @@ func TestFeishuLocalHTTPBrowserBindingAndCallback(t *testing.T) {
 				t.Fatal("browser-bound local callback did not complete")
 			}
 			cleared := w.Result().Cookies()[0]
-			if cleared.Secure != cookie.Secure || cleared.HttpOnly != cookie.HttpOnly || cleared.Path != cookie.Path || cleared.SameSite != cookie.SameSite || cleared.MaxAge >= 0 {
+			if cleared.Secure != cookie.Secure || cleared.HttpOnly != cookie.HttpOnly || cleared.Path != cookie.Path ||
+				cleared.SameSite != cookie.SameSite || cleared.MaxAge >= 0 {
 				t.Fatal("callback did not clear the same binding cookie")
 			}
 		})

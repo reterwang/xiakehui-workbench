@@ -48,7 +48,8 @@ func TestFeishuProviderExchangeUsesServerCredentialsAndCompanyProfile(t *testing
 			if req.Header.Get("Authorization") != "Bearer provider-only-token" {
 				t.Fatal("missing provider credential")
 			}
-			body = `{"sub":"open-1","open_id":"open-1","tenant_key":"company","name":"同事","avatar_url":"https://example.com/avatar.png"}`
+			body = `{"sub":"open-1","open_id":"open-1","tenant_key":"company",` +
+				`"name":"同事","avatar_url":"https://example.com/avatar.png"}`
 		default:
 			t.Fatalf("unexpected destination %s", req.URL)
 		}
@@ -77,13 +78,31 @@ func TestFeishuProviderErrorsAndIncompleteIdentityDoNotRegister(t *testing.T) {
 	}{
 		{"token rejected", `{"code":20010,"error":"access_denied","access_token":"must-not-use"}`, "", 1},
 		{"token missing type", `{"access_token":"must-not-use"}`, "", 1},
-		{"userinfo rejected", `{"access_token":"test-token","token_type":"Bearer"}`, `{"error":"access_denied","open_id":"x","tenant_key":"company","name":"离职用户"}`, 2},
-		{"userinfo nested response", `{"access_token":"test-token","token_type":"Bearer"}`, `{"data":{"open_id":"x","tenant_key":"company","name":"未验证用户"}}`, 2},
+		{
+			"userinfo rejected", `{"access_token":"test-token","token_type":"Bearer"}`,
+			`{"error":"access_denied","open_id":"x","tenant_key":"company","name":"离职用户"}`, 2,
+		},
+		{
+			"userinfo nested response", `{"access_token":"test-token","token_type":"Bearer"}`,
+			`{"data":{"open_id":"x","tenant_key":"company","name":"未验证用户"}}`, 2,
+		},
 		{"userinfo empty", `{"access_token":"test-token","token_type":"Bearer"}`, `{}`, 2},
-		{"userinfo missing name", `{"access_token":"test-token","token_type":"Bearer"}`, `{"open_id":"x","tenant_key":"company","name":"  "}`, 2},
-		{"userinfo missing identity", `{"access_token":"test-token","token_type":"Bearer"}`, `{"tenant_key":"company","name":"同事"}`, 2},
-		{"identity mismatch", `{"access_token":"test-token","token_type":"Bearer"}`, `{"sub":"y","open_id":"x","tenant_key":"company","name":"同事"}`, 2},
-		{"other enterprise", `{"access_token":"test-token","token_type":"Bearer"}`, `{"open_id":"x","tenant_key":"other","name":"同事"}`, 2},
+		{
+			"userinfo missing name", `{"access_token":"test-token","token_type":"Bearer"}`,
+			`{"open_id":"x","tenant_key":"company","name":"  "}`, 2,
+		},
+		{
+			"userinfo missing identity", `{"access_token":"test-token","token_type":"Bearer"}`,
+			`{"tenant_key":"company","name":"同事"}`, 2,
+		},
+		{
+			"identity mismatch", `{"access_token":"test-token","token_type":"Bearer"}`,
+			`{"sub":"y","open_id":"x","tenant_key":"company","name":"同事"}`, 2,
+		},
+		{
+			"other enterprise", `{"access_token":"test-token","token_type":"Bearer"}`,
+			`{"open_id":"x","tenant_key":"other","name":"同事"}`, 2,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, r := feishuTestService()
@@ -117,6 +136,7 @@ type feishuTestRepo struct {
 func (r *feishuTestRepo) GetFeishuIdentity(_ context.Context, client, tenant, open string) (*types.FeishuIdentity, error) {
 	return r.identities[client+":"+tenant+":"+open], nil
 }
+
 func (r *feishuTestRepo) BindFeishuIdentity(_ context.Context, i *types.FeishuIdentity) error {
 	key := i.ClientID + ":" + i.TenantKey + ":" + i.OpenID
 	if old := r.identities[key]; old != nil && old.UserID != i.UserID {
@@ -125,11 +145,13 @@ func (r *feishuTestRepo) BindFeishuIdentity(_ context.Context, i *types.FeishuId
 	r.identities[key] = i
 	return nil
 }
+
 func (r *feishuTestRepo) CreateUser(_ context.Context, u *types.User) error {
 	r.users[u.ID] = u
 	r.created++
 	return nil
 }
+
 func (r *feishuTestRepo) GetUserByUsername(_ context.Context, name string) (*types.User, error) {
 	for _, user := range r.users {
 		if user.Username == name {
@@ -138,6 +160,7 @@ func (r *feishuTestRepo) GetUserByUsername(_ context.Context, name string) (*typ
 	}
 	return nil, nil
 }
+
 func (r *feishuTestRepo) UpdateUser(_ context.Context, u *types.User) error {
 	cp := *u
 	r.users[u.ID] = &cp
@@ -149,6 +172,7 @@ type feishuTestTenants struct{ interfaces.TenantService }
 func (feishuTestTenants) GetTenantByID(_ context.Context, id uint64) (*types.Tenant, error) {
 	return &types.Tenant{ID: id, Name: "个人空间"}, nil
 }
+
 func (feishuTestTenants) CreateTenant(_ context.Context, tenant *types.Tenant) (*types.Tenant, error) {
 	tenant.ID = 7
 	return tenant, nil

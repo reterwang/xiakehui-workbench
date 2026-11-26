@@ -11,7 +11,9 @@ func TestFeishuConfigAllowsOnlyHTTPSOrLocalHTTPCallback(t *testing.T) {
 	if err := validateFeishuAuth(c); err != nil {
 		t.Fatal(err)
 	}
-	for _, origin := range []string{"http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "https://localhost:5173"} {
+	for _, origin := range []string{
+		"http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "https://localhost:5173",
+	} {
 		c.FeishuAuth.RedirectURI = origin + "/api/v1/auth/feishu/callback"
 		if err := validateFeishuAuth(c); err != nil {
 			t.Fatalf("valid local callback rejected: %s: %v", origin, err)
@@ -19,8 +21,10 @@ func TestFeishuConfigAllowsOnlyHTTPSOrLocalHTTPCallback(t *testing.T) {
 	}
 	for _, redirect := range []string{
 		"http://xkhub.zhuanspirit.com/api/v1/auth/feishu/callback", "https://xkhub.zhuanspirit.com/other",
-		"https://user@example.com/api/v1/auth/feishu/callback", "https://xkhub.zhuanspirit.com/api/v1/auth/feishu/callback?next=bad",
-		"http://localhost.evil.example:5173/api/v1/auth/feishu/callback", "http://192.168.1.2:5173/api/v1/auth/feishu/callback",
+		"https://user@example.com/api/v1/auth/feishu/callback",
+		"https://xkhub.zhuanspirit.com/api/v1/auth/feishu/callback?next=bad",
+		"http://localhost.evil.example:5173/api/v1/auth/feishu/callback",
+		"http://192.168.1.2:5173/api/v1/auth/feishu/callback",
 		"http://localhost:5173/api/v1/auth/feishu/callback#", "http://localhost:5173/api/v1/auth/feishu/callback?",
 		"http://user@localhost:5173/api/v1/auth/feishu/callback", "http://localhost:5173/api/v1/auth/feishu/%63allback",
 		"http://localhost:65536/api/v1/auth/feishu/callback", "http://localhost:0/api/v1/auth/feishu/callback",

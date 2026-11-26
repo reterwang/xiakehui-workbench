@@ -14,7 +14,7 @@ func testFeishuWikiOAuthMigration(t *testing.T, db *sql.DB, migration string) {
 	t.Helper()
 	tx, err := db.Begin()
 	require.NoError(t, err)
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if strings.HasPrefix(migration, "versioned/") {
 		_, err = tx.Exec(`CREATE SCHEMA feishu_wiki_migration_test;
 			SET LOCAL search_path TO feishu_wiki_migration_test;
@@ -26,7 +26,8 @@ func testFeishuWikiOAuthMigration(t *testing.T, db *sql.DB, migration string) {
 		id TEXT PRIMARY KEY, type TEXT, status TEXT, config TEXT, error_message TEXT, deleted_at TEXT
 	)`)
 	require.NoError(t, err)
-	const config = `{"credentials":{"app_id":"cli_fixture","app_secret":"enc:v1:fixture"},"resource_ids":["12345:parent"]}`
+	const config = `{"credentials":{"app_id":"cli_fixture","app_secret":"enc:v1:fixture"},` +
+		`"resource_ids":["12345:parent"]}`
 	cases := []struct {
 		id, kind, before, after string
 		deleted                 bool
@@ -43,7 +44,8 @@ func testFeishuWikiOAuthMigration(t *testing.T, db *sql.DB, migration string) {
 		if source.deleted {
 			deletedAt = "2026-11-24"
 		}
-		_, err = tx.Exec("INSERT INTO data_sources VALUES ($1,$2,$3,$4,'',$5)", source.id, source.kind, source.before, config, deletedAt)
+		_, err = tx.Exec("INSERT INTO data_sources VALUES ($1,$2,$3,$4,'',$5)",
+			source.id, source.kind, source.before, config, deletedAt)
 		require.NoError(t, err)
 	}
 	root := sqliteRepoRoot(t)
@@ -53,8 +55,8 @@ func testFeishuWikiOAuthMigration(t *testing.T, db *sql.DB, migration string) {
 	require.NoError(t, err)
 	for _, source := range cases {
 		var state, binding, storedConfig, message string
-		require.NoError(t, tx.QueryRow("SELECT status,feishu_user_id,config,error_message FROM data_sources WHERE id=$1", source.id).
-			Scan(&state, &binding, &storedConfig, &message))
+		row := tx.QueryRow("SELECT status,feishu_user_id,config,error_message FROM data_sources WHERE id=$1", source.id)
+		require.NoError(t, row.Scan(&state, &binding, &storedConfig, &message))
 		require.Equal(t, source.after, state, source.id)
 		require.Equal(t, config, storedConfig, source.id)
 		require.Empty(t, binding, source.id)

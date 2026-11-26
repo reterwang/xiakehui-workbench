@@ -14,10 +14,13 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-var errUserExportPermission = errors.New("the authorized Feishu account does not have export permission for this document")
+var errUserExportPermission = errors.New(
+	"the authorized Feishu account does not have export permission for this document",
+)
 
 func (c *Client) checkExportPermission(ctx context.Context, token, objType string) error {
-	path := "/open-apis/drive/v1/permissions/" + url.PathEscape(token) + "/members/auth?" + url.Values{"type": {objType}, "action": {"export"}}.Encode()
+	query := url.Values{"type": {objType}, "action": {"export"}}
+	path := "/open-apis/drive/v1/permissions/" + url.PathEscape(token) + "/members/auth?" + query.Encode()
 	var response struct {
 		ApiResponse
 		Data struct {
@@ -36,7 +39,10 @@ func (c *Client) checkExportPermission(ctx context.Context, token, objType strin
 	return nil
 }
 
-func ExportDocxWithAttachments(ctx context.Context, client *Client, input DocxFetchInput) ([]*types.FetchedItem, error) {
+// ExportDocxWithAttachments reads native Markdown and its media after checking export permission.
+func ExportDocxWithAttachments(
+	ctx context.Context, client *Client, input DocxFetchInput,
+) ([]*types.FetchedItem, error) {
 	if err := client.checkExportPermission(ctx, input.ObjToken, "docx"); err != nil {
 		return nil, err
 	}
@@ -101,14 +107,19 @@ func ExportDocxWithAttachments(ctx context.Context, client *Client, input DocxFe
 		}
 		attachmentIDs = append(attachmentIDs, childID)
 		children = append(children, &types.FetchedItem{
-			ExternalID: childID, Title: name, FileName: path.Join(mediaDir, SanitizeFileName(name)), Content: data, URL: input.URL,
-			ContentType: contentType, SourceResourceID: input.ResourceID, UpdatedAt: input.EditTime, CreatedAt: input.CreateTime,
-			Metadata: map[string]string{"channel": types.ChannelFeishu, "parent_doc_id": input.DocToken, "parent_node_token": input.DocToken, "attachment": "true"},
+			ExternalID: childID, Title: name, FileName: path.Join(mediaDir, SanitizeFileName(name)),
+			Content: data, URL: input.URL, ContentType: contentType, SourceResourceID: input.ResourceID,
+			UpdatedAt: input.EditTime, CreatedAt: input.CreateTime,
+			Metadata: map[string]string{
+				"channel": types.ChannelFeishu, "parent_doc_id": input.DocToken,
+				"parent_node_token": input.DocToken, "attachment": "true",
+			},
 		})
 	}
 	main := &types.FetchedItem{
-		ExternalID: input.DocToken, Title: input.Title, FileName: title + ".md", Content: []byte(markdown), ContentType: "text/markdown",
-		URL: input.URL, SourceResourceID: input.ResourceID, UpdatedAt: input.EditTime, CreatedAt: input.CreateTime, Metadata: input.BaseMeta,
+		ExternalID: input.DocToken, Title: input.Title, FileName: title + ".md",
+		Content: []byte(markdown), ContentType: "text/markdown", URL: input.URL, SourceResourceID: input.ResourceID,
+		UpdatedAt: input.EditTime, CreatedAt: input.CreateTime, Metadata: input.BaseMeta,
 	}
 	if len(attachmentIDs) > 0 {
 		main.FileName = path.Join(title, main.FileName)
@@ -134,14 +145,15 @@ func (c *Client) fetchUserDocxMarkdown(ctx context.Context, token string) (strin
 		} `json:"data"`
 	}
 	endpoint := "/open-apis/docs_ai/v1/documents/" + url.PathEscape(token) + "/fetch"
-	if err := c.DoRequest(ctx, http.MethodPost, endpoint, map[string]string{"format": "markdown"}, &response); err != nil {
+	payload := map[string]string{"format": "markdown"}
+	if err := c.DoRequest(ctx, http.MethodPost, endpoint, payload, &response); err != nil {
 		return "", fmt.Errorf("export Feishu Markdown: %w", err)
 	}
 	if response.Code != 0 {
 		return "", fmt.Errorf("export Feishu Markdown: code=%d msg=%s", response.Code, response.Msg)
 	}
 	if strings.TrimSpace(response.Data.Document.Content) == "" {
-		return "", errors.New("Feishu returned an empty Markdown document")
+		return "", errors.New("empty Markdown document from Feishu")
 	}
 	return response.Data.Document.Content, nil
 }
@@ -150,7 +162,8 @@ func (c *Client) downloadUserDocxMedia(ctx context.Context, kind, token string) 
 	var data []byte
 	var err error
 	if kind == "board" {
-		data, err = c.downloadRawBytes(ctx, "/open-apis/board/v1/whiteboards/"+url.PathEscape(token)+"/download_as_image")
+		endpoint := "/open-apis/board/v1/whiteboards/" + url.PathEscape(token) + "/download_as_image"
+		data, err = c.downloadRawBytes(ctx, endpoint)
 	} else {
 		data, err = c.downloadMediaFile(ctx, token)
 	}
@@ -158,7 +171,7 @@ func (c *Client) downloadUserDocxMedia(ctx context.Context, kind, token string) 
 		return nil, err
 	}
 	if len(data) == 0 {
-		return nil, errors.New("Feishu returned an empty media file")
+		return nil, errors.New("empty media file from Feishu")
 	}
 	return data, nil
 }

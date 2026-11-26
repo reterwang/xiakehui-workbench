@@ -1,3 +1,4 @@
+// Package userauth manages Feishu grants for individual data source configurators.
 package userauth
 
 import (
@@ -22,7 +23,9 @@ import (
 )
 
 const (
-	CallbackPath        = "/api/v1/feishu-wiki-oauth/callback"
+	// CallbackPath is the callback registered for browser-based consent.
+	CallbackPath = "/api/v1/feishu-wiki-oauth/callback"
+	// BrowserOAuthTTL is the lifetime of a pending browser authorization.
 	BrowserOAuthTTL     = 10 * time.Minute
 	browserAuthorizeURL = "https://accounts.feishu.cn/open-apis/authen/v1/authorize"
 )
@@ -34,6 +37,7 @@ type browserOAuthConfig struct {
 	localHTTP   bool
 }
 
+// NewConfiguredService enables platform browser consent when its callback is configured.
 func NewConfiguredService(db *gorm.DB, cfg *config.Config) *Service {
 	service := NewService(db)
 	if cfg == nil || cfg.FeishuAuth == nil {
@@ -41,11 +45,12 @@ func NewConfiguredService(db *gorm.DB, cfg *config.Config) *Service {
 	}
 	redirectURI := strings.TrimSpace(os.Getenv("FEISHU_WIKI_OAUTH_REDIRECT_URI"))
 	parsed, err := url.Parse(redirectURI)
-	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawPath != "" || parsed.Path != CallbackPath || strings.ContainsAny(redirectURI, "?#") {
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawPath != "" ||
+		parsed.Path != CallbackPath || strings.ContainsAny(redirectURI, "?#") {
 		return service
 	}
 	loopback := strings.EqualFold(parsed.Hostname(), "localhost") || net.ParseIP(parsed.Hostname()).IsLoopback()
-	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && loopback) {
+	if parsed.Scheme != "https" && (parsed.Scheme != "http" || !loopback) {
 		return service
 	}
 	service.browser = browserOAuthConfig{
@@ -55,6 +60,7 @@ func NewConfiguredService(db *gorm.DB, cfg *config.Config) *Service {
 	return service
 }
 
+// PlatformApp returns the configured browser-consent app if it is available.
 func (s *Service) PlatformApp() (App, bool) {
 	if !s.Enabled() || s.browser.redirectURI == "" || s.browser.tenantKey == "" || !s.browser.app.valid() {
 		return App{}, false
@@ -62,8 +68,10 @@ func (s *Service) PlatformApp() (App, bool) {
 	return s.browser.app, true
 }
 
+// SecureBrowserCookie allows a non-Secure cookie only on a configured loopback HTTP callback.
 func (s *Service) SecureBrowserCookie() bool { return !s.browser.localHTTP }
 
+// BrowserChallenge identifies a pending consent attempt and the URL to open.
 type BrowserChallenge struct {
 	AuthorizationURL string `json:"authorization_url"`
 	Attempt          string `json:"attempt"`
@@ -81,7 +89,10 @@ func browserChallengeFor(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
-func (s *Service) StartBrowser(ctx context.Context, tenantID uint64, userID, origin string) (BrowserChallenge, string, error) {
+// StartBrowser opens a consent attempt for a workspace member and returns its cookie verifier.
+func (s *Service) StartBrowser(
+	ctx context.Context, tenantID uint64, userID, origin string,
+) (BrowserChallenge, string, error) {
 	app, ok := s.PlatformApp()
 	if !ok {
 		return BrowserChallenge{}, "", datasource.ErrFeishuOAuthUnavailable
@@ -118,16 +129,24 @@ func (s *Service) StartBrowser(ctx context.Context, tenantID uint64, userID, ori
 		"scope": {scopes}, "state": {state}, "prompt": {"consent"},
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
 	}
-	return BrowserChallenge{browserAuthorizeURL + "?" + query.Encode(), challenge, int64(BrowserOAuthTTL.Seconds()), 2}, verifier, nil
+	return BrowserChallenge{
+		AuthorizationURL: browserAuthorizeURL + "?" + query.Encode(),
+		Attempt:          challenge,
+		ExpiresIn:        int64(BrowserOAuthTTL.Seconds()),
+		PollAfter:        2,
+	}, verifier, nil
 }
 
+// CompleteBrowser verifies the browser callback and completes the pending grant.
 func (s *Service) CompleteBrowser(ctx context.Context, state, verifier, code string) error {
-	if _, ok := s.PlatformApp(); !ok || len(verifier) != base64.RawURLEncoding.EncodedLen(32) || code == "" || len(state) > 4096 || !strings.HasPrefix(state, utils.EncPrefix) {
+	if _, ok := s.PlatformApp(); !ok || len(verifier) != base64.RawURLEncoding.EncodedLen(32) ||
+		code == "" || len(state) > 4096 || !strings.HasPrefix(state, utils.EncPrefix) {
 		return errors.New("飞书授权请求无效或已取消，请返回数据源重新授权")
 	}
 	plain, err := utils.DecryptStoredSecret(state)
 	var pending browserState
-	if err != nil || json.Unmarshal([]byte(plain), &pending) != nil || subtle.ConstantTimeCompare([]byte(pending.Challenge), []byte(browserChallengeFor(verifier))) != 1 {
+	if err != nil || json.Unmarshal([]byte(plain), &pending) != nil ||
+		subtle.ConstantTimeCompare([]byte(pending.Challenge), []byte(browserChallengeFor(verifier))) != 1 {
 		return errors.New("飞书授权请求无效，请返回数据源重新授权")
 	}
 	s.pendingMu.Lock()
@@ -148,12 +167,15 @@ func (s *Service) CompleteBrowser(ctx context.Context, state, verifier, code str
 	return nil
 }
 
-func (s *Service) completeBrowserGrant(ctx context.Context, owner attemptOwner, attempt *deviceAttempt, verifier, code string) error {
+func (s *Service) completeBrowserGrant(
+	ctx context.Context, owner attemptOwner, attempt *deviceAttempt, verifier, code string,
+) error {
 	if err := s.checkMember(ctx, owner.TenantID, owner.UserID); err != nil {
 		return err
 	}
 	tokens, status, err := s.exchange(ctx, attempt.app, url.Values{
-		"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {s.browser.redirectURI},
+		"grant_type": {"authorization_code"}, "code": {code},
+		"code_verifier": {verifier}, "redirect_uri": {s.browser.redirectURI},
 	})
 	if err != nil || status != http.StatusOK || tokens.Error != "" || tokens.Code != 0 {
 		return providerFailure(tokens.providerError, "完成飞书浏览器授权")

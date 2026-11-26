@@ -193,7 +193,8 @@ func (s *DataSourceService) updateDataSource(
 		return nil, datasource.ErrInvalidConfig
 	}
 	if isFeishuWiki && before != nil {
-		if slices.Contains(fields, "config") || ds.SyncDeletions || ds.SyncMode != types.SyncModeIncremental || ds.ConflictStrategy != types.ConflictStrategyOverwrite {
+		if slices.Contains(fields, "config") || ds.SyncDeletions ||
+			ds.SyncMode != types.SyncModeIncremental || ds.ConflictStrategy != types.ConflictStrategyOverwrite {
 			return nil, errors.New("请在数据源第二步授权并验证飞书父文档后修改同步范围")
 		}
 	}
@@ -264,7 +265,8 @@ func (s *DataSourceService) updateDataSource(
 			return nil, err
 		}
 	}
-	if rebind && (existing.Status == types.DataSourceStatusError || existing.ErrorMessage == datasource.ErrFeishuUserReauthorization.Error()) {
+	if rebind && (existing.Status == types.DataSourceStatusError ||
+		existing.ErrorMessage == datasource.ErrFeishuUserReauthorization.Error()) {
 		ds.Status = types.DataSourceStatusActive
 		ds.ErrorMessage = ""
 	}
@@ -1050,7 +1052,8 @@ func (s *DataSourceService) applyFetchedItem(
 			result.Failed++
 			recordSyncError(result, fetchFailureSyncError(item, errMsg))
 			reason := item.Metadata["error_reason_code"]
-			return reason == "dingtalk_document_too_large" || (ds.FeishuUserID != "" && (reason == "feishu_user_export_denied" || reason == "feishu_auth_or_permission")), nil
+			permissionDenied := reason == "feishu_user_export_denied" || reason == "feishu_auth_or_permission"
+			return reason == "dingtalk_document_too_large" || (ds.FeishuUserID != "" && permissionDenied), nil
 		} else {
 			logger.Infof(ctx, "skipping item %q (external_id=%s): no content or URL", item.Title, item.ExternalID)
 			result.Skipped++
@@ -1317,7 +1320,8 @@ func (s *DataSourceService) processSyncStreaming(
 		if ds.Type == types.ConnectorTypeFeishu && errors.Is(fetchErr, datasource.ErrFeishuUserReauthorization) {
 			wasPaused = true
 			s.pauseFeishuAuthorization(ds)
-			s.updateSyncRunResult(ctx, ds, syncLog, result, resultJSON, types.SyncLogStatusFailed, ds.ErrorMessage, wasPaused)
+			s.updateSyncRunResult(ctx, ds, syncLog, result, resultJSON,
+				types.SyncLogStatusFailed, ds.ErrorMessage, wasPaused)
 			return asynq.SkipRetry
 		}
 		s.updateSyncRunResult(ctx, ds, syncLog, result, resultJSON,
@@ -1476,6 +1480,7 @@ func (s *DataSourceService) ValidateCredentials(ctx context.Context, connectorTy
 	return nil
 }
 
+// ValidateFeishuWikiParent checks one Wiki parent using the current user's grant.
 func (s *DataSourceService) ValidateFeishuWikiParent(
 	ctx context.Context, link string, source *types.DataSource, credentials map[string]interface{},
 ) (types.Resource, error) {
@@ -1486,6 +1491,7 @@ func (s *DataSourceService) ValidateFeishuWikiParent(
 	return resources[0], nil
 }
 
+// ValidateFeishuWikiParents checks a data source's proposed Wiki scope using the current user's grant.
 func (s *DataSourceService) ValidateFeishuWikiParents(
 	ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
 ) ([]types.Resource, error) {
@@ -1504,7 +1510,8 @@ func (s *DataSourceService) ValidateFeishuWikiParents(
 	}
 	config := &types.DataSourceConfig{Type: types.ConnectorTypeFeishu, Credentials: credentials}
 	if source != nil {
-		if source.Type != types.ConnectorTypeFeishu || source.TenantID != tenantID || (source.FeishuUserID != "" && source.FeishuUserID != userID) {
+		if source.Type != types.ConnectorTypeFeishu || source.TenantID != tenantID ||
+			(source.FeishuUserID != "" && source.FeishuUserID != userID) {
 			return nil, datasource.ErrInvalidConfig
 		}
 		if len(credentials) == 0 {

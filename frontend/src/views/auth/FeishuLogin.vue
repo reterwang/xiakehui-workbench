@@ -81,5 +81,5 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(expiryTimer); window.remov
 }
 .qr-panel iframe { max-width: 100%; display: block; }
 .qr-status { padding: 24px; color: var(--td-text-color-secondary); }
-.qr-status p { margin: 12px 0 0; font-size: 14px; line-height: 1.6; }
+.qr-status p { margin: 12px 0 0; font-size: var(--app-text-base); line-height: 1.6; }
 </style>

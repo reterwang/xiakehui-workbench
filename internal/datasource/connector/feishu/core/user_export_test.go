@@ -29,41 +29,56 @@ func TestFeishuUserExportUsesNativeMarkdownAndDoesNotReadDeniedDocs(t *testing.T
 		t.Run(testCase.name, func(t *testing.T) {
 			markdown := "# Feishu Markdown\n\nExported document.\n"
 			if testCase.withMedia {
-				markdown += "![Diagram](https://feishu.cn/file/image-1)\n[附件.pdf](https://feishu.cn/file/asset-1)\n<whiteboard token=\"board-1\"></whiteboard>\n"
+				markdown += "![Diagram](https://feishu.cn/file/image-1)\n" +
+					"[附件.pdf](https://feishu.cn/file/asset-1)\n<whiteboard token=\"board-1\"></whiteboard>\n"
 			}
 			image := []byte("\x89PNG\r\n\x1a\nexample")
 			mux := http.NewServeMux()
-			mux.HandleFunc("GET /open-apis/drive/v1/permissions/doc-1/members/auth", func(w http.ResponseWriter, request *http.Request) {
+			permissionPath := "GET /open-apis/drive/v1/permissions/doc-1/members/auth"
+			mux.HandleFunc(permissionPath, func(w http.ResponseWriter, request *http.Request) {
 				if request.URL.Query().Get("action") != "export" || request.URL.Query().Get("type") != "docx" {
 					t.Error("incorrect export permission check")
 				}
 				_, _ = fmt.Fprintf(w, `{"data":{"auth_result":%t}}`, testCase.allowed)
 			})
-			mux.HandleFunc("POST /open-apis/docs_ai/v1/documents/doc-1/fetch", func(w http.ResponseWriter, request *http.Request) {
+			markdownPath := "POST /open-apis/docs_ai/v1/documents/doc-1/fetch"
+			mux.HandleFunc(markdownPath, func(w http.ResponseWriter, request *http.Request) {
 				var payload map[string]string
-				if err := json.NewDecoder(request.Body).Decode(&payload); err != nil || payload["format"] != "markdown" {
+				err := json.NewDecoder(request.Body).Decode(&payload)
+				if err != nil || payload["format"] != "markdown" {
 					t.Errorf("incorrect export request: %v (%v)", payload, err)
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"document": map[string]string{"content": markdown}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{"document": map[string]string{"content": markdown}},
+				})
 			})
-			mux.HandleFunc("GET /open-apis/docx/v1/documents/doc-1/blocks", func(w http.ResponseWriter, _ *http.Request) {
+			blocksPath := "GET /open-apis/docx/v1/documents/doc-1/blocks"
+			mux.HandleFunc(blocksPath, func(w http.ResponseWriter, _ *http.Request) {
 				if testCase.withMedia {
-					_, _ = fmt.Fprint(w, `{"data":{"items":[{"file":{"token":"asset-1","name":"附件.pdf"}},{"image":{"token":"image-1"}},{"image":{"token":"image-1"}},{"board":{"token":"board-1"}}]}}`)
+					_, _ = fmt.Fprint(w, `{"data":{"items":[
+						{"file":{"token":"asset-1","name":"附件.pdf"}},
+						{"image":{"token":"image-1"}},
+						{"image":{"token":"image-1"}},
+						{"board":{"token":"board-1"}}
+					]}}`)
 					return
 				}
 				_, _ = fmt.Fprint(w, `{"data":{"items":[]}}`)
 			})
-			mux.HandleFunc("GET /open-apis/drive/v1/medias/asset-1/download", func(w http.ResponseWriter, _ *http.Request) {
+			assetPath := "GET /open-apis/drive/v1/medias/asset-1/download"
+			mux.HandleFunc(assetPath, func(w http.ResponseWriter, _ *http.Request) {
 				if testCase.attachmentDenied {
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
 				_, _ = fmt.Fprint(w, "source attachment bytes")
 			})
-			mux.HandleFunc("GET /open-apis/drive/v1/medias/image-1/download", func(w http.ResponseWriter, _ *http.Request) {
+			imagePath := "GET /open-apis/drive/v1/medias/image-1/download"
+			mux.HandleFunc(imagePath, func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write(image)
 			})
-			mux.HandleFunc("GET /open-apis/board/v1/whiteboards/board-1/download_as_image", func(w http.ResponseWriter, _ *http.Request) {
+			boardPath := "GET /open-apis/board/v1/whiteboards/board-1/download_as_image"
+			mux.HandleFunc(boardPath, func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write(image)
 			})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -81,7 +96,8 @@ func TestFeishuUserExportUsesNativeMarkdownAndDoesNotReadDeniedDocs(t *testing.T
 				return "personal-token", time.Now().Add(time.Hour), nil
 			})
 			client.baseURL = server.URL
-			items, err := ExportDocxWithAttachments(context.Background(), client, DocxFetchInput{DocToken: "wiki-1", ObjToken: "doc-1", Title: "document"})
+			input := DocxFetchInput{DocToken: "wiki-1", ObjToken: "doc-1", Title: "document"}
+			items, err := ExportDocxWithAttachments(context.Background(), client, input)
 			if !testCase.allowed {
 				require.ErrorIs(t, err, errUserExportPermission)
 				require.Empty(t, items)

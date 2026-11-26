@@ -219,8 +219,10 @@ const maxFeishuDownloadBytes = int64(512 * 1024 * 1024) // 512 MB
 // fine, it just doesn't fit the sync budget.
 var ErrDownloadTooLarge = errors.New("download exceeds max size")
 
+// WikiNodeReadDeniedCode is the Wiki API's permission error for reading a node.
 const WikiNodeReadDeniedCode = 131006
 
+// APIError preserves the provider's error code for caller-side classification.
 type APIError struct {
 	Code    int
 	Message string
@@ -462,7 +464,9 @@ func (c *Client) ListWikiNodes(ctx context.Context, spaceID string, parentNodeTo
 			return nil, fmt.Errorf("list wiki nodes: %w", err)
 		}
 		if resp.Code != 0 {
-			return nil, &APIError{Code: resp.Code, Message: fmt.Sprintf("list wiki nodes error: code=%d msg=%s", resp.Code, resp.Msg)}
+			return nil, &APIError{
+				Code: resp.Code, Message: fmt.Sprintf("list wiki nodes error: code=%d msg=%s", resp.Code, resp.Msg),
+			}
 		}
 
 		for _, node := range resp.Data.Items {
@@ -497,7 +501,9 @@ func (c *Client) GetWikiNode(ctx context.Context, spaceID string, nodeToken stri
 		return WikiNode{}, fmt.Errorf("get wiki node: %w", err)
 	}
 	if resp.Code != 0 {
-		return WikiNode{}, &APIError{Code: resp.Code, Message: fmt.Sprintf("get wiki node error: code=%d msg=%s", resp.Code, resp.Msg)}
+		return WikiNode{}, &APIError{
+			Code: resp.Code, Message: fmt.Sprintf("get wiki node error: code=%d msg=%s", resp.Code, resp.Msg),
+		}
 	}
 
 	node := resp.Data.Node
@@ -785,7 +791,7 @@ func (c *Client) ExportAndDownload(ctx context.Context, objToken, objType string
 		return nil, "", err
 	}
 	if c.UsesUserToken() && len(data) == 0 {
-		return nil, "", errors.New("Feishu returned an empty document export")
+		return nil, "", errors.New("empty document export from Feishu")
 	}
 
 	// Build a sensible file name
@@ -856,9 +862,10 @@ func (c *Client) downloadRawBytes(ctx context.Context, path string) ([]byte, err
 			return nil, lastErr
 		}
 
-		if c.UsesUserToken() && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+		if c.UsesUserToken() && resp.StatusCode != http.StatusOK &&
+			resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxFeishuErrorPreviewBytes))
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if rejectedUserToken(resp.StatusCode, body) {
 				if ctx.Value(userTokenRetried{}) != nil {
 					return nil, datasource.ErrFeishuUserReauthorization
@@ -869,7 +876,8 @@ func (c *Client) downloadRawBytes(ctx context.Context, path string) ([]byte, err
 				return c.downloadRawBytes(context.WithValue(ctx, userTokenRetried{}, true), path)
 			}
 			if !isFeishuRateLimited(resp.StatusCode, body) {
-				return nil, fmt.Errorf("download failed: status=%d code=%s", resp.StatusCode, feishuErrorCode(string(body)))
+				return nil, fmt.Errorf("download failed: status=%d code=%s",
+					resp.StatusCode, feishuErrorCode(string(body)))
 			}
 			gate.cooldown(feishuRateLimitWait(resp.Header, time.Now()))
 			lastErr = fmt.Errorf("feishu download rate limited: status=%d", resp.StatusCode)

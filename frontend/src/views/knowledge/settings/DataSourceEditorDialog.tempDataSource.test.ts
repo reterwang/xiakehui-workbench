@@ -111,6 +111,7 @@ async function fixture({
     // the draft it lists through. Edit-mode cases swap a row in and reopen.
     dataSource: null,
   })
+  const auth = reactive({ currentTenantId: 7, currentUserId: 'user-one' })
   // The component's only console use is the diagnostic for a skipped create;
   // inherit the real console so anything else would still behave, and capture
   // the warning so it can be asserted on.
@@ -131,6 +132,7 @@ async function fixture({
         }
       }
       if (name === '@/api/datasource') return api
+      if (name === '@/stores/auth') return { useAuthStore: () => auth }
       return { default: {} }
     },
     URL, console: vmConsole,
@@ -208,9 +210,9 @@ test('a load without a connector type sends no request and reports nothing', asy
 test('a load without a knowledge base sends no request and reports nothing', async () => {
   const f = await fixture({ resources: TREE_RESOURCES })
   try {
-    f.vm.form.type = 'notion'
     f.props.kbId = '  '
     await nextTick()
+    f.vm.form.type = 'notion'
     await f.vm.loadResources()
     assert.deepEqual(f.calls, [])
     assert.deepEqual(f.resourceCalls, [])
@@ -226,9 +228,9 @@ test('restoring the parameters lets the same dialog create the draft on the next
     await f.vm.loadResources()
     assert.equal(f.creates(), 0)
 
-    f.vm.form.type = 'notion'
     f.props.kbId = '  '
     await nextTick()
+    f.vm.form.type = 'notion'
     await f.vm.loadResources()
     assert.equal(f.creates(), 0)
 
@@ -236,6 +238,7 @@ test('restoring the parameters lets the same dialog create the draft on the next
     // next load creates the draft and lists through it.
     f.props.kbId = 'kb-one'
     await nextTick()
+    f.vm.form.type = 'notion'
     await f.vm.loadResources()
     assert.equal(f.creates(), 1)
     assert.equal(f.vm.tempDsId, 'temp-one')

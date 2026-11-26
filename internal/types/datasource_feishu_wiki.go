@@ -2,12 +2,14 @@ package types
 
 import "errors"
 
+// Feishu Wiki parent settings describe the roots of a data source's sync scope.
 const (
 	FeishuWikiParentURLSetting  = "wiki_parent_url"
 	FeishuWikiParentURLsSetting = "wiki_parent_urls"
 	MaxFeishuWikiParents        = 20
 )
 
+// FeishuWikiParentURLs reads the configured parent links or the legacy single link.
 func (c *DataSourceConfig) FeishuWikiParentURLs() ([]string, error) {
 	single, hasSingle := c.Settings[FeishuWikiParentURLSetting]
 	multiple, hasMultiple := c.Settings[FeishuWikiParentURLsSetting]

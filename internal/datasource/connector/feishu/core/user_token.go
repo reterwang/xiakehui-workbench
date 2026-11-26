@@ -9,20 +9,26 @@ import (
 	"github.com/Tencent/WeKnora/internal/datasource"
 )
 
+// UserTokenProvider returns a user access token and can replace one the API rejected.
 type UserTokenProvider func(ctx context.Context, rejected string) (string, time.Time, error)
 
-type userTokenContextKey struct{}
-type userTokenRetried struct{}
+type (
+	userTokenContextKey struct{}
+	userTokenRetried    struct{}
+)
 
+// WithUserTokenProvider binds a user grant to one connector operation.
 func WithUserTokenProvider(ctx context.Context, provider UserTokenProvider) context.Context {
 	return context.WithValue(ctx, userTokenContextKey{}, provider)
 }
 
+// UserTokenProviderFromContext returns nil if the operation has no user grant.
 func UserTokenProviderFromContext(ctx context.Context) UserTokenProvider {
 	provider, _ := ctx.Value(userTokenContextKey{}).(UserTokenProvider)
 	return provider
 }
 
+// NewUserClient uses a user grant for Feishu requests and does not follow redirects.
 func NewUserClient(provider UserTokenProvider) *Client {
 	client := NewClient(&Config{BaseURL: feishuOpenBaseURL})
 	client.userToken = provider
@@ -30,6 +36,7 @@ func NewUserClient(provider UserTokenProvider) *Client {
 	return client
 }
 
+// UsesUserToken reports whether the client acts on behalf of a Feishu user.
 func (c *Client) UsesUserToken() bool { return c.userToken != nil }
 
 func (c *Client) getAccessToken(ctx context.Context) (string, error) {
@@ -73,7 +80,8 @@ func rejectedUserToken(status int, body []byte) bool {
 		case 99991663, 99991677:
 			return true
 		case 99991668:
-			return status == http.StatusUnauthorized || result.Msg == "Invalid access token for authorization. Please make a request with token attached."
+			return status == http.StatusUnauthorized ||
+				result.Msg == "Invalid access token for authorization. Please make a request with token attached."
 		}
 		if result.Code != 0 {
 			return false
