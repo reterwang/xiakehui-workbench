@@ -334,7 +334,7 @@ tbody tr:not(.imported):is(.selected, :hover) { background: var(--td-brand-color
 .empty, .muted { color: var(--td-text-color-secondary); }
 .empty { text-align: center; }
 .spacer { flex: 1; }
-.tag { font-size: 12px; background: var(--td-bg-color-secondarycontainer); border-radius: 4px; padding: 2px 8px; white-space: nowrap; }
+.tag { font-size: var(--app-text-xs); background: var(--td-bg-color-secondarycontainer); border-radius: var(--td-radius-default); padding: 2px 8px; white-space: nowrap; }
 .tag.success { color: var(--td-success-color); }
 .tag.failed, .failure { color: var(--td-error-color); }
 .result-list { max-height: 40vh; overflow: auto; list-style: none; margin: 0; padding: 0; }
