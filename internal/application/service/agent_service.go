@@ -1475,7 +1475,9 @@ func (s *agentService) registerTools(
 				continue
 			}
 			// This writer only needs catalog storage, avoiding a dependency on the skill installer.
-			writer := &TenantSkillService{skills: repository.NewTenantSkillRepository(s.db), resolver: s.storageResolver, now: time.Now}
+			writer := &TenantSkillService{
+				skills: repository.NewTenantSkillRepository(s.db), resolver: s.storageResolver, now: time.Now,
+			}
 			toolToRegister = tools.NewCreatePersonalSkillTool(writer)
 		case tools.ToolZloop:
 			gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)

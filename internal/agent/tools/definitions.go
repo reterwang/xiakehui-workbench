@@ -174,7 +174,11 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolDataAnalysis, Label: "数据分析", Description: "理解数据文件并进行数据分析", Group: ToolGroupData},
 		{Name: ToolDataSchema, Label: "查看数据元信息", Description: "获取表格文件的元信息", Group: ToolGroupData},
 		{Name: ToolZloop, Label: "Zloop", Description: "通过本人授权使用 Zloop 业务工具", Group: ToolGroupZloop},
-		{Name: ToolCreatePersonalSkill, Label: "创建个人 Skill", Description: "根据对话内容生成并保存个人技能，可在工具箱中查看和管理", Group: ToolGroupSkillCreate, Danger: true},
+		{
+			Name: ToolCreatePersonalSkill, Label: "创建个人 Skill",
+			Description: "根据对话内容生成并保存个人技能，可在工具箱中查看和管理",
+			Group:       ToolGroupSkillCreate, Danger: true,
+		},
 	}
 }
 

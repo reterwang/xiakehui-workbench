@@ -18,14 +18,17 @@ const personalSkillMaxBytes = 64 * 1024
 
 // CreatePersonalSkill deliberately bypasses the upload upsert and administrator
 // platform defaults. Validation, storage and the initial revision reuse the catalog pipeline.
-func (s *TenantSkillService) CreatePersonalSkill(ctx context.Context, manifest, callKey string) (*types.TenantSkillCatalogEntity, error) {
+func (s *TenantSkillService) CreatePersonalSkill(
+	ctx context.Context, manifest, callKey string,
+) (*types.TenantSkillCatalogEntity, error) {
 	caller := types.CallerFromContext(ctx)
 	principal, ok := types.PrincipalFromContext(ctx)
 	if !ok || principal.Type != types.PrincipalWebUser || principal.ActingVia != "" ||
 		repository.ToolUserID(ctx) == "" || caller.TenantID == 0 {
 		return nil, apperrors.NewForbiddenError("仅当前登录的网页用户可以创建个人技能")
 	}
-	if len(manifest) > personalSkillMaxBytes || !utf8.ValidString(manifest) || strings.ContainsRune(manifest, '\x00') || strings.TrimSpace(manifest) == "" {
+	if len(manifest) > personalSkillMaxBytes || !utf8.ValidString(manifest) ||
+		strings.ContainsRune(manifest, '\x00') || strings.TrimSpace(manifest) == "" {
 		return nil, apperrors.NewBadRequestError("SKILL.md 必须是非空 UTF-8 文本，且不超过 64 KiB")
 	}
 	if callKey == "" || len(callKey) > 1024 {
@@ -57,7 +60,8 @@ func (s *TenantSkillService) CreatePersonalSkill(ctx context.Context, manifest, 
 	id := uuid.NewSHA1(uuid.NameSpaceOID, identity).String()
 	var existing types.TenantSkillCatalogEntity
 	if err := db.Where("id = ?", id).First(&existing).Error; err == nil {
-		if existing.CreatedBy == caller.UserID && existing.TenantID == caller.TenantID && !existing.PlatformProvided && existing.BundleSHA256 == bundle.SHA256 {
+		if existing.CreatedBy == caller.UserID && existing.TenantID == caller.TenantID &&
+			!existing.PlatformProvided && existing.BundleSHA256 == bundle.SHA256 {
 			return &existing, nil
 		}
 		return nil, apperrors.NewConflictError("本次请求已经保存过其他内容，请重新发起创建")
@@ -70,9 +74,12 @@ func (s *TenantSkillService) CreatePersonalSkill(ctx context.Context, manifest, 
 		return nil, apperrors.NewConflictError("你已创建同名技能，请修改名称后再创建；原技能未修改")
 	}
 	now := s.now()
-	cat := &types.TenantSkillCatalogEntity{ID: id, TenantID: caller.TenantID, CreatedBy: caller.UserID,
+	cat := &types.TenantSkillCatalogEntity{
+		ID: id, TenantID: caller.TenantID, CreatedBy: caller.UserID,
 		Name: bundle.Name, Description: bundle.Description, Instructions: bundle.Instructions, Version: bundle.Version,
-		BundleSHA256: bundle.SHA256, Revision: 1, Enabled: true, PlatformProvided: false, CreatedAt: now, UpdatedAt: now}
+		BundleSHA256: bundle.SHA256, Revision: 1, Enabled: true,
+		PlatformProvided: false, CreatedAt: now, UpdatedAt: now,
+	}
 	if _, _, err := s.storeCatalogBundle(ctx, caller.TenantID, cat, archive, true); err != nil {
 		return nil, err
 	}
@@ -83,7 +90,10 @@ func (s *TenantSkillService) CreatePersonalSkill(ctx context.Context, manifest, 
 		}
 		if result.RowsAffected == 0 {
 			var saved types.TenantSkillCatalogEntity
-			if err := tx.Where("id = ? AND tenant_id = ? AND created_by = ? AND platform_provided = ? AND bundle_sha256 = ?", id, caller.TenantID, caller.UserID, false, bundle.SHA256).First(&saved).Error; err != nil {
+			if err := tx.Where(
+				"id = ? AND tenant_id = ? AND created_by = ? AND platform_provided = ? AND bundle_sha256 = ?",
+				id, caller.TenantID, caller.UserID, false, bundle.SHA256,
+			).First(&saved).Error; err != nil {
 				return apperrors.NewConflictError("同名技能或本次请求已被保存，请刷新后核对；原技能未修改")
 			}
 			*cat = saved

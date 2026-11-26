@@ -16,7 +16,9 @@ type personalSkillFake struct {
 	key   string
 }
 
-func (f *personalSkillFake) CreatePersonalSkill(_ context.Context, content, key string) (*types.TenantSkillCatalogEntity, error) {
+func (f *personalSkillFake) CreatePersonalSkill(
+	_ context.Context, _, key string,
+) (*types.TenantSkillCatalogEntity, error) {
 	f.calls++
 	f.key = key
 	return &types.TenantSkillCatalogEntity{ID: "created", Name: "weekly-report", Revision: 1}, nil
@@ -25,10 +27,12 @@ func (f *personalSkillFake) CreatePersonalSkill(_ context.Context, content, key 
 func TestPersonalSkillToolUsesConfirmationAndStableCallIdentity(t *testing.T) {
 	creator := &personalSkillFake{}
 	tool := NewCreatePersonalSkillTool(creator)
+	require.True(t, json.Valid(tool.Parameters()), "the model must receive a valid tool parameter schema")
 	args := json.RawMessage(`{"skill_md":"content"}`)
 	meta := &ToolExecContext{SessionID: "session", AssistantMessageID: "message", ToolCallID: "call"}
 	ctx := WithToolExecContext(context.Background(), meta)
-	readonly := NewConfirmedTool(tool, operations.RiskWrite, operations.Access{Level: types.AssistantAccessReadOnly}, nil)
+	readonly := NewConfirmedTool(tool, operations.RiskWrite,
+		operations.Access{Level: types.AssistantAccessReadOnly}, nil)
 	result, err := readonly.Execute(ctx, args)
 	require.NoError(t, err)
 	require.False(t, result.Success)
@@ -54,7 +58,8 @@ func TestPersonalSkillToolUsesConfirmationAndStableCallIdentity(t *testing.T) {
 		before := creator.calls
 		interactive, _ := ToolExecFromContext(interactiveCtx())
 		interactive.SessionID, interactive.AssistantMessageID, interactive.ToolCallID = "session", "message", "call"
-		wrapped := NewConfirmedTool(tool, operations.RiskWrite, operations.Access{Level: types.AssistantAccessConfirm}, gate)
+		wrapped := NewConfirmedTool(tool, operations.RiskWrite,
+			operations.Access{Level: types.AssistantAccessConfirm}, gate)
 		result, err = wrapped.Execute(WithToolExecContext(context.Background(), interactive), args)
 		require.NoError(t, err)
 		require.Equal(t, approved, result.Success)

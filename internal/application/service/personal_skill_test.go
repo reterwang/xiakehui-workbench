@@ -11,7 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const personalManifest = "---\nname: weekly-report\ndescription: Prepare a weekly report from confirmed facts.\n---\n\n# Weekly report\n\nUse when the user asks for a weekly report. Collect the supplied progress, blockers and next steps; output a Markdown report. Never invent data.\n"
+const personalManifest = "---\nname: weekly-report\n" +
+	"description: Prepare a weekly report from confirmed facts.\n---\n\n# Weekly report\n\n" +
+	"Use when the user asks for a weekly report. Collect the supplied progress, blockers and next steps; " +
+	"output a Markdown report. Never invent data.\n"
 
 func TestPersonalSkillCreationOwnershipRetryAndUploadCompatibility(t *testing.T) {
 	svc, db, ctx := revisionFixture(t)
@@ -29,9 +32,11 @@ func TestPersonalSkillCreationOwnershipRetryAndUploadCompatibility(t *testing.T)
 	again, err := svc.CreatePersonalSkill(ctx, personalManifest, "session/message/call")
 	require.NoError(t, err)
 	require.Equal(t, cat.ID, again.ID)
-	_, err = svc.CreatePersonalSkill(ctx, strings.ReplaceAll(personalManifest, "weekly-report", "another"), "session/message/call")
+	_, err = svc.CreatePersonalSkill(ctx,
+		strings.ReplaceAll(personalManifest, "weekly-report", "another"), "session/message/call")
 	require.Error(t, err)
-	_, err = svc.CreatePersonalSkill(ctx, strings.ReplaceAll(personalManifest, "Never invent data", "changed"), "another-call")
+	_, err = svc.CreatePersonalSkill(ctx,
+		strings.ReplaceAll(personalManifest, "Never invent data", "changed"), "another-call")
 	require.ErrorContains(t, err, "同名")
 	var count int64
 	require.NoError(t, db.Model(&types.TenantSkillCatalogEntity{}).Count(&count).Error)
@@ -44,7 +49,8 @@ func TestPersonalSkillCreationOwnershipRetryAndUploadCompatibility(t *testing.T)
 	_, err = svc.ReadCatalogFile(serverToolUser(1, "other-user"), 1, cat.ID, "SKILL.md")
 	require.Error(t, err)
 	// Existing same-name ZIP upload still updates the definition and records a revision.
-	updated, err := svc.RegisterCatalogFromArchive(ctx, 1, revisionZip(t, "weekly-report", "2", "updated through upload"))
+	updated, err := svc.RegisterCatalogFromArchive(ctx, 1,
+		revisionZip(t, "weekly-report", "2", "updated through upload"))
 	require.NoError(t, err)
 	require.Equal(t, cat.ID, updated.ID)
 	require.EqualValues(t, 2, updated.Revision)
@@ -57,13 +63,15 @@ func TestPersonalSkillToolRegistrationIsExplicitAndIndependentOfSandbox(t *testi
 		allowed []string
 		want    bool
 	}{
-		{"defaults off", nil, false}, {"empty off", []string{}, false},
+		{"defaults off", nil, false},
+		{"empty off", []string{}, false},
 		{"explicit on", []string{tools.ToolCreatePersonalSkill}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			model := &fakeAgentChatModel{}
 			engine, err := (&agentService{db: db}).CreateAgentEngine(ctx,
-				&types.AgentConfig{AllowedTools: test.allowed, SkillsEnabled: false}, model, nil, nil, "session", "message")
+				&types.AgentConfig{AllowedTools: test.allowed, SkillsEnabled: false},
+				model, nil, nil, "session", "message")
 			require.NoError(t, err)
 			_, err = engine.Execute(ctx, "session", "message", "hello", nil)
 			require.NoError(t, err)
@@ -82,7 +90,9 @@ func TestPersonalSkillAdminStaysPrivateAndRejectsNonWebIdentity(t *testing.T) {
 	for _, bad := range []context.Context{
 		context.Background(),
 		types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalAPITenant, ID: "api"}),
-		types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalWebUser, ID: "manager", ActingVia: "automation:test"}),
+		types.WithPrincipal(ctx, types.Principal{
+			Type: types.PrincipalWebUser, ID: "manager", ActingVia: "automation:test",
+		}),
 	} {
 		_, err := svc.CreatePersonalSkill(bad, personalManifest, "bad-call")
 		require.Error(t, err)
