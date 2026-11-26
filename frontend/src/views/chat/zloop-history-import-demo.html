@@ -122,8 +122,11 @@
     td { border-top: 1px solid var(--line); font-size: 13px; }
     .check-cell { width: 41px; text-align: center; }
     .check-cell input { margin: 0; vertical-align: middle; width: 16px; height: 16px; accent-color: var(--green); }
-    .candidate-name { cursor: pointer; font-weight: 550; overflow-wrap: anywhere; }
-    .candidate-row:hover, .candidate-row.selected { background: #f2faf5; }
+    .candidate-name { font-weight: 550; overflow-wrap: anywhere; }
+    label.candidate-name { cursor: pointer; }
+    .candidate-row:not(.imported):is(:hover, .selected) { background: #f2faf5; }
+    .candidate-row.imported { background: #f2f3f2; color: var(--muted); }
+    .candidate-row.imported input { cursor: default; }
     .meta { color: var(--muted); white-space: nowrap; }
     .imported-note { color: var(--muted); font-size: 11px; display: block; }
     .table-empty { text-align: center; color: var(--muted); padding: 28px 8px; }
@@ -456,12 +459,16 @@
       byId('prev-page').disabled = loading || page === 1;
       byId('next-page').disabled = loading || page === pageCount;
       const empty = loading ? '正在加载 Zloop 会话…' : invalidDates ? '开始日期不能晚于结束日期。' : '未找到符合条件的会话，试试调整筛选。';
-      byId('candidates').innerHTML = !loading && rows.length ? rows.map((entry) => `
-        <tr class="candidate-row">
-          <td class="check-cell"><input type="checkbox" id="pick-${entry.id}" aria-label="选择${escapeHtml(entry.title)}" data-candidate="${entry.id}"></td>
-          <td><label for="pick-${entry.id}" class="candidate-name">${escapeHtml(entry.title)}</label>${conversations.has(`native-${entry.id}`) ? '<span class="imported-note">已导入</span>' : ''}</td>
-          <td class="meta">${entry.source}</td><td class="meta">${formatDate(entry.date)}</td>
-        </tr>`).join('') : `<tr><td colspan="4" class="table-empty">${empty}</td></tr>`;
+      byId('candidates').innerHTML = !loading && rows.length ? rows.map((entry) => {
+        const imported = conversations.has(`native-${entry.id}`);
+        const title = escapeHtml(entry.title);
+        return `
+          <tr class="candidate-row${imported ? ' imported' : ''}">
+            <td class="check-cell"><input type="checkbox" id="pick-${entry.id}" aria-label="${imported ? '已导入：' : '选择'}${title}" ${imported ? 'disabled' : `data-candidate="${entry.id}"`}></td>
+            <td>${imported ? `<span class="candidate-name">${title}</span><span class="imported-note">已导入</span>` : `<label for="pick-${entry.id}" class="candidate-name">${title}</label>`}</td>
+            <td class="meta">${entry.source}</td><td class="meta">${formatDate(entry.date)}</td>
+          </tr>`;
+      }).join('') : `<tr><td colspan="4" class="table-empty">${empty}</td></tr>`;
       renderSelection();
     }
 
