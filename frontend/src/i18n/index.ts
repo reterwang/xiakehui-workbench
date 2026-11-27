@@ -1,4 +1,5 @@
 import { createI18n } from 'vue-i18n'
+import { personalSkillCreateMessages } from './personalSkillCreate.ts'
 import zhCN from './locales/zh-CN.ts'
 import ruRU from './locales/ru-RU.ts'
 import enUS from './locales/en-US.ts'
@@ -40,7 +41,7 @@ const i18n = createI18n({
   // to avoid flooding the console and slowing renders during history loads.
   warnHtmlMessage: false,
   messages: Object.fromEntries(Object.entries(messages).map(([locale, bundle]) => [
-    locale, { ...bundle, feishuWikiUser: feishuWikiUserMessages[locale as keyof typeof feishuWikiUserMessages] },
+    locale, { ...bundle, personalSkillCreate: personalSkillCreateMessages[locale.startsWith('zh') ? 'zh' : 'en'], feishuWikiUser: feishuWikiUserMessages[locale as keyof typeof feishuWikiUserMessages] },
   ]))
 })
 

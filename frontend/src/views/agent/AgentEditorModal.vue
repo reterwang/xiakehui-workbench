@@ -2546,6 +2546,7 @@ const toolTexts = computed<Record<string, ToolText>>(() => ({
   data_analysis: { label: t('agentEditor.tools.dataAnalysis'), description: t('agentEditor.tools.dataAnalysisDesc') },
   data_schema: { label: t('agentEditor.tools.dataSchema'), description: t('agentEditor.tools.dataSchemaDesc') },
   zloop: { label: 'Zloop', description: t('zloopConnection.agentTool') },
+  create_personal_skill: { label: t('personalSkillCreate.label'), description: t('personalSkillCreate.description') },
 }));
 
 // 工具分组元信息
@@ -2557,6 +2558,7 @@ const toolGroups = computed(() => [
   { key: 'wiki_issue', label: t('agentEditor.tools.groupWikiIssue') },
   { key: 'data', label: t('agentEditor.tools.groupData') },
   { key: 'zloop', label: 'Zloop' },
+  { key: 'skill_create', label: t('personalSkillCreate.group') },
 ]);
 
 // 知识库分组：我的 vs 共享的

@@ -28,6 +28,7 @@ const (
 	ToolDataAnalysis        = "data_analysis"
 	ToolDataSchema          = "data_schema"
 	ToolZloop               = "zloop"
+	ToolCreatePersonalSkill = "create_personal_skill"
 	ToolWebSearch           = "web_search"
 	ToolWebFetch            = "web_fetch"
 	// Unified reading: workspace access follows sandbox file capability;
@@ -92,13 +93,14 @@ const (
 
 // Tool groups the agent editor sections its checkboxes by.
 const (
-	ToolGroupBase      = "base"
-	ToolGroupRAG       = "rag"
-	ToolGroupWikiRead  = "wiki_read"
-	ToolGroupWikiEdit  = "wiki_edit"
-	ToolGroupWikiIssue = "wiki_issue"
-	ToolGroupData      = "data"
-	ToolGroupZloop     = "zloop"
+	ToolGroupBase        = "base"
+	ToolGroupRAG         = "rag"
+	ToolGroupWikiRead    = "wiki_read"
+	ToolGroupWikiEdit    = "wiki_edit"
+	ToolGroupWikiIssue   = "wiki_issue"
+	ToolGroupData        = "data"
+	ToolGroupZloop       = "zloop"
+	ToolGroupSkillCreate = "skill_create"
 )
 
 // AvailableTool describes a tool an agent's allowed_tools list may select.
@@ -172,6 +174,11 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolDataAnalysis, Label: "数据分析", Description: "理解数据文件并进行数据分析", Group: ToolGroupData},
 		{Name: ToolDataSchema, Label: "查看数据元信息", Description: "获取表格文件的元信息", Group: ToolGroupData},
 		{Name: ToolZloop, Label: "Zloop", Description: "通过本人授权使用 Zloop 业务工具", Group: ToolGroupZloop},
+		{
+			Name: ToolCreatePersonalSkill, Label: "创建个人 Skill",
+			Description: "根据对话内容生成并保存个人技能，可在工具箱中查看和管理",
+			Group:       ToolGroupSkillCreate, Danger: true,
+		},
 	}
 }
 

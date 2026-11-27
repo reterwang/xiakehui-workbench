@@ -20,6 +20,7 @@ import { mcpToolViewerMessages } from './mcpToolViewer.ts'
 import { zloopConnectionMessages } from './zloopConnection.ts'
 import { modelAccountVisibilityMessages } from './modelAccountVisibility.ts'
 import { feishuWikiUserMessages } from './feishuWikiUser.ts'
+import { personalSkillCreateMessages } from './personalSkillCreate.ts'
 
 import enUS from './locales/en-US.ts'
 import jaJP from './locales/ja-JP.ts'
@@ -38,12 +39,12 @@ const baseLocaleBundles = {
 } as const
 
 export const LOCALE_BUNDLES = {
-  'en-US': { ...baseLocaleBundles['en-US'], feishuWikiUser: feishuWikiUserMessages['en-US'] },
-  'zh-CN': { ...baseLocaleBundles['zh-CN'], feishuWikiUser: feishuWikiUserMessages['zh-CN'] },
-  'zh-TW': { ...baseLocaleBundles['zh-TW'], feishuWikiUser: feishuWikiUserMessages['zh-TW'] },
-  'ko-KR': { ...baseLocaleBundles['ko-KR'], feishuWikiUser: feishuWikiUserMessages['ko-KR'] },
-  'ja-JP': { ...baseLocaleBundles['ja-JP'], feishuWikiUser: feishuWikiUserMessages['ja-JP'] },
-  'ru-RU': { ...baseLocaleBundles['ru-RU'], feishuWikiUser: feishuWikiUserMessages['ru-RU'] },
+  'en-US': { ...baseLocaleBundles['en-US'], personalSkillCreate: personalSkillCreateMessages.en, feishuWikiUser: feishuWikiUserMessages['en-US'] },
+  'zh-CN': { ...baseLocaleBundles['zh-CN'], personalSkillCreate: personalSkillCreateMessages.zh, feishuWikiUser: feishuWikiUserMessages['zh-CN'] },
+  'zh-TW': { ...baseLocaleBundles['zh-TW'], personalSkillCreate: personalSkillCreateMessages.zh, feishuWikiUser: feishuWikiUserMessages['zh-TW'] },
+  'ko-KR': { ...baseLocaleBundles['ko-KR'], personalSkillCreate: personalSkillCreateMessages.en, feishuWikiUser: feishuWikiUserMessages['ko-KR'] },
+  'ja-JP': { ...baseLocaleBundles['ja-JP'], personalSkillCreate: personalSkillCreateMessages.en, feishuWikiUser: feishuWikiUserMessages['ja-JP'] },
+  'ru-RU': { ...baseLocaleBundles['ru-RU'], personalSkillCreate: personalSkillCreateMessages.en, feishuWikiUser: feishuWikiUserMessages['ru-RU'] },
 }
 
 export type LocaleName = keyof typeof LOCALE_BUNDLES
