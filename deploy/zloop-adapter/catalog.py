@@ -19,6 +19,7 @@ PRIVATE_HEADERS = re.compile(r"(?i)^(?:authorization|proxy-authorization|cookie|
 PATH_TRAVERSAL = re.compile(r"(?:^|[/\\=\"'@:])\.\.(?:[/\\]|$)")
 ARRAY_TYPES = {"ints", "strings", "stringArray", "stringSlice"}
 DESTRUCTIVE = {"abort", "cancel", "cleanup", "delete", "reject", "remove", "revocation", "revoke", "rollback"}
+AGENT_SESSION_KEY = "agent-session-key"
 
 
 @dataclass(frozen=True)
@@ -45,12 +46,17 @@ class Command:
     def name(self):
         return "zloop_" + "_".join(part.lstrip("+").replace("-", "_") for part in self.path)
 
+    @property
+    def session_bound(self):
+        return self.path[:1] == ("chat",) and AGENT_SESSION_KEY in self.flags
+
     def tool(self):
         query = self.description.startswith(("查询", "列出", "读取", "查看", "Read ", "List "))
         destructive = any(DESTRUCTIVE.intersection(part.lstrip("+").split("-")) for part in self.path)
         properties = {
             "flags": {"type": "object", "additionalProperties": False, "properties": {
                 name: flag.schema() for name, flag in self.flags.items()
+                if not (self.session_bound and name == AGENT_SESSION_KEY)
             }},
             "files": {"type": "object", "description": "Stage files by relative path; values are base64.",
                       "additionalProperties": {"type": "string"}},
@@ -220,7 +226,7 @@ def trial_arguments(command, values, work):
     return decoded
 
 
-def argv(command, arguments, work):
+def argv(command, arguments, work, *, agent_session_key=None):
     if type(arguments) is not dict or set(arguments) - {"flags", "positionals", "files", "read_files", "stdin"}:
         raise ValueError("Invalid tool arguments")
     flags = arguments.get("flags", {})
@@ -229,6 +235,10 @@ def argv(command, arguments, work):
         raise ValueError("Only documented flags and positional arguments are accepted")
     values = [text_value(value) for value in values]
     tokens = list(command.path)
+    if command.session_bound:
+        if AGENT_SESSION_KEY in flags or not agent_session_key:
+            raise ValueError("The agent session key must be set by the adapter")
+        tokens.append(f"--{AGENT_SESSION_KEY}={agent_session_key}")
     for name, value in flags.items():
         kind = command.flags[name].kind
         if kind in ARRAY_TYPES and (type(value) is not list or len(value) > 64):
