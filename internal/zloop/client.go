@@ -77,7 +77,8 @@ type Reply struct {
 }
 
 type Failure struct {
-	Code string
+	Code    string
+	Message string
 }
 
 func (failure *Failure) Error() string { return failure.Code }
@@ -228,7 +229,8 @@ type ApprovalArguments struct {
 }
 
 type adapterError struct {
-	Code string `json:"code"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 func errorCode(upstream adapterError) string {
@@ -405,7 +407,7 @@ func (session *ToolSession) Call(ctx context.Context, sessionID, callID, name st
 		return nil, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
 	}
 	if toolReply.IsError || toolReply.Structured.IsError {
-		return nil, &Failure{Code: errorCode(toolReply.Structured.Error)}
+		return nil, &Failure{Code: errorCode(toolReply.Structured.Error), Message: toolReply.Structured.Error.Message}
 	}
 	if len(toolReply.Structured.Data) == 0 || (name == ApprovalTool && toolReply.Structured.Data[0] != '{') {
 		return nil, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}

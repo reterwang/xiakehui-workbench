@@ -25,6 +25,10 @@ func TestCompletionBudgetFollowsModelOutputLimit(t *testing.T) {
 }
 
 func TestToolExecutionTimeout(t *testing.T) {
+	assert.Equal(t, 15*time.Minute+15*time.Second,
+		toolExecutionTimeout("call_zloop_tool", `{"name":"zloop_chat_remote","arguments":{}}`))
+	assert.Equal(t, 60*time.Second,
+		toolExecutionTimeout("call_zloop_tool", `{"name":"zloop_oa_approval_pending","arguments":{}}`))
 	// shell_exec and browser human steps keep their longer budgets.
 	assert.Equal(t, 10*time.Minute+5*time.Second, toolExecutionTimeout("shell_exec"))
 	for _, method := range []string{"request_help", "tab_borrow"} {

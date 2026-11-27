@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from business import BusinessAdapter, PILOT_TOOL
 from catalog import MAINTENANCE, argv, discover
+from remote_tasks import STATUS_DEFINITION, STATUS_TOOL
 from zloop_adapter import server
 from zloop_adapter.config import Config
 from zloop_adapter.security import sign_request
@@ -90,7 +91,8 @@ class BusinessTests(unittest.TestCase):
         runner = FakeRunner()
         config = self.config(execution_mode="mock")
         service = BusinessAdapter(config, LAUNCHER, runner=runner, commands=self.commands)
-        self.enterContext(patch.object(server, "TOOLS", [*server.TOOLS, *(cmd.tool() for cmd in self.commands.values())]))
+        self.enterContext(patch.object(server, "TOOLS", [*server.TOOLS, STATUS_DEFINITION,
+                                                        *(cmd.tool() for cmd in self.commands.values())]))
         client = self.enterContext(TestClient(server.create_app(config, service)))
 
         def rpc(method, params=None, user="alice", workspace="1", **claims):
@@ -131,7 +133,8 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(rpc("tools/list").status_code, 403)
         response = rpc("tools/list", workspace_member=True)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual({tool["name"] for tool in response.json()["result"]["tools"]}, {*self.commands, PILOT_TOOL})
+        self.assertEqual({tool["name"] for tool in response.json()["result"]["tools"]},
+                         {*self.commands, PILOT_TOOL, STATUS_TOOL})
         self.assertLess(len(response.content), 1 << 20)
 
         bindings = self.bind_users(service)
@@ -205,6 +208,30 @@ class BusinessTests(unittest.TestCase):
         workspace.mkdir(parents=True)
         result = asyncio.run(adapter.business.invoke(worker, workspace, ("version",), None))
         self.assertEqual(result["version"], "0.0.110")
+
+    def test_signed_remote_task_status_and_no_duplicate_submission(self):
+        runner, service, rpc, call = self.signed_client()
+        bindings = self.bind_users(service)
+
+        async def remote(worker, workspace, command, collector):
+            runner.calls.append((worker, workspace, command, None))
+            await asyncio.sleep(.15)
+            collector.accept(b'{"ok":true,"data":{"type":"stream.done","final_text":"signed final"}}')
+            return collector.answer
+
+        runner.invoke_remote = remote
+        arguments = {"flags": {"message": "fixture query"}}
+        first = call(REMOTE, arguments, "alice", bindings["alice"])
+        self.assertEqual(first["data"]["status"], "running")
+        task_id = first["data"]["task_id"]
+        duplicate = call(REMOTE, arguments, "alice", bindings["alice"])
+        self.assertEqual(duplicate["data"]["task_id"], task_id)
+        denied = call(STATUS_TOOL, {"task_id": task_id}, "bob", bindings["bob"])
+        self.assertEqual(denied["error"]["code"], "TASK_NOT_FOUND")
+        __import__('time').sleep(.2)
+        completed = call(STATUS_TOOL, {"task_id": task_id}, "alice", bindings["alice"])
+        self.assertEqual(completed["data"]["final_answer"], "signed final")
+        self.assertEqual(len(runner.calls), 1)
 
     def test_real_cli_business_arguments_inside_isolated_workspace(self):
         config = self.config(execution_mode="live", executable=CLI,

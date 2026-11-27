@@ -103,6 +103,9 @@ const emptyResponseRetryNotice = "<runtime_event>\n" +
 	"provide a final response when the task is ready to conclude.\"}\n</runtime_event>"
 
 func toolExecutionTimeout(toolName string, arguments ...string) time.Duration {
+	if toolName == "call_zloop_tool" && len(arguments) > 0 && agenttools.IsZloopRemoteCall(arguments[0]) {
+		return agenttools.ZloopRemoteTimeout
+	}
 	if toolName == "local_browser" && len(arguments) > 0 {
 		var input struct {
 			Method string `json:"method"`

@@ -17,9 +17,10 @@ from pathlib import Path
 import uvicorn
 
 from catalog import argv, discover, private_path
+from remote_tasks import REMOTE_TOOLS, STATUS_DEFINITION, STATUS_TOOL, RemoteTasks, cli_error, run_stream
 from zloop_adapter import server
 from zloop_adapter.config import load_config
-from zloop_adapter.runner import CliRunner, RunnerError, _error_code, _strict_json
+from zloop_adapter.runner import CliRunner, RunnerError, _strict_json
 from zloop_adapter.service import AdapterService, ServiceError, _SECRET_VALUE, _private_directory
 
 
@@ -49,6 +50,16 @@ class BusinessRunner(CliRunner):
                            WEKNORA_ZLOOP_WORKSPACE=workspace, ZLOOP_NO_UPDATE_NOTICE="1")
         return environment
 
+    def stream_environment(self, worker, workspace):
+        reset = EXECUTION_FILES.set((str(workspace), ""))
+        try:
+            return self._environment(worker)
+        finally:
+            EXECUTION_FILES.reset(reset)
+
+    async def invoke_remote(self, worker, workspace, command, collector):
+        return await run_stream(self, worker, workspace, command, collector)
+
     async def invoke(self, worker, workspace, command, stdin):
         self.base._verify_executable()
         with (tempfile.NamedTemporaryFile(dir=worker, mode="w", encoding="utf-8") if stdin is not None else nullcontext()) as stream:
@@ -69,7 +80,7 @@ class BusinessRunner(CliRunner):
         except UnicodeError as error:
             raise RunnerError("UPSTREAM_SCHEMA_MISMATCH") from error
         if isinstance(payload, dict) and payload.get("ok") is False:
-            raise RunnerError(_error_code(payload))
+            raise cli_error(payload)
         if exit_code:
             raise RunnerError("CLI_FAILED")
         if isinstance(payload, dict) and payload.get("ok") is True and "data" in payload:
@@ -131,6 +142,8 @@ def collect_files(files, workspace, limit):
 
 
 class BusinessAdapter(AdapterService):
+    sanitize_result = staticmethod(sanitized)
+
     def __init__(self, config, launcher, *, runner=None, commands=None):
         super().__init__(config, runner)
         try:
@@ -141,16 +154,17 @@ class BusinessAdapter(AdapterService):
                     commands = discover(self.runner.executable)
             self.commands = commands
             self.business = BusinessRunner(self.runner, config, launcher) if isinstance(self.runner, CliRunner) else runner
+            self.remote_tasks = RemoteTasks(self)
         except BaseException:
             self._state_lock.close()
             raise
 
     def allowed_tools(self, actor):
         legacy = super().allowed_tools(actor)
-        return [*legacy, *self.commands] if PILOT_TOOL in legacy else legacy
+        return [*legacy, *self.commands, STATUS_TOOL] if PILOT_TOOL in legacy else legacy
 
     async def call_tool(self, actor, tool, arguments):
-        if tool not in self.commands:
+        if tool not in self.commands and tool != STATUS_TOOL:
             return await super().call_tool(actor, tool, arguments)
         started = time.monotonic()
         outcome = "INTERNAL_ERROR"
@@ -160,6 +174,17 @@ class BusinessAdapter(AdapterService):
                 raise ServiceError("TOOL_FORBIDDEN", "A signed invocation for the active personal binding is required.", 403)
             self._require_runner()
             binding = self._active_binding(actor)
+            if tool == STATUS_TOOL:
+                if not isinstance(arguments, dict) or set(arguments) != {"task_id"} or not isinstance(arguments["task_id"], str):
+                    raise ServiceError("INVALID_ARGUMENTS", "A task ID is required.")
+                self._assert_current(actor, binding)
+                row = self.remote_tasks.record(actor, arguments["task_id"])
+                data = self.remote_tasks.recover(actor, binding, row)
+                outcome = "OK"
+                return self._result(actor, tool, data)
+            if tool == "zloop_chat_cancel":
+                argv(self.commands[tool], arguments, self.config.state_root, agent_session_key="codex:cancel")
+                await self.remote_tasks.stop_local(actor)
             async with self._locks.setdefault(actor.sub, asyncio.Lock()):
                 self._assert_current(actor, binding)
                 worker = self._worker_path(binding["worker_ref"])
@@ -186,6 +211,12 @@ class BusinessAdapter(AdapterService):
                                 Path(output.name).unlink(missing_ok=True)
                 except (TypeError, ValueError, binascii.Error):
                     raise ServiceError("INVALID_ARGUMENTS", "The command arguments or workspace files are invalid.") from None
+                if tool in REMOTE_TOOLS and hasattr(self.business, "invoke_remote"):
+                    if outputs or stdin is not None:
+                        raise ServiceError("INVALID_ARGUMENTS", "Remote analysis accepts CLI flags and staged attachments.")
+                    data = self.remote_tasks.submit(actor, binding, worker, workspace, tool, command)
+                    outcome = "OK"
+                    return self._result(actor, tool, data)
                 task = asyncio.current_task()
                 self._running.setdefault(actor.sub, set()).add(task)
                 try:
@@ -199,6 +230,8 @@ class BusinessAdapter(AdapterService):
                 finally:
                     self._running[actor.sub].discard(task)
                 data = sanitized(data)
+                if tool == "zloop_chat_cancel":
+                    self.remote_tasks.cancelled(actor)
                 if outputs:
                     data = {"result": data, "files": collect_files(outputs, workspace, self.config.max_output_bytes)}
                 if len(json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > self.config.max_output_bytes:
@@ -221,6 +254,7 @@ def main():
     config = load_config(args.config)
     adapter = BusinessAdapter(config, Path(__file__).resolve().parent / "business-bin" / "zloop")
     server.TOOLS.extend(command.tool() for command in adapter.commands.values())
+    server.TOOLS.append(STATUS_DEFINITION)
     uvicorn.run(server.create_app(config, adapter), host=config.host, port=config.port, access_log=False, workers=1)
 
 
