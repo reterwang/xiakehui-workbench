@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func RegisterZloopRoutes(router *gin.RouterGroup, db *gorm.DB, auth *AuthHandler) {
+func RegisterZloopRoutes(router *gin.RouterGroup, db *gorm.DB, auth *AuthHandler, skills *SkillHandler) {
 	client, err := zloop.Default()
 	if err != nil {
 		logger.Errorf(context.Background(), "Zloop configuration: %v", err)
@@ -27,6 +27,11 @@ func RegisterZloopRoutes(router *gin.RouterGroup, db *gorm.DB, auth *AuthHandler
 	routes.POST("/check-connection", zloopControl(client, db, auth, zloop.Check))
 	routes.DELETE("/binding", zloopControl(client, db, auth, zloop.Revoke))
 	registerZloopHistoryRoutes(routes, db, client)
+	if skills != nil {
+		if writer, ok := skills.catalog.(zloopSkillWriter); ok {
+			registerZloopSkillRoutes(routes, db, client, writer)
+		}
+	}
 }
 
 func zloopControl(client *zloop.Client, db *gorm.DB, auth *AuthHandler, operation string) gin.HandlerFunc {

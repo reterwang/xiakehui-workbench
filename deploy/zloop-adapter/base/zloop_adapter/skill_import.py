@@ -1,0 +1,127 @@
+import hashlib
+import json
+import re
+import stat
+import unicodedata
+import zipfile
+from io import BytesIO
+
+from .commands import _arguments, _text
+from .history import selection
+
+
+SKILL_ROUTES = {
+    "/v1/skills/list": "skill_list",
+    "/v1/skills/resolve": "skill_resolve",
+    "/v1/skills/archive": "skill_archive",
+}
+PAGE_SIZE = 10
+MAX_PAGE = 100
+MAX_BUNDLE_BYTES = 8 << 20
+MAX_BUNDLE_FILES = 512
+_PUBLIC_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z", re.IGNORECASE | re.ASCII)
+_VERSION_ID = re.compile(r"(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z",
+                         re.IGNORECASE | re.ASCII)
+
+
+def list_command(arguments):
+    _arguments(arguments, {"page", "keyword"})
+    page, keyword = arguments.get("page"), arguments.get("keyword", "")
+    if type(page) is not int or not 1 <= page <= MAX_PAGE:
+        raise ValueError("Invalid skill page")
+    params = {"page": page, "page_size": PAGE_SIZE}
+    if keyword:
+        params["keyword"] = _text(keyword, "keyword", 100)
+    elif type(keyword) is not str:
+        raise ValueError("Invalid skill keyword")
+    return ("api", "GET", "/gw/skill-forge/skills/mine", "--params",
+            json.dumps(params, ensure_ascii=False), "--format", "json")
+
+
+def fetch_command(public_id, version_id, output):
+    if (type(public_id) is not str or not _PUBLIC_ID.fullmatch(public_id)
+            or type(version_id) is not str or not _VERSION_ID.fullmatch(version_id)):
+        raise ValueError("Invalid skill or version identity")
+    return ("skill-forge", "fetch", public_id, "--version-id", version_id, "--output", str(output))
+
+
+def candidates(envelope, account, page):
+    if type(envelope) is not dict or type(envelope.get("code")) is not int or envelope["code"] != 0:
+        raise ValueError("Unexpected skill list envelope")
+    data = envelope.get("data")
+    if type(data) is not dict or data.get("page") != page or data.get("page_size") != PAGE_SIZE:
+        raise ValueError("Unexpected skill list page")
+    total, rows = data.get("total"), data.get("items")
+    if rows is None and total == 0:
+        rows = []
+    if type(total) is not int or total < 0 or type(rows) is not list or len(rows) > PAGE_SIZE:
+        raise ValueError("Unexpected skill list items")
+    items, seen = [], set()
+    for row in rows:
+        if type(row) is not dict or type(row.get("status")) is not str:
+            raise ValueError("Unexpected skill list entry")
+        if row["status"] != "active":
+            continue
+        identifier, version_id = row.get("public_id"), row.get("current_version_id")
+        version = row.get("current_version_number")
+        if (type(identifier) is not str or not _PUBLIC_ID.fullmatch(identifier)
+                or identifier.lower() in seen or type(version_id) is not str or not _VERSION_ID.fullmatch(version_id)
+                or type(version) is not int or not 0 < version < 2**31):
+            raise ValueError("Unexpected skill identity or version")
+        name = _text(row.get("name"), "name", 255)
+        description = row.get("description")
+        if description is None:
+            description = ""
+        if type(description) is not str or "\0" in description:
+            raise ValueError("Unexpected skill description")
+        description.encode("utf-8")
+        seen.add(identifier.lower())
+        origin = hashlib.sha256(f"skill-forge\0{account}\0{identifier.lower()}".encode()).hexdigest()
+        items.append((identifier, version_id, {"origin": origin, "name": name,
+                                                "description": description[:1024], "version": version}))
+    next_page = page + 1 if page < MAX_PAGE and page * PAGE_SIZE < total else 0
+    return items, next_page
+
+
+def package_archive(directory):
+    if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
+        raise ValueError("Skill package was not downloaded into a regular directory")
+    remaining, files = MAX_BUNDLE_BYTES, 0
+    seen = set()
+    output = BytesIO()
+    pending = [directory]
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        while pending:
+            for file in pending.pop().iterdir():
+                name = file.relative_to(directory).as_posix()
+                canonical = unicodedata.normalize("NFC", name).casefold()
+                if (len(name) > 512 or canonical in seen or "\\" in name or ":" in name
+                        or any(unicodedata.category(char) == "Cc" for char in name)
+                        or file.name.lower() in {".git", ".env", ".zloop"}
+                        or file.name.lower().startswith(".env.")):
+                    raise ValueError("Unsupported skill package path")
+                seen.add(canonical)
+                if len(seen) > MAX_BUNDLE_FILES * 2:
+                    raise ValueError("Too many skill package entries")
+                metadata = file.lstat()
+                if stat.S_ISDIR(metadata.st_mode) and not file.is_junction():
+                    pending.append(file)
+                    continue
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                    raise ValueError("Only regular skill package files are allowed")
+                files += 1
+                if files > MAX_BUNDLE_FILES or metadata.st_size > remaining:
+                    raise ValueError("Skill package exceeds the import limits")
+                with file.open("rb") as stream:
+                    content = stream.read(remaining + 1)
+                if len(content) != metadata.st_size or len(content) > remaining:
+                    raise ValueError("Skill package exceeds the import limits")
+                remaining -= len(content)
+                archive.writestr(name, content)
+    if "SKILL.md" not in archive.namelist():
+        raise ValueError("Skill package is missing SKILL.md")
+    return output.getvalue()
+
+
+def skill_handle(arguments):
+    return selection(arguments)[0]

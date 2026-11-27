@@ -98,7 +98,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 73
+const expectedSQLiteMigrationVersion = 74
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -131,6 +131,8 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 		"SQLite migrations must add the session/created_at index") // 000106
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_live_attachments"),
 		"SQLite migrations must index live user message references")
+	require.True(t, sqliteColumnExists(t, db, "tenant_skill_catalog", "zloop_origin"))
+	require.True(t, sqliteIndexExists(t, db, "uq_tenant_skill_catalog_zloop_origin"))
 	assertSQLiteAgentHistoryQueriesUseTheIndex(t, db)
 
 	var catalogVersion int
