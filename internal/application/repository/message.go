@@ -84,22 +84,13 @@ func (r *messageRepository) GetRecentMessagesBySession(
 	var messages []*types.Message
 	if err := r.db.WithContext(ctx).Where(
 		"session_id = ?", sessionID,
-	).Order("created_at DESC").Limit(limit).Find(&messages).Error; err != nil {
+	).Order("created_at DESC, id DESC").Limit(limit).Find(&messages).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
 		}
 		return nil, err
 	}
-	slices.SortFunc(messages, func(a, b *types.Message) int {
-		cmp := a.CreatedAt.Compare(b.CreatedAt)
-		if cmp == 0 {
-			if a.Role == "user" { // User messages come first
-				return -1
-			}
-			return 1 // Assistant messages come last
-		}
-		return cmp
-	})
+	slices.Reverse(messages)
 	if err := attachArtifacts(ctx, r.db, messages...); err != nil {
 		return nil, err
 	}
@@ -134,19 +125,10 @@ func (r *messageRepository) GetMessagesBySessionBeforeTime(
 	var messages []*types.Message
 	if err := r.db.WithContext(ctx).Where(
 		"session_id = ? AND created_at < ?", sessionID, beforeTime,
-	).Order("created_at DESC").Limit(limit).Find(&messages).Error; err != nil {
+	).Order("created_at DESC, id DESC").Limit(limit).Find(&messages).Error; err != nil {
 		return nil, err
 	}
-	slices.SortFunc(messages, func(a, b *types.Message) int {
-		cmp := a.CreatedAt.Compare(b.CreatedAt)
-		if cmp == 0 {
-			if a.Role == "user" { // User messages come first
-				return -1
-			}
-			return 1 // Assistant messages come last
-		}
-		return cmp
-	})
+	slices.Reverse(messages)
 	if err := attachArtifacts(ctx, r.db, messages...); err != nil {
 		return nil, err
 	}

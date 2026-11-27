@@ -60,7 +60,8 @@ class Store:
                 binding_id TEXT NOT NULL,
                 revision INTEGER NOT NULL,
                 upstream_id TEXT NOT NULL,
-                expires_at REAL NOT NULL
+                expires_at REAL NOT NULL,
+                history_metadata TEXT
             )""",
             "CREATE INDEX IF NOT EXISTS handles_by_owner ON handles(sub)",
             """CREATE TABLE IF NOT EXISTS audit_events (
@@ -77,6 +78,8 @@ class Store:
         with self._transaction() as connection:
             for statement in statements:
                 connection.execute(statement)
+            if "history_metadata" not in {row["name"] for row in connection.execute("PRAGMA table_info(handles)")}:
+                connection.execute("ALTER TABLE handles ADD COLUMN history_metadata TEXT")
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -389,6 +392,7 @@ class Store:
         revision: int,
         upstream_id: str,
         ttl_seconds: float = 600,
+        history_metadata: str | None = None,
     ) -> str:
         if not upstream_id:
             raise ValueError("Upstream ID is required")
@@ -401,9 +405,9 @@ class Store:
             connection.execute("DELETE FROM handles WHERE expires_at <= ?", (now,))
             connection.execute(
                 """INSERT INTO handles
-                   (handle, sub, workspace_id, binding_id, revision, upstream_id, expires_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (handle, sub, workspace_id, binding_id, revision, upstream_id, expires_at),
+                   (handle, sub, workspace_id, binding_id, revision, upstream_id, expires_at, history_metadata)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (handle, sub, workspace_id, binding_id, revision, upstream_id, expires_at, history_metadata),
             )
         return handle
 
@@ -415,9 +419,19 @@ class Store:
         revision: int,
         handle: str,
     ) -> str | None:
+        row = self._resolve_handle(sub, workspace_id, binding_id, revision, handle)
+        return row["upstream_id"] if row and row["history_metadata"] is None else None
+
+    def resolve_history_handle(self, sub, workspace_id, binding_id, revision, handle):
+        row = self._resolve_handle(sub, workspace_id, binding_id, revision, handle)
+        if row and row["history_metadata"] is not None:
+            return row["upstream_id"], row["history_metadata"]
+        return None
+
+    def _resolve_handle(self, sub, workspace_id, binding_id, revision, handle):
         with self._connection() as connection:
-            row = connection.execute(
-                """SELECT handles.upstream_id FROM handles JOIN bindings USING(sub)
+            return connection.execute(
+                """SELECT handles.upstream_id, handles.history_metadata FROM handles JOIN bindings USING(sub)
                    WHERE handles.handle = ? AND handles.sub = ?
                        AND handles.workspace_id = ? AND handles.binding_id = ?
                        AND handles.revision = ? AND handles.expires_at > ?
@@ -426,7 +440,6 @@ class Store:
                        AND bindings.status = 'connected'""",
                 (handle, sub, workspace_id, binding_id, revision, time.time()),
             ).fetchone()
-            return row["upstream_id"] if row else None
 
     def audit(
         self,

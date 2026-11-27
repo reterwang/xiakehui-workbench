@@ -2,6 +2,7 @@ import { del, get, post } from '@/utils/request'
 
 export interface ZloopState {
   execution_mode: 'disabled' | 'mock' | 'live'
+  history_import?: boolean
   authorization: {
     status: 'unbound' | 'pending' | 'active' | 'reauth_required' | 'revoked'
     masked_account: string | null
@@ -26,6 +27,33 @@ interface ZloopReply<Data> {
 }
 
 const endpoint = '/api/v1/zloop'
+
+export interface ZloopHistoryFilter {
+  from: string
+  to: string
+  keyword: string
+}
+
+export interface ZloopHistoryItem {
+  key: string
+  handle: string
+  title: string
+  source: string
+  updated_at: string
+  imported: boolean
+}
+
+export interface ZloopHistoryImport {
+  status: 'success' | 'skipped'
+  session_id: string
+}
+
+export const listZloopHistory = (filters: ZloopHistoryFilter, cursor: string, signal: AbortSignal) =>
+  post<ZloopReply<{ items: ZloopHistoryItem[]; next_cursor: string }>>(`${endpoint}/history/candidates`,
+    { ...filters, cursor }, { signal, timeout: 48_000 })
+
+export const importZloopHistory = (handle: string, signal: AbortSignal) =>
+  post<ZloopReply<ZloopHistoryImport>>(`${endpoint}/history/import`, { handle }, { signal, timeout: 80_000 })
 
 export const getZloopStatus = (signal: AbortSignal) =>
   get<ZloopReply<ZloopState> & { available: boolean }>(`${endpoint}/me`, { signal })

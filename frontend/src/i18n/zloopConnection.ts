@@ -31,6 +31,25 @@ const zh = {
   identityMappingRequired: '无法获取你的公司身份标识，请联系管理员核实后再连接。',
   rateLimited: '当前授权人数较多，请稍后再试。',
   error: 'Zloop 连接操作失败（{code}）。',
+  history: {
+    button: '导入', title: '从 Zloop 导入会话', description: '选择本人的会话，导入到当前工作区的「我的对话」。',
+    connected: '已连接 Zloop · 本人授权', search: '按标题或关键词搜索 Zloop 会话', dateFilter: '按最近更新时间筛选',
+    recent7: '最近 7 天', recent30: '最近 30 天', custom: '自定义日期', from: '开始日期', to: '结束日期',
+    dateInvalid: '请填写有效的起止日期，范围不能超过 90 天。',
+    columnTitle: '会话标题', columnSource: '来源', columnDate: '最近更新', untitled: '未命名会话',
+    pick: '选择：{title}', imported: '已导入：{title}', empty: '未找到匹配的会话，试试调整筛选。',
+    previous: '上一页', next: '下一页', page: '第 {page} 页',
+    policy: '确认后才读取正文。只导入可见问答，不带附件、工具调用或运行状态。',
+    count: '已选 {count} 条 · 每批最多 {limit} 条', clear: '清空选择', confirm: '确认导入', progress: '正在导入 {current} / {total}…',
+    results: '导入结果', resultHint: '可在「我的对话」直接续聊，Zloop 原会话不变。',
+    success: '已导入', skipped: '已跳过', failed: '失败', successHint: '可直接续聊', skippedHint: '会话已存在，未覆盖或追加',
+    back: '返回列表', retryFailed: '重试失败项', open: '打开会话', done: '完成',
+    authRequired: '请先在工具箱完成本人授权，再回来选择会话。', connect: '前往 Zloop 连接',
+    listFailed: '无法加载会话，请重试。', importFailed: '没有完成导入，请重试。',
+    expired: '这条选择已过期，请返回列表刷新后重选。', tooLarge: '历史正文超出导入上限，本次没有导入部分记录。',
+    noMessages: '没有可导入的问答。', unavailable: '当前工作区暂不支持 Zloop 历史会话导入。',
+    sources: { web: '网页', desktop: '桌面', mobile: '移动端', cli: 'CLI', loop: '定时任务', feishu: '飞书', unknown: '未知' },
+  },
 }
 
 const en: typeof zh = {
@@ -66,6 +85,25 @@ const en: typeof zh = {
   identityMappingRequired: 'Your company identity could not be resolved. Contact your administrator before connecting.',
   rateLimited: 'Several authorizations are in progress. Try again shortly.',
   error: 'The Zloop connection operation failed ({code}).',
+  history: {
+    button: 'Import', title: 'Import conversations from Zloop', description: 'Choose your own conversations to import to My Chats in this workspace.',
+    connected: 'Zloop connected · Personal authorization', search: 'Search Zloop by title or keyword', dateFilter: 'Filter by last updated',
+    recent7: 'Last 7 days', recent30: 'Last 30 days', custom: 'Custom dates', from: 'Start date', to: 'End date',
+    dateInvalid: 'Enter a valid date range of up to 90 days.',
+    columnTitle: 'Conversation', columnSource: 'Source', columnDate: 'Last updated', untitled: 'Untitled conversation',
+    pick: 'Select: {title}', imported: 'Imported: {title}', empty: 'No matching conversations. Try changing the filters.',
+    previous: 'Previous page', next: 'Next page', page: 'Page {page}',
+    policy: 'Messages are read only after you confirm. Attachments, tool calls and run state are not imported.',
+    count: '{count} selected · Up to {limit} per batch', clear: 'Clear selection', confirm: 'Confirm import', progress: 'Importing {current} / {total}…',
+    results: 'Import results', resultHint: 'Continue in My Chats. The original Zloop conversations are unchanged.',
+    success: 'Imported', skipped: 'Skipped', failed: 'Failed', successHint: 'Ready to continue', skippedHint: 'Already exists; nothing was overwritten or appended',
+    back: 'Back to list', retryFailed: 'Retry failed items', open: 'Open conversation', done: 'Done',
+    authRequired: 'Connect your own Zloop account in the Toolbox before selecting conversations.', connect: 'Go to Zloop connection',
+    listFailed: 'Could not load conversations. Try again.', importFailed: 'Import did not complete. Try again.',
+    expired: 'This selection has expired. Return to the list, refresh and select it again.', tooLarge: 'The conversation is too large. No partial history was imported.',
+    noMessages: 'There are no messages to import.', unavailable: 'Zloop history import is unavailable in this workspace.',
+    sources: { web: 'Web', desktop: 'Desktop', mobile: 'Mobile', cli: 'CLI', loop: 'Scheduled', feishu: 'Feishu', unknown: 'Unknown' },
+  },
 }
 
 export const zloopConnectionMessages = { zh, en }
