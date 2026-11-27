@@ -7,6 +7,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/zloop"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,26 +64,37 @@ func TestRerankRequirementSeparatesUnsetFromEmptyToolList(t *testing.T) {
 	require.False(t, agentRequiresRerankModel(agent([]string{})), "no tool calls the reranker")
 }
 
-func TestZloopAllowedOnlyForExplicitTurn(t *testing.T) {
+func TestZloopDiscoveryFollowsAgentSelectionAndTurnRefusal(t *testing.T) {
 	svc := &sessionService{cfg: &config.Config{}, webSearchProviderRepo: &sharedAgentWebSearchRepo{}}
 	for _, scenario := range []struct {
-		name    string
-		agentID string
-		optIn   bool
-		optOut  bool
-		want    bool
+		name     string
+		agentID  string
+		query    string
+		selected bool
+		optOut   bool
+		want     bool
 	}{
-		{name: "knowledge", agentID: types.BuiltinSmartReasoningID},
-		{name: "explicit", agentID: types.BuiltinSmartReasoningID, optIn: true, want: true},
-		{name: "disabled", agentID: types.BuiltinSmartReasoningID, optIn: true, optOut: true},
-		{name: "quick", agentID: types.BuiltinQuickAnswerID, optIn: true},
-		{name: "custom", agentID: "local-agent", optIn: true},
+		{name: "builtin_without_keyword", agentID: types.BuiltinSmartReasoningID, query: "查我的 OA 待办", want: true},
+		{name: "builtin_explicit", agentID: types.BuiltinSmartReasoningID, query: "用 Zloop 查我的 OA 待办", want: true},
+		{name: "builtin_disabled", agentID: types.BuiltinSmartReasoningID, query: "用 Zloop 查待办", optOut: true},
+		{name: "quick", agentID: types.BuiltinQuickAnswerID, query: "用 Zloop 查待办", selected: true},
+		{name: "custom_disabled", agentID: "local-agent", query: "用 Zloop 查待办"},
+		{name: "custom_without_keyword", agentID: "local-agent", query: "查我的 OA 待办", selected: true, want: true},
+		{name: "custom_followup", agentID: "local-agent", query: "再查一次", selected: true, want: true},
+		{name: "custom_explicit", agentID: "local-agent", query: "用 Zloop 查待办", selected: true, want: true},
+		{name: "custom_refused", agentID: "local-agent", query: "不要用 Zloop，只查知识库", selected: true},
+		{name: "builtin_refused", agentID: types.BuiltinSmartReasoningID, query: "不要用 Zloop，只查知识库"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
+			allowed := []string{tools.ToolSearchKnowledge}
+			if scenario.selected {
+				allowed = append(allowed, tools.ToolZloop)
+			}
 			req := &types.QARequest{
-				Session: &types.Session{ID: "session", TenantID: 1}, ZloopRequested: scenario.optIn,
+				Session:        &types.Session{ID: "session", TenantID: 1},
+				ZloopRequested: zloop.AllowsToolsForTurn(scenario.query),
 				CustomAgent: &types.CustomAgent{ID: scenario.agentID, TenantID: 1, Config: types.CustomAgentConfig{
-					AgentMode: types.AgentModeSmartReasoning, AllowedTools: []string{tools.ToolSearchKnowledge},
+					AgentMode: types.AgentModeSmartReasoning, AllowedTools: allowed,
 					DisableDefaultZloop: scenario.optOut,
 				}},
 			}
