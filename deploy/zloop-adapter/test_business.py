@@ -22,6 +22,8 @@ CLI = Path("/usr/local/bin/zloop")
 LAUNCHER = Path("/opt/zloop-adapter/business-bin/zloop")
 PENDING = "zloop_oa_approval_pending"
 AGREE = "zloop_oa_approval_agree"
+REMOTE = "zloop_chat_remote"
+SESSION_KEY_PREFIX = "--agent-session-key="
 USERS = ("alice", "bob")
 
 
@@ -84,7 +86,7 @@ class BusinessTests(unittest.TestCase):
         self.assertIn('--from={"observations":[]}', argv(finish, {"flags": {"from": '{"observations":[]}'}}, self.working))
         self.assertIn("--from=-", argv(finish, {"flags": {"from": "-"}}, self.working))
 
-    def test_signed_mcp_catalog_calls_and_isolated_files(self):
+    def signed_client(self):
         runner = FakeRunner()
         config = self.config(execution_mode="mock")
         service = BusinessAdapter(config, LAUNCHER, runner=runner, commands=self.commands)
@@ -106,12 +108,6 @@ class BusinessTests(unittest.TestCase):
                 "Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18",
             })
 
-        self.assertEqual(rpc("tools/list").status_code, 403)
-        response = rpc("tools/list", workspace_member=True)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual({tool["name"] for tool in response.json()["result"]["tools"]}, {*self.commands, PILOT_TOOL})
-        self.assertLess(len(response.content), 1 << 20)
-
         def call(tool, arguments, user, binding, workspace="1", **overrides):
             claims = {"workspace_member": True, "operation": "mcp_tool", "session_id": f"session-{user}",
                       "tool_call_id": uuid.uuid4().hex, "tool": tool, **binding, **overrides}
@@ -119,12 +115,26 @@ class BusinessTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             return response.json()["result"]["structuredContent"]
 
+        return runner, service, rpc, call
+
+    def bind_users(self, service):
         bindings = {}
         for user in USERS:
             _, attempt = service.store.begin_attempt(user, "1", f"uid-{user}")
             self.assertTrue(service.store.finish_attempt(attempt["attempt_id"], f"uid-{user}", "***"))
             state = service.store.get_binding(user)
             bindings[user] = {"binding_id": state["binding_id"], "binding_revision": state["revision"]}
+        return bindings
+
+    def test_signed_mcp_catalog_calls_and_isolated_files(self):
+        runner, service, rpc, call = self.signed_client()
+        self.assertEqual(rpc("tools/list").status_code, 403)
+        response = rpc("tools/list", workspace_member=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({tool["name"] for tool in response.json()["result"]["tools"]}, {*self.commands, PILOT_TOOL})
+        self.assertLess(len(response.content), 1 << 20)
+
+        bindings = self.bind_users(service)
         result = call(PENDING, {"flags": {"page-size": 12}, "files": {"sample.txt": "aGVsbG8="},
                                "read_files": ["sample.txt"]}, "alice", bindings["alice"])
         self.assertFalse(result["is_error"], result)
@@ -142,6 +152,47 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(call(PENDING, {}, "bob", bindings["alice"])["error"]["code"], "STALE_BINDING")
         self.assertEqual(call(PENDING, {}, "alice", {})["error"]["code"], "TOOL_FORBIDDEN")
         self.assertEqual(len(runner.calls), 4)
+
+    def test_remote_chat_uses_the_signed_workbench_session(self):
+        runner, service, rpc, call = self.signed_client()
+        bindings = self.bind_users(service)
+        message = {"flags": {"business-id": "7", "message": "Test query", "format": "json"}}
+
+        def session_key(tool, arguments, *, user="alice", workspace="1", session_id="test-chat"):
+            response = call(tool, arguments, user, bindings[user], workspace=workspace, session_id=session_id)
+            self.assertFalse(response["is_error"], response)
+            command = runner.calls[-1][2]
+            keys = [item.removeprefix(SESSION_KEY_PREFIX) for item in command if item.startswith(SESSION_KEY_PREFIX)]
+            self.assertEqual(len(keys), 1, command)
+            self.assertRegex(keys[0], r"^codex:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+            return keys[0]
+
+        first = session_key(REMOTE, message)
+        self.assertEqual(runner.calls[-1][2][:2], ("chat", "remote"))
+        self.assertIn("--business-id=7", runner.calls[-1][2])
+        self.assertEqual(session_key(REMOTE, message), first)
+        for operation, arguments in (
+            ("resume", {}), ("cancel", {}), ("artifacts", {}), ("model", {}),
+            ("answer", {"flags": {"request-id": "question-id", "answer": ["choice=yes"]}}),
+            ("question_status", {"flags": {"request-id": "question-id"}}),
+        ):
+            with self.subTest(operation=operation):
+                self.assertEqual(session_key(f"zloop_chat_{operation}", arguments), first)
+        for scope in ({"user": "bob"}, {"workspace": "2"}, {"session_id": "other-chat"}):
+            with self.subTest(scope=scope):
+                self.assertNotEqual(session_key(REMOTE, message, **scope), first)
+
+        tools = rpc("tools/list", workspace_member=True).json()["result"]["tools"]
+        remote = next(tool for tool in tools if tool["name"] == REMOTE)
+        self.assertNotIn("agent-session-key", remote["inputSchema"]["properties"]["flags"]["properties"])
+        previous_calls = len(runner.calls)
+        overridden = {"flags": {**message["flags"], "agent-session-key": first}}
+        self.assertEqual(call(REMOTE, overridden, "alice", bindings["alice"])["error"]["code"], "INVALID_ARGUMENTS")
+        self.assertEqual(len(runner.calls), previous_calls)
+
+        listed = call("zloop_chat_remote_list", {}, "alice", bindings["alice"])
+        self.assertFalse(listed["is_error"], listed)
+        self.assertFalse(any(item.startswith(SESSION_KEY_PREFIX) for item in runner.calls[-1][2]))
 
     def test_real_cli_launches_inside_isolated_workspace(self):
         config = self.config(execution_mode="live", executable=CLI,

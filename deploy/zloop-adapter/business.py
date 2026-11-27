@@ -10,6 +10,7 @@ import re
 import stat
 import tempfile
 import time
+import uuid
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -166,7 +167,12 @@ class BusinessAdapter(AdapterService):
                 _private_directory(workspace)
                 workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
                 try:
-                    command = argv(self.commands[tool], arguments, workspace)
+                    definition = self.commands[tool]
+                    agent_session_key = None
+                    if definition.session_bound:
+                        scope = json.dumps(("weknora:zloop:chat", actor.sub, actor.workspace_id, actor.session_id))
+                        agent_session_key = f"codex:{uuid.uuid5(uuid.NAMESPACE_URL, scope)}"
+                    command = argv(definition, arguments, workspace, agent_session_key=agent_session_key)
                     inputs, outputs, stdin = work_files(arguments, workspace, self.config.max_body_bytes)
                     for path, content in inputs:
                         _private_directory(path.parent)
