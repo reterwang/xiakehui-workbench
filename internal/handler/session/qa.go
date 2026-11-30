@@ -144,7 +144,8 @@ func (rc *qaRequestContext) buildQARequest() *types.QARequest {
 	if interactive {
 		mode = types.RunModeAttended
 	}
-	zloopRequested := zloop.AllowsToolsForTurn(rc.userInput)
+	zloopBusinessID := rc.assistantMessage.ExecutionContext.ZloopBusinessID
+	zloopRequested := zloopBusinessID == "" && zloop.AllowsToolsForTurn(rc.userInput)
 	if rc.resume != nil {
 		zloopRequested = rc.zloopRequested
 	}
@@ -153,7 +154,7 @@ func (rc *qaRequestContext) buildQARequest() *types.QARequest {
 		Query:               rc.query,
 		QuotedContext:       rc.quotedContext,
 		ZloopRequested:      zloopRequested,
-		ZloopBusinessID:     rc.assistantMessage.ExecutionContext.ZloopBusinessID,
+		ZloopBusinessID:     zloopBusinessID,
 		AssistantMessageID:  rc.assistantMessage.ID,
 		SummaryModelID:      rc.summaryModelID,
 		ReasoningEffort:     rc.reasoningEffort,

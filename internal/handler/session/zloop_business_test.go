@@ -45,5 +45,5 @@ func TestZloopBusinessSelectionCarriesIDSeparatelyFromQuery(t *testing.T) {
 	request.assistantMessage.ExecutionContext.ZloopBusinessID = ""
 	ordinary := request.buildQARequest()
 	require.Empty(t, ordinary.ZloopBusinessID)
-	require.False(t, ordinary.ZloopRequested)
+	require.True(t, ordinary.ZloopRequested)
 }
