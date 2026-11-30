@@ -113,6 +113,24 @@ test('SSE body carries an agent-only page context', async () => {
   } finally { stream.stopStream() }
 })
 
+test('SSE keeps an explicit Zloop domain separate from the original question', async () => {
+  let stream!: ReturnType<typeof useStream>
+  await renderToString(createSSRApp({ setup() { stream = useStream(); return () => null } }))
+  try {
+    for (const [domain, embedToken] of [['163', undefined], [undefined, undefined], ['163', 'embedded']]) {
+      const question = '  昨日成交量 / 按天  '
+      await stream.startStream({
+        session_id: 'chat', query: question, method: 'POST', url: '/api/v1/agent-chat',
+        agent_enabled: true, zloop_business_id: domain, embed_token: embedToken,
+      })
+      assert.equal(stream.error.value, null)
+      const body = JSON.parse(transport.requests.at(-1)!.options.body)
+      assert.equal(body.query, question)
+      assert.equal(body.zloop_business_id, embedToken ? undefined : domain)
+    }
+  } finally { stream.stopStream() }
+})
+
 test('SSE body sends link identifiers only for the ordinary web request', async () => {
   let stream!: ReturnType<typeof useStream>
   await renderToString(createSSRApp({ setup() { stream = useStream(); return () => null } }))

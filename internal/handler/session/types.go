@@ -60,6 +60,7 @@ type CreateKnowledgeQARequest struct {
 	AgentID string `json:"agent_id"`
 	// Optional disambiguator; backend still verifies the share relation
 	AgentSourceTenantID uint64 `json:"agent_source_tenant_id,omitempty"`
+	ZloopBusinessID     string `json:"zloop_business_id,omitempty"`
 	// Browser source
 	LocalBrowserEnabled bool `json:"local_browser_enabled"`
 	// Whether web search is enabled for this request

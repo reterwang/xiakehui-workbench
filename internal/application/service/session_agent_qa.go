@@ -76,6 +76,9 @@ func (s *sessionService) AgentQA(
 	if req.CustomAgent.IsPlatformAgentDisabled() {
 		return ErrAgentNotFound
 	}
+	if req.ZloopBusinessID != "" {
+		return s.runZloopBusinessQA(ctx, req, eventBus)
+	}
 
 	// Resolve retrieval tenant using shared helper
 	agentTenantID := s.resolveRetrievalTenantID(ctx, req)

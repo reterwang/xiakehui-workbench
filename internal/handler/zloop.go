@@ -27,11 +27,34 @@ func RegisterZloopRoutes(router *gin.RouterGroup, db *gorm.DB, auth *AuthHandler
 	routes.GET("/binding-attempts/:id", zloopControl(client, db, auth, zloop.Attempt))
 	routes.POST("/check-connection", zloopControl(client, db, auth, zloop.Check))
 	routes.DELETE("/binding", zloopControl(client, db, auth, zloop.Revoke))
+	routes.GET("/business-domains", zloopBusinessDomains(client, db))
 	registerZloopHistoryRoutes(routes, db, client)
 	if skills != nil {
 		if writer, ok := skills.catalog.(zloopSkillWriter); ok {
 			registerZloopSkillRoutes(routes, db, client, writer)
 		}
+	}
+}
+
+func zloopBusinessDomains(client *zloop.Client, db *gorm.DB) gin.HandlerFunc {
+	return func(request *gin.Context) {
+		request.Header("Cache-Control", "no-store")
+		ctx := request.Request.Context()
+		actor, allowed := client.Actor(ctx, db)
+		if !allowed {
+			writeHistoryError(request, &zloop.Failure{Code: "FORBIDDEN"})
+			return
+		}
+		if request.Request.URL.RawQuery != "" || !emptyZloopBody(request.Request.Body) {
+			writeHistoryError(request, &zloop.Failure{Code: "INVALID_ARGUMENTS"})
+			return
+		}
+		domains, err := client.ListBusinessDomains(ctx, actor)
+		if err != nil {
+			writeHistoryError(request, err)
+			return
+		}
+		request.JSON(http.StatusOK, gin.H{"data": gin.H{"domains": domains}})
 	}
 }
 

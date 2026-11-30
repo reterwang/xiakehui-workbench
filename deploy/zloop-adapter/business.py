@@ -17,7 +17,7 @@ from pathlib import Path
 import uvicorn
 
 from catalog import argv, discover, private_path
-from remote_tasks import REMOTE_TOOLS, STATUS_DEFINITION, STATUS_TOOL, RemoteTasks, cli_error, run_stream
+from remote_tasks import BUSINESS_CHAT_CALL_PREFIX, REMOTE_TOOLS, STATUS_DEFINITION, STATUS_TOOL, RemoteTasks, cli_error, run_stream
 from zloop_adapter import server
 from zloop_adapter.config import load_config
 from zloop_adapter.runner import CliRunner, RunnerError, _strict_json
@@ -63,7 +63,7 @@ class BusinessRunner(CliRunner):
     async def invoke_remote(self, worker, workspace, command, collector):
         return await run_stream(self, worker, workspace, command, collector)
 
-    async def invoke(self, worker, workspace, command, stdin):
+    async def invoke(self, worker, workspace, command, stdin, *, timeout=None):
         self.base._verify_executable()
         with (tempfile.NamedTemporaryFile(dir=worker, mode="w", encoding="utf-8") if stdin is not None else nullcontext()) as stream:
             if stream is not None:
@@ -71,7 +71,7 @@ class BusinessRunner(CliRunner):
                 stream.flush()
             reset = EXECUTION_FILES.set((str(workspace), stream.name if stream is not None else ""))
             try:
-                stdout, exit_code = await self._run_locked(worker, command, self.timeout)
+                stdout, exit_code = await self._run_locked(worker, command, timeout or self.timeout)
             finally:
                 EXECUTION_FILES.reset(reset)
         try:
@@ -215,10 +215,17 @@ class BusinessAdapter(AdapterService):
                                 Path(output.name).unlink(missing_ok=True)
                 except (TypeError, ValueError, binascii.Error):
                     raise ServiceError("INVALID_ARGUMENTS", "The command arguments or workspace files are invalid.") from None
-                if tool in REMOTE_TOOLS and hasattr(self.business, "invoke_remote"):
+                selection = None
+                if tool == "zloop_chat_remote" and actor.tool_call_id.startswith(BUSINESS_CHAT_CALL_PREFIX):
+                    flags = arguments.get("flags", {})
+                    if (set(arguments) != {"flags"} or set(flags) != {"business-id", "message", "format"}
+                            or flags["format"] != "jsonl"):
+                        raise ServiceError("INVALID_ARGUMENTS", "A selected business and question are required.")
+                    selection = (flags["business-id"], flags["message"])
+                if tool in REMOTE_TOOLS and (selection or hasattr(self.business, "invoke_remote")):
                     if outputs or stdin is not None:
                         raise ServiceError("INVALID_ARGUMENTS", "Remote analysis accepts CLI flags and staged attachments.")
-                    data = self.remote_tasks.submit(actor, binding, worker, workspace, tool, command)
+                    data = self.remote_tasks.submit(actor, binding, worker, workspace, tool, command, selection)
                     outcome = "OK"
                     return self._result(actor, tool, data)
                 task = asyncio.current_task()

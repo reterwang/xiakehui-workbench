@@ -57,6 +57,7 @@ export interface CustomAgentConfig {
   max_iterations?: number;          // 最大迭代次数；-1 表示不限制
   llm_call_timeout?: number;        // LLM调用超时时间（秒）
   allowed_tools?: string[] | null;  // 允许的工具；null/未设置 = 后端默认工具，[] = 不使用内置工具
+  disable_default_zloop?: boolean;
   reflection_enabled?: boolean;     // 是否启用反思
   // MCP服务选择模式：all=全部启用的MCP服务, selected=指定服务, none=不使用MCP
   mcp_selection_mode?: 'all' | 'selected' | 'none';
@@ -154,6 +155,7 @@ export interface CustomAgent {
   avatar?: string;
   is_builtin: boolean;
   platform_provided?: boolean;
+  platform_disabled?: boolean;
   tenant_id?: number;
   created_by?: string;
   // creator_name 由后端 list 接口批量回填，仅用于列表卡片来源徽章。

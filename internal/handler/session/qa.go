@@ -153,6 +153,7 @@ func (rc *qaRequestContext) buildQARequest() *types.QARequest {
 		Query:               rc.query,
 		QuotedContext:       rc.quotedContext,
 		ZloopRequested:      zloopRequested,
+		ZloopBusinessID:     rc.assistantMessage.ExecutionContext.ZloopBusinessID,
 		AssistantMessageID:  rc.assistantMessage.ID,
 		SummaryModelID:      rc.summaryModelID,
 		ReasoningEffort:     rc.reasoningEffort,
@@ -308,6 +309,11 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	}
 	if request.AgentSourceTenantID != 0 && customAgent == nil {
 		return nil, nil, errors.NewNotFoundError("Shared agent not found")
+	}
+	if request.ZloopBusinessID != "" {
+		if err := validateZloopBusinessRequest(ctx, &request, customAgent, session); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	// Merge @mentioned items into knowledge_base_ids and knowledge_ids
@@ -529,6 +535,7 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	)
 
 	executionContext.LocalBrowserEnabled = request.LocalBrowserEnabled
+	executionContext.ZloopBusinessID = request.ZloopBusinessID
 
 	// Build request context
 	reqCtx := &qaRequestContext{
@@ -1186,6 +1193,10 @@ func (h *Handler) KnowledgeQA(c *gin.Context) {
 	}
 
 	// Execute normal mode QA, generate title unless disabled
+	if request.ZloopBusinessID != "" {
+		_ = c.Error(errors.NewBadRequestError("指定 Zloop 业务域需要使用智能体问答"))
+		return
+	}
 	if request.LocalBrowserEnabled {
 		_ = c.Error(errors.NewBadRequestError("Local browser requests must use the agent endpoint"))
 		return
