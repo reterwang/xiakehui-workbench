@@ -427,7 +427,9 @@ func TestGetSessionAllowsIMRuntimeToReadIMSession(t *testing.T) {
 	svc, db := newTestSessionService(t)
 	require.NoError(t, db.AutoMigrate(&testListSessionsIMChannelSession{}))
 
-	imSession := &types.Session{TenantID: 1, Title: "feishu chat"}
+	imSession := &types.Session{
+		TenantID: 1, UserID: "system-1", OwnerAuthSource: types.AuthSourceIM, Title: "feishu chat",
+	}
 	require.NoError(t, db.Create(imSession).Error)
 	require.NoError(t, db.Create(&testListSessionsIMChannelSession{
 		SessionID: imSession.ID,

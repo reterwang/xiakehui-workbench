@@ -1827,24 +1827,19 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	}
 
 	// 4. Get the WeKnora session
-	session, err := s.sessionService.GetSession(sessionCtx, channelSession.SessionID)
+	session, err := s.loadMappedIMSession(sessionCtx, channelSession)
 	if err != nil {
-		// The underlying session may have been deleted from the UI while the
-		// ChannelSession mapping still exists (GORM soft-delete does not trigger
-		// SQL ON DELETE CASCADE). Recover by soft-deleting the stale mapping and
-		// re-creating a fresh session so the IM bot doesn't become permanently
-		// unresponsive. (fixes #1046, #1499)
-		if isSessionNotFound(err) {
-			logger.Warnf(ctx, "[IM] Session %s not found (deleted?), recycling stale channel session %s",
+		if errors.Is(err, errMappedIMSessionGone) {
+			logger.Warnf(ctx, "[IM] Session %s missing or deleted, recycling stale channel session %s",
 				channelSession.SessionID, channelSession.ID)
-			if delErr := s.db.Delete(&ChannelSession{}, "id = ?", channelSession.ID).Error; delErr != nil {
-				logger.Warnf(ctx, "[IM] Failed to delete stale channel session %s: %v", channelSession.ID, delErr)
+			if delErr := s.retireMissingIMSessionMapping(sessionCtx, channelSession); delErr != nil {
+				return fmt.Errorf("delete stale channel session: %w", delErr)
 			}
 			channelSession, err = s.resolveSession(sessionCtx, msg, tenantID, agentID, channelID, channel.SessionMode)
 			if err != nil {
 				return fmt.Errorf("resolve session (retry): %w", err)
 			}
-			session, err = s.sessionService.GetSession(sessionCtx, channelSession.SessionID)
+			session, err = s.loadMappedIMSession(sessionCtx, channelSession)
 			if err != nil {
 				return fmt.Errorf("get session (retry): %w", err)
 			}
@@ -2240,11 +2235,7 @@ func (s *Service) sendStreamReply(ctx context.Context, msg *IncomingMessage, str
 	return nil
 }
 
-// isSessionNotFound reports whether err indicates the underlying WeKnora
-// session no longer exists. The session repository translates GORM's
-// ErrRecordNotFound into apperrors.ErrSessionNotFound, so the application
-// sentinel is what GetSession returns today; the GORM check is kept as a
-// safety net in case a future repository revert bypasses the translation.
+// isSessionNotFound reports a scoped lookup miss, not proof of deletion.
 func isSessionNotFound(err error) bool {
 	return errors.Is(err, apperrors.ErrSessionNotFound) || errors.Is(err, gorm.ErrRecordNotFound)
 }
@@ -2252,12 +2243,23 @@ func isSessionNotFound(err error) bool {
 // resolveSession dispatches to the appropriate session resolution strategy
 // based on the channel's session mode.
 func (s *Service) resolveSession(ctx context.Context, msg *IncomingMessage, tenantID uint64, agentID string, imChannelID string, sessionMode string) (*ChannelSession, error) {
+	var mapping *ChannelSession
+	var err error
+	var threadID string
 	switch SessionMode(sessionMode) {
 	case SessionModeThread:
-		return s.resolveThreadSession(ctx, msg, tenantID, agentID, imChannelID)
+		threadID = msg.ThreadID
+		mapping, err = s.resolveThreadSession(ctx, msg, tenantID, agentID, imChannelID)
 	default: // SessionModeUser
-		return s.resolveUserSession(ctx, msg, tenantID, agentID, imChannelID)
+		mapping, err = s.resolveUserSession(ctx, msg, tenantID, agentID, imChannelID)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if mapping.IMChannelID != imChannelID || mapping.ThreadID != threadID || mapping.Status != "active" {
+		return nil, errors.New("IM session mapping does not belong to the active conversation")
+	}
+	return mapping, nil
 }
 
 // buildUserSessionTitle produces a human-distinguishable title for a user-mode
@@ -2344,6 +2346,7 @@ func (s *Service) resolveUserSession(ctx context.Context, msg *IncomingMessage, 
 
 	newSession := &types.Session{
 		TenantID:    tenantID,
+		UserID:      types.SessionOwnerIDFromContext(ctx),
 		Title:       title,
 		Description: fmt.Sprintf("Auto-created from %s IM integration", msg.Platform),
 	}
@@ -2417,6 +2420,7 @@ func (s *Service) resolveThreadSession(ctx context.Context, msg *IncomingMessage
 
 	newSession := &types.Session{
 		TenantID:    tenantID,
+		UserID:      types.SessionOwnerIDFromContext(ctx),
 		Title:       title,
 		Description: fmt.Sprintf("Thread-based session from %s IM", msg.Platform),
 	}
