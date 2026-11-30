@@ -104,7 +104,10 @@ func TestZloopBusinessUsesPersonalCatalogBeforeTheFirstRemoteCall(t *testing.T) 
 				assert.Equal(t, businessStatusTool, name)
 				assert.Equal(t, "job", message.Params.Arguments.TaskID)
 				payload = map[string]string{
-					"kind": "zloop_remote_task", "task_id": "job", "status": "completed", "final_answer": expectedAnswer,
+					"kind":         "zloop_remote_task",
+					"task_id":      "job",
+					"status":       "completed",
+					"final_answer": expectedAnswer,
 				}
 			}
 			result = map[string]any{"structuredContent": map[string]any{"tool": name, "data": payload}}
