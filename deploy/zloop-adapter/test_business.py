@@ -4,6 +4,8 @@ import json
 import tempfile
 import unittest
 import uuid
+import zipfile
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -205,6 +207,34 @@ class BusinessTests(unittest.TestCase):
         workspace.mkdir(parents=True)
         result = asyncio.run(adapter.business.invoke(worker, workspace, ("version",), None))
         self.assertEqual(result["version"], "0.0.110")
+
+    def test_skill_archive_uses_isolated_workspace_and_removes_staging(self):
+        config = self.config(execution_mode="live", executable=CLI,
+                             executable_sha256=hashlib.sha256(CLI.read_bytes()).hexdigest(),
+                             authorize_origins=("https://auth.synthetic.invalid",))
+        adapter = BusinessAdapter(config, LAUNCHER, commands={})
+        self.addCleanup(adapter._state_lock.close)
+        worker = self.working / "worker"
+        worker.mkdir()
+        skill_id = str(uuid.uuid4())
+        version_id = uuid.uuid4().hex
+
+        async def stage_skill(private_dir, workspace, command, stdin):
+            self.assertEqual(private_dir, worker)
+            self.assertEqual(workspace.parent, worker / "workspaces")
+            self.assertIsNone(stdin)
+            output = workspace / "package"
+            self.assertEqual(command, ("skill-forge", "fetch", skill_id, "--version-id", version_id,
+                                       "--output", str(output)))
+            output.mkdir()
+            (output / "SKILL.md").write_bytes(b"fixture")
+
+        with patch.object(adapter.business, "invoke", side_effect=stage_skill) as invoke:
+            archive = asyncio.run(adapter.skill_archive_runner.skill_archive(worker, skill_id, version_id))
+            invoke.assert_awaited_once()
+        with zipfile.ZipFile(BytesIO(archive)) as bundle:
+            self.assertEqual(bundle.read("SKILL.md"), b"fixture")
+        self.assertEqual(list((worker / "workspaces").iterdir()), [])
 
     def test_real_cli_business_arguments_inside_isolated_workspace(self):
         config = self.config(execution_mode="live", executable=CLI,

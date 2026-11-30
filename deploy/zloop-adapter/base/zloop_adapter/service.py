@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import math
 import re
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 from .commands import TOOL_NAMES, build_command
 from .config import Config, WorkspacePolicy
 from .history import candidates, list_command, messages, selection
+from .skill_import import candidates as skill_candidates, list_command as skill_list_command, skill_handle
 from .runner import CliRunner, RunnerError
 from .security import Actor
 from .state_lock import StateLock
@@ -123,6 +125,7 @@ class AdapterService:
         elif runner is None and config.execution_mode == "mock":
             from .demo import DemoRunner
             self.runner = DemoRunner()
+        self.skill_archive_runner = self.runner
         self._login_tasks: dict[str, asyncio.Task] = {}
         self._attempt_urls: dict[str, str] = {}
         self._running: dict[str, set[asyncio.Task]] = {}
@@ -154,6 +157,7 @@ class AdapterService:
         return {
             "execution_mode": self.config.execution_mode,
             "history_import": policy.enabled and self.config.execution_mode == "live",
+            "skill_import": policy.enabled and self.config.execution_mode == "live",
             "authorization": {
                 "status": status,
                 "binding_id": binding["binding_id"] if binding else None,
@@ -447,6 +451,75 @@ class AdapterService:
         finally:
             self.store.audit(actor.request_id, actor.sub, actor.workspace_id, actor.operation, outcome,
                              int((time.monotonic() - started) * 1000))
+
+    async def skills(self, actor: Actor, arguments: dict) -> dict:
+        started = time.monotonic()
+        outcome = "INTERNAL_ERROR"
+        operation = actor.operation
+        try:
+            self.policy(actor)
+            if self.config.execution_mode != "live":
+                raise ServiceError("SKILL_IMPORT_UNAVAILABLE", "Live Zloop skill import is not available.", 503)
+            self._require_runner()
+            try:
+                if operation == "skill_list":
+                    skill_list_command(arguments)
+                else:
+                    handle = skill_handle(arguments)
+            except ValueError:
+                raise ServiceError("INVALID_ARGUMENTS", "The skill import arguments are invalid.") from None
+            binding = self._active_binding(actor)
+            scope = (actor.sub, actor.workspace_id, binding["binding_id"], binding["revision"])
+            async with self._locks.setdefault(actor.sub, asyncio.Lock()):
+                self._assert_current(actor, binding)
+                if operation != "skill_list":
+                    stored = self.store.resolve_skill_handle(*scope, handle)
+                    if stored is None:
+                        raise ServiceError("INVALID_HANDLE", "Reload the skill list to refresh your selection.", 409)
+                    upstream_id, encoded = stored
+                    version_id, metadata = json.loads(encoded)
+                    if operation == "skill_resolve":
+                        outcome = "OK"
+                        return metadata
+                worker = self._worker_path(binding["worker_ref"])
+                current_task = asyncio.current_task()
+                self._running.setdefault(actor.sub, set()).add(current_task)
+                try:
+                    if operation == "skill_list":
+                        envelope = await self.runner.skill_list(worker, arguments)
+                        rows, next_page = skill_candidates(envelope["data"], binding["uid"], arguments["page"])
+                        self._assert_current(actor, binding)
+                        items = []
+                        for upstream_id, version_id, metadata in rows:
+                            handle = self.store.save_handle(
+                                *scope, upstream_id, ttl_seconds=self.config.handle_ttl,
+                                skill_metadata=json.dumps((version_id, metadata), ensure_ascii=False),
+                            )
+                            items.append({**metadata, "handle": handle})
+                        result = {"items": items, "next_page": next_page}
+                    elif operation == "skill_archive":
+                        archive = await self.skill_archive_runner.skill_archive(worker, upstream_id, version_id)
+                        self._assert_current(actor, binding)
+                        result = {"archive": base64.b64encode(archive).decode("ascii")}
+                    else:
+                        raise ServiceError("FORBIDDEN", "This skill import operation is not allowed.", 403)
+                except RunnerError as error:
+                    self._handle_runner_error(actor, binding, error)
+                except (KeyError, TypeError, ValueError):
+                    raise ServiceError("UPSTREAM_SCHEMA_MISMATCH", "The upstream skill format is unsupported.", 502) from None
+                except asyncio.CancelledError:
+                    self._assert_current(actor, binding)
+                    raise
+                finally:
+                    self._running[actor.sub].discard(current_task)
+                outcome = "OK"
+                return result
+        except ServiceError as error:
+            outcome = error.code
+            raise
+        finally:
+            self.store.audit(actor.request_id, actor.sub, actor.workspace_id, operation, outcome,
+                             (time.monotonic() - started) * 1000)
 
     def allowed_tools(self, actor: Actor) -> list[str]:
         policy = self.policy(actor)

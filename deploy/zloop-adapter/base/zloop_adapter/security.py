@@ -14,6 +14,7 @@ from typing import Any
 import jwt
 
 from .history import HISTORY_ROUTES
+from .skill_import import SKILL_ROUTES
 
 
 @dataclass(frozen=True)
@@ -250,6 +251,8 @@ class RequestVerifier:
         expected_operation = control_routes.get((method, path))
         if method == "POST" and path in HISTORY_ROUTES:
             expected_operation = HISTORY_ROUTES[path]
+        if method == "POST" and path in SKILL_ROUTES:
+            expected_operation = SKILL_ROUTES[path]
         if method == "GET" and re.fullmatch(r"/v1/binding-attempts/[A-Za-z0-9_-]{1,128}", path):
             expected_operation = "binding_status"
         if expected_operation is None or actor.operation != expected_operation:

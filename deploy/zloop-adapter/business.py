@@ -49,6 +49,9 @@ class BusinessRunner(CliRunner):
                            WEKNORA_ZLOOP_WORKSPACE=workspace, ZLOOP_NO_UPDATE_NOTICE="1")
         return environment
 
+    async def _fetch_skill(self, worker, workspace, command):
+        await self.invoke(worker, workspace, command, None)
+
     async def invoke(self, worker, workspace, command, stdin):
         self.base._verify_executable()
         with (tempfile.NamedTemporaryFile(dir=worker, mode="w", encoding="utf-8") if stdin is not None else nullcontext()) as stream:
@@ -141,6 +144,7 @@ class BusinessAdapter(AdapterService):
                     commands = discover(self.runner.executable)
             self.commands = commands
             self.business = BusinessRunner(self.runner, config, launcher) if isinstance(self.runner, CliRunner) else runner
+            self.skill_archive_runner = self.business
         except BaseException:
             self._state_lock.close()
             raise

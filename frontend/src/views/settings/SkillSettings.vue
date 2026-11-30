@@ -79,6 +79,13 @@
       </template>
 
       <template v-if="addStep === 0">
+        <section v-if="zloopSkillImport && !updateTarget" class="setting-drawer__section">
+          <t-button variant="outline" theme="primary" @click="openZloopImport">
+            <template #icon><t-icon name="download" /></template>
+            {{ t('zloopConnection.skillImport.source') }}
+          </t-button>
+          <p class="installer-model-hint">{{ t('zloopConnection.skillImport.sourceHint') }}</p>
+        </section>
         <section class="setting-drawer__section">
           <h4 class="setting-drawer__section-title">{{ t('settings.sandbox.skillSourceSection') }}</h4>
           <p class="installer-model-hint">{{ t('settings.sandbox.skillSourceSectionHint', { size: MAX_SKILL_BUNDLE_SIZE_MB }) }}</p>
@@ -147,6 +154,7 @@
         </section>
       </template>
     </SettingDrawer>
+    <ZloopSkillImportDialog v-if="importingZloop" @close="importingZloop = false" @imported="refreshImportedSkills" />
     <SkillFilesDrawer v-model:visible="filesVisible" :catalog-id="selected?.id" :skill-name="selected?.name || ''"
       :can-manage="!!selected?.can_manage" :current-revision="selected?.revision"
       @update-skill="openUpdate" @changed="refreshSelected" />
@@ -161,6 +169,7 @@ import { listSkillCatalog, registerSkillCatalogFromFile, registerSkillCatalogFro
 import ToolShareButton from '@/components/ToolShareButton.vue'
 import ToolResourceSection from '@/components/ToolResourceSection.vue'
 import SkillFilesDrawer from '@/components/SkillFilesDrawer.vue'
+import ZloopSkillImportDialog from '@/components/ZloopSkillImportDialog.vue'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
 import { checkSkillBundle } from '@/utils/skillBundleValidation'
 import { MAX_SKILL_BUNDLE_SIZE_BYTES, MAX_SKILL_BUNDLE_SIZE_MB } from '@/utils'
@@ -174,7 +183,7 @@ import { isNamedSandboxBackend, listSandboxConfigs, type SandboxConfigRecord } f
 import { previewSkillUpdateFromFile, previewSkillUpdateFromSource, publishSkillRevision } from '@/api/skill'
 import { useSkillVersionText } from '@/i18n/skillVersions'
 
-defineProps<{ initialSandboxId?: string }>()
+defineProps<{ initialSandboxId?: string; zloopSkillImport?: boolean }>()
 const emit = defineEmits<{ count: [value: number] }>()
 const { t } = useI18n()
 const versionText = useSkillVersionText()
@@ -184,6 +193,7 @@ const loading = ref(true)
 const query = ref('')
 const groups = computed(() => groupToolResources(catalog.value.filter(row => matchesResourceQuery(row, query.value))))
 const adding = ref(false)
+const importingZloop = ref(false)
 const addStep = ref(0)
 const registeredCatalog = ref<SkillCatalogRegisterResult | null>(null)
 const updateTarget = ref<SkillCatalogItem | null>(null)
@@ -227,6 +237,14 @@ function openAdd() {
   updateTarget.value = null
   registeredCatalog.value = null; clearFile(); source.value = ''; addStep.value = 0; adding.value = true
   void loadSandboxConfigs()
+}
+function openZloopImport() {
+  adding.value = false
+  importingZloop.value = true
+}
+function refreshImportedSkills() {
+  query.value = ''
+  void loadCatalog()
 }
 function openUpdate() {
   const current = catalog.value.find(row => row.id === selected.value?.id)

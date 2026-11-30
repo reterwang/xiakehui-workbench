@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 const personalSkillMaxBytes = 64 * 1024
@@ -21,11 +22,9 @@ const personalSkillMaxBytes = 64 * 1024
 func (s *TenantSkillService) CreatePersonalSkill(
 	ctx context.Context, manifest, callKey string,
 ) (*types.TenantSkillCatalogEntity, error) {
-	caller := types.CallerFromContext(ctx)
-	principal, ok := types.PrincipalFromContext(ctx)
-	if !ok || principal.Type != types.PrincipalWebUser || principal.ActingVia != "" ||
-		repository.ToolUserID(ctx) == "" || caller.TenantID == 0 {
-		return nil, apperrors.NewForbiddenError("仅当前登录的网页用户可以创建个人技能")
+	caller, err := personalSkillCaller(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if len(manifest) > personalSkillMaxBytes || !utf8.ValidString(manifest) ||
 		strings.ContainsRune(manifest, '\x00') || strings.TrimSpace(manifest) == "" {
@@ -45,44 +44,74 @@ func (s *TenantSkillService) CreatePersonalSkill(
 	if strings.TrimSpace(bundle.Description) == "" || strings.TrimSpace(bundle.Instructions) == "" {
 		return nil, apperrors.NewBadRequestError("技能需要用途说明和正文步骤")
 	}
+	identity, _ := json.Marshal([]any{"personal-skill", caller.TenantID, caller.UserID, callKey})
+	id := uuid.NewSHA1(uuid.NameSpaceOID, identity).String()
+	cat, _, err := s.savePersonalSkill(ctx, caller, id, nil, bundle, archive)
+	return cat, err
+}
+
+func personalSkillCaller(ctx context.Context) (types.Caller, error) {
+	caller := types.CallerFromContext(ctx)
+	principal, ok := types.PrincipalFromContext(ctx)
+	if !ok || principal.Type != types.PrincipalWebUser || principal.ActingVia != "" ||
+		repository.ToolUserID(ctx) == "" || caller.TenantID == 0 {
+		return types.Caller{}, apperrors.NewForbiddenError("仅当前登录的网页用户可以创建个人技能")
+	}
+	return caller, nil
+}
+
+func (s *TenantSkillService) savePersonalSkill(
+	ctx context.Context, caller types.Caller, id string, origin *string, bundle *SkillBundle, archive []byte,
+) (*types.TenantSkillCatalogEntity, bool, error) {
 	db, err := s.revisionDB(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	db = db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	// A shared agent may execute in its owner's tenant. Creation always uses the caller's workspace.
 	ctx = types.WithExecutionTenant(ctx, caller.TenantID)
 	var tenant types.Tenant
 	if err := db.First(&tenant, caller.TenantID).Error; err != nil {
-		return nil, apperrors.NewForbiddenError("当前工作空间不可用，无法保存个人技能")
+		return nil, false, apperrors.NewForbiddenError("当前工作空间不可用，无法保存个人技能")
 	}
 	ctx = context.WithValue(ctx, types.TenantInfoContextKey, &tenant)
-	identity, _ := json.Marshal([]any{"personal-skill", caller.TenantID, caller.UserID, callKey})
-	id := uuid.NewSHA1(uuid.NameSpaceOID, identity).String()
-	var existing types.TenantSkillCatalogEntity
-	if err := db.Where("id = ?", id).First(&existing).Error; err == nil {
-		if existing.CreatedBy == caller.UserID && existing.TenantID == caller.TenantID &&
-			!existing.PlatformProvided && existing.BundleSHA256 == bundle.SHA256 {
-			return &existing, nil
+	findExisting := func(tx *gorm.DB, existing *types.TenantSkillCatalogEntity) error {
+		query := tx.Where("tenant_id = ? AND created_by = ? AND platform_provided = ?",
+			caller.TenantID, caller.UserID, false)
+		if origin != nil {
+			return query.Where("zloop_origin = ?", *origin).Take(existing).Error
 		}
-		return nil, apperrors.NewConflictError("本次请求已经保存过其他内容，请重新发起创建")
+		return query.Where("id = ?", id).Take(existing).Error
+	}
+	var existing types.TenantSkillCatalogEntity
+	if err := findExisting(db, &existing); err == nil {
+		if origin != nil || existing.BundleSHA256 == bundle.SHA256 {
+			return &existing, false, nil
+		}
+		return nil, false, apperrors.NewConflictError("本次请求已经保存过其他内容，请重新发起创建")
 	} else if err != gorm.ErrRecordNotFound {
-		return nil, err
+		return nil, false, err
 	}
 	if existing, err := s.skills.GetCatalogByName(ctx, caller.TenantID, bundle.Name); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if existing != nil {
-		return nil, apperrors.NewConflictError("你已创建同名技能，请修改名称后再创建；原技能未修改")
+		if origin != nil && !existing.PlatformProvided && existing.ZloopOrigin != nil &&
+			*existing.ZloopOrigin == *origin {
+			return existing, false, nil
+		}
+		return nil, false, apperrors.NewConflictError("你已创建同名技能，请修改名称后再创建；原技能未修改")
 	}
 	now := s.now()
 	cat := &types.TenantSkillCatalogEntity{
 		ID: id, TenantID: caller.TenantID, CreatedBy: caller.UserID,
 		Name: bundle.Name, Description: bundle.Description, Instructions: bundle.Instructions, Version: bundle.Version,
 		BundleSHA256: bundle.SHA256, Revision: 1, Enabled: true,
-		PlatformProvided: false, CreatedAt: now, UpdatedAt: now,
+		PlatformProvided: false, ZloopOrigin: origin, CreatedAt: now, UpdatedAt: now,
 	}
 	if _, _, err := s.storeCatalogBundle(ctx, caller.TenantID, cat, archive, true); err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	created := false
 	err = db.Transaction(func(tx *gorm.DB) error {
 		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(cat)
 		if result.Error != nil {
@@ -90,19 +119,19 @@ func (s *TenantSkillService) CreatePersonalSkill(
 		}
 		if result.RowsAffected == 0 {
 			var saved types.TenantSkillCatalogEntity
-			if err := tx.Where(
-				"id = ? AND tenant_id = ? AND created_by = ? AND platform_provided = ? AND bundle_sha256 = ?",
-				id, caller.TenantID, caller.UserID, false, bundle.SHA256,
-			).First(&saved).Error; err != nil {
+			if err := findExisting(tx, &saved); err != nil && err != gorm.ErrRecordNotFound {
+				return err
+			} else if err != nil || (origin == nil && saved.BundleSHA256 != bundle.SHA256) {
 				return apperrors.NewConflictError("同名技能或本次请求已被保存，请刷新后核对；原技能未修改")
 			}
 			*cat = saved
 			return nil
 		}
+		created = true
 		return tx.Create(skillRevision(cat, caller.UserID, "initial", now)).Error
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return cat, nil
+	return cat, created, nil
 }

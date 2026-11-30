@@ -62,7 +62,7 @@ type HistoryPage struct {
 // ListHistory enumerates candidates for the actor's personal binding.
 func (client *Client) ListHistory(ctx context.Context, actor Actor, filters HistoryFilter) (HistoryList, error) {
 	var page HistoryList
-	err := client.history(ctx, actor, "list", filters, &page)
+	err := client.importRequest(ctx, actor, "/v1/history/list", "history_list", filters, &page)
 	if err == nil && (page.Items == nil || len(page.Items) > 10 || len(page.NextCursor) > 8192 ||
 		(page.NextCursor != "" && page.NextCursor == filters.Cursor)) {
 		err = &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
@@ -73,14 +73,15 @@ func (client *Client) ListHistory(ctx context.Context, actor Actor, filters Hist
 // ResolveHistory resolves metadata for a candidate the actor can still import.
 func (client *Client) ResolveHistory(ctx context.Context, actor Actor, handle string) (HistoryCandidate, error) {
 	var candidate HistoryCandidate
-	err := client.history(ctx, actor, "resolve", map[string]string{"handle": handle}, &candidate)
+	err := client.importRequest(ctx, actor, "/v1/history/resolve", "history_resolve",
+		map[string]string{"handle": handle}, &candidate)
 	return candidate, err
 }
 
 // ReadHistory fetches visible messages for a confirmed selection.
 func (client *Client) ReadHistory(ctx context.Context, actor Actor, handle string, offset int) (HistoryPage, error) {
 	var page HistoryPage
-	err := client.history(ctx, actor, "messages", struct {
+	err := client.importRequest(ctx, actor, "/v1/history/messages", "history_messages", struct {
 		Handle string `json:"handle"`
 		Offset int    `json:"offset"`
 	}{handle, offset}, &page)
@@ -90,12 +91,14 @@ func (client *Client) ReadHistory(ctx context.Context, actor Actor, handle strin
 	return page, err
 }
 
-func (client *Client) history(ctx context.Context, actor Actor, action string, arguments, target any) error {
+func (client *Client) importRequest(
+	ctx context.Context, actor Actor, path, operation string, arguments, target any,
+) error {
 	body, err := json.Marshal(arguments)
 	if err != nil {
 		return &Failure{Code: "INVALID_ARGUMENTS"}
 	}
-	reply, err := client.send(ctx, actor, http.MethodPost, "/v1/history/"+action, "history_"+action, body, nil)
+	reply, err := client.send(ctx, actor, http.MethodPost, path, operation, body, nil)
 	if err != nil {
 		return err
 	}
