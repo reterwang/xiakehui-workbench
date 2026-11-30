@@ -165,3 +165,25 @@ func TestQueryEventMarksApprovalResumeGeneration(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryEventAnnouncesSelectedZloopBusinessOnly(t *testing.T) {
+	for _, businessID := range []string{"", "163"} {
+		recorder := &completionEventRecorder{}
+		h := &Handler{streamManager: recorder}
+		message := &types.Message{
+			ID: "answer", ExecutionContext: types.MessageExecutionContext{ZloopBusinessID: businessID},
+		}
+		h.writeAgentQueryEvent(t.Context(), "session", "user", time.Time{}, message, nil)
+		require.Len(t, recorder.events, 1)
+		data := recorder.events[0].Data
+		if businessID == "" {
+			require.NotContains(t, data, "zloop_business_call")
+			continue
+		}
+		require.Equal(t, map[string]any{
+			"tool_call_id": types.PipelineToolCallIDPrefix + "zloop-business-answer",
+			"tool_name":    "zloop",
+			"arguments":    map[string]any{"business_id": businessID},
+		}, data["zloop_business_call"])
+	}
+}

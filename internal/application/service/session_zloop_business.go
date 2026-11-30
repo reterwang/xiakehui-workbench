@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/zloop"
@@ -17,50 +16,62 @@ type zloopBusinessQueryer interface {
 }
 
 func (s *sessionService) runZloopBusinessQA(ctx context.Context, req *types.QARequest, bus *event.EventBus) error {
-	queryer, ok := s.agentService.(zloopBusinessQueryer)
-	if !ok {
-		return zloopBusinessError(&zloop.Failure{Code: "ADAPTER_UNAVAILABLE"})
-	}
 	if !req.Mode.Attended() || !req.TurnLeaseHeld || req.Resume != nil || req.Session.Kind != "" {
 		return zloopBusinessError(&zloop.Failure{Code: "FORBIDDEN"})
 	}
 	started := time.Now()
-	callID := "zloop-business-" + req.AssistantMessageID
+	call := zloop.BusinessTimelineCall(req.AssistantMessageID, req.ZloopBusinessID)
 	if err := bus.Emit(ctx, event.Event{
 		Type: event.EventAgentToolCall, SessionID: req.Session.ID,
 		Data: event.AgentToolCallData{
-			ToolCallID: callID, ToolName: tools.ToolZloop,
-			Arguments: map[string]any{"business_id": req.ZloopBusinessID},
+			ToolCallID: call.ID, ToolName: call.Name, Arguments: call.Args,
 		},
 	}); err != nil {
 		return err
 	}
-	answer, err := queryer.queryZloopBusiness(ctx, req.Session.ID, req.ZloopBusinessID, req.Query)
-	if ctx.Err() != nil {
-		return ctx.Err()
+	var answer string
+	var err error = &zloop.Failure{Code: "ADAPTER_UNAVAILABLE"}
+	if queryer, ok := s.agentService.(zloopBusinessQueryer); ok {
+		answer, err = queryer.queryZloopBusiness(ctx, req.Session.ID, req.ZloopBusinessID, req.Query)
 	}
 	result := event.AgentToolResultData{
-		ToolCallID: callID, ToolName: tools.ToolZloop, Success: err == nil,
+		ToolCallID: call.ID, ToolName: call.Name, Success: err == nil,
 		Duration: time.Since(started).Milliseconds(),
 	}
-	if err != nil {
+	runState := ""
+	if ctx.Err() != nil {
+		err = ctx.Err()
+		answer = ""
+		result.Success = false
+		runState = types.MessageRunStateStopped
+	} else if err != nil {
 		err = zloopBusinessError(err)
 		result.Error = err.Error()
+		answer = ""
+		runState = types.MessageRunStateAnswerFailed
 	}
-	_ = bus.Emit(ctx, event.Event{Type: event.EventAgentToolResult, SessionID: req.Session.ID, Data: result})
+	call.Result = &types.ToolResult{Success: result.Success, Error: result.Error}
+	call.Duration = result.Duration
+	finishCtx := context.WithoutCancel(ctx)
+	if runState != types.MessageRunStateStopped {
+		_ = bus.Emit(finishCtx, event.Event{Type: event.EventAgentToolResult, SessionID: req.Session.ID, Data: result})
+	}
 	complete := event.AgentCompleteData{
 		SessionID: req.Session.ID, MessageID: req.AssistantMessageID,
-		FinalAnswer: answer, TotalDurationMs: time.Since(started).Milliseconds(),
+		FinalAnswer: answer, RunState: runState, TotalDurationMs: call.Duration, TotalSteps: 1,
+		AgentSteps: []types.AgentStep{{Timestamp: started, ToolCalls: []types.ToolCall{call}}},
 	}
-	if err != nil {
-		complete.RunState = types.MessageRunStateAnswerFailed
-	} else if emitErr := bus.Emit(ctx, event.Event{
-		Type: event.EventAgentFinalAnswer, SessionID: req.Session.ID,
-		Data: event.AgentFinalAnswerData{Content: answer, Done: true},
-	}); emitErr != nil {
-		return emitErr
+	if err == nil {
+		if emitErr := bus.Emit(ctx, event.Event{
+			Type: event.EventAgentFinalAnswer, SessionID: req.Session.ID,
+			Data: event.AgentFinalAnswerData{Content: answer, Done: true},
+		}); emitErr != nil {
+			return emitErr
+		}
 	}
-	completeErr := bus.Emit(ctx, event.Event{Type: event.EventAgentComplete, SessionID: req.Session.ID, Data: complete})
+	completeErr := bus.Emit(finishCtx, event.Event{
+		Type: event.EventAgentComplete, SessionID: req.Session.ID, Data: complete,
+	})
 	if err == nil {
 		err = completeErr
 	}

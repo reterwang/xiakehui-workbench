@@ -17,6 +17,11 @@ export type ChatMessage = Record<string, unknown> & {
 
 const TERMINAL_COLLABORATION_STATES = new Set(['succeeded', 'completed', 'failed', 'interrupted', 'cancelled', 'canceled'])
 
+function isZloopBusinessCall(call?: ChatMessage): boolean {
+  return call?.tool_name === 'zloop' && typeof call.tool_call_id === 'string' &&
+    typeof (call.arguments as ChatMessage | undefined)?.business_id === 'string'
+}
+
 // Tools whose results tell open pages what changed (see dataChangeTools on
 // the server).
 const DATA_CHANGE_TOOLS = new Set([
@@ -377,7 +382,9 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
   const ensureAgentMessageShell = (message: ChatMessage, requestId?: string) => {
     if (message.role === 'user') return
     message.isAgentMode = true
-    if (!isAgentStreamSession()) {
+    if (message.isZloopBusinessTurn) {
+      message.isRagMode = false
+    } else if (!isAgentStreamSession()) {
       message.isRagMode = true
     }
     if (!message.agentEventStream) message.agentEventStream = []
@@ -420,7 +427,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
 
   /** Quick-answer sessions: restore flags lost after history reload. */
   const restoreQuickAnswerFlags = (item: ChatMessage) => {
-    if (isAgentStreamSession() || item.role !== 'assistant') return
+    if (isAgentStreamSession() || item.isZloopBusinessTurn || item.role !== 'assistant') return
     item.isRagMode = true
     if (
       item.agent_steps &&
@@ -431,7 +438,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       item.hideContent = true
     }
     ensureRagPipelineHistoryStream(item as Parameters<typeof ensureRagPipelineHistoryStream>[0])
-    if (item.isRagMode && item.agentEventStream) {
+    if (item.isRagMode && item.agentEventStream && !(preserveIncompleteStreamReactive && !item.is_completed)) {
       item.agentEventStream = markRaw(item.agentEventStream as object)
     }
   }
@@ -664,6 +671,10 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           item.usage,
           item.run_state === 'stopped',
         )
+        if (restoredEvents.some(isZloopBusinessCall)) {
+          item.isZloopBusinessTurn = true
+          item.isRagMode = false
+        }
         item.agentEventStream = willContinueStream ? restoredEvents : markRaw(restoredEvents)
         item.hideContent = true
         if (agentStepsAreTruncated(item.agent_steps as unknown[])) item.truncated = true
@@ -784,6 +795,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
 
   const handleAgentChunk = (data: ChatMessage) => {
     const dataId = data.id as string | undefined
+    const dataPayload = data.data as ChatMessage | undefined
     let message = resolveActiveAssistantMessage(data)
     let created = false
 
@@ -836,6 +848,9 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       onAgentChunkBound?.(message, true)
     }
 
+    if (data.response_type === 'tool_call' && isZloopBusinessCall(dataPayload)) {
+      message.isZloopBusinessTurn = true
+    }
     ensureAgentMessageShell(message, dataId)
     applyMessageCreatedAt(message, data.created_at)
 
@@ -853,7 +868,6 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     }
 
     const responseType = data.response_type as string
-    const dataPayload = data.data as ChatMessage | undefined
     // Child prompts can predate a steer boundary. Their resolution still
     // belongs to the same persisted turn, even when the active bubble changed.
     const turnPromptEvents = () => {
@@ -1139,6 +1153,9 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       }
       case 'tool_call': {
         if (dataPayload?.tool_name === 'final_answer') break
+        if (isZloopBusinessCall(dataPayload) && (message.agentEventStream as ChatMessage[] | undefined)?.some(
+          event => event.type === 'tool_call' && event.tool_call_id === dataPayload?.tool_call_id && event.pending === false,
+        )) break
         // A page button follows the answer rather than starting more work; the
         // server retracts that text with a progress event if the turn goes on.
         if (message.agentEventStream && dataPayload?.tool_name !== 'open_page') {
@@ -1650,6 +1667,10 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
         (data.data as Record<string, unknown> | undefined) || data,
         existingMessage,
       )
+      const zloopCall = resumeData.zloop_business_call as ChatMessage | undefined
+      if (zloopCall && isZloopBusinessCall(zloopCall) && !existingMessage.is_completed) {
+        handleAgentChunk({ ...data, response_type: 'tool_call', data: zloopCall })
+      }
       onAgentQuery?.(data, existingMessage, created)
       return
     }
