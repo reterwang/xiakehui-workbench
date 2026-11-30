@@ -333,7 +333,7 @@ func (s *ImageMultimodalService) processImage(
 			if errors.Is(handleErr, context.Canceled) {
 				code = "MULTIMODAL_CANCELLED"
 			}
-			tracker.FailSpan(ctx, imgSpan,
+			tracker.FailSpanRetryable(ctx, imgSpan,
 				code,
 				handleErr.Error(),
 				handleErr)
@@ -498,6 +498,21 @@ func (s *ImageMultimodalService) processImage(
 	}
 
 	// Persist chunks
+	if guard, ok := ctx.Value(imageRecoveryContextKey{}).(imageRecoveryGuard); ok {
+		if err := guard.valid(); err != nil {
+			return err
+		}
+		pending := newChunks[:0]
+		for _, chunk := range newChunks {
+			identity := payload.KnowledgeID + ":" + guard.id + ":" + string(chunk.ChunkType)
+			chunk.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte(identity)).String()
+			if old, e := s.chunkService.GetChunkByIDOnly(ctx, chunk.ID); e == nil && old != nil {
+				continue
+			}
+			pending = append(pending, chunk)
+		}
+		newChunks = pending
+	}
 	if err := s.chunkService.GetRepository().CreateChunks(ctx, newChunks); err != nil {
 		handleErr = fmt.Errorf("create multimodal chunks: %w", err)
 		return handleErr

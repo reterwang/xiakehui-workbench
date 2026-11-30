@@ -161,6 +161,19 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 	}
 }
 
+// RegisterKnowledgeProcessingRoutes applies the existing knowledge-base permission matrix.
+func RegisterKnowledgeProcessingRoutes(r *gin.RouterGroup, h *handler.KnowledgeProcessingHandler, g *rbacGuards) {
+	if h == nil {
+		return
+	}
+	g.apiKeyRoute(r, http.MethodGet, "/knowledge-bases/:id/processing-tasks",
+		apiKeyRetrieve(apiKeyFullAccess()), g.Viewer(), g.KBAccessRead("id"), h.List)
+	g.apiKeyRoute(r, http.MethodGet, "/knowledge-bases/:id/processing-syncs",
+		apiKeyRetrieve(apiKeyFullAccess()), g.Viewer(), g.KBAccessRead("id"), h.SyncHistory)
+	g.apiKeyRoute(r, http.MethodPost, "/knowledge-bases/:id/processing-tasks/retry",
+		apiKeyIngest(apiKeyFullAccess()), g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), h.Retry)
+}
+
 // RegisterFAQRoutes 注册 FAQ 相关路由
 //
 // FAQ entries are KB content: reads are Viewer+, all mutations

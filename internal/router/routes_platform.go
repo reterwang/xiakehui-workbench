@@ -38,6 +38,7 @@ func RegisterPlatformManagementRoutes(r *gin.RouterGroup, p RouterParams, g *rba
 	scoped.GET("/ownership-copy/:copy_id", h.RootCopyStatus)
 	RegisterKnowledgeBaseRoutes(scoped, p.KBHandler, g)
 	RegisterKnowledgeRoutes(scoped, p.KnowledgeHandler, g)
+	RegisterKnowledgeProcessingRoutes(scoped, p.KnowledgeProcessingHandler, g)
 	RegisterCustomAgentRoutes(scoped, p.CustomAgentHandler, g)
 	RegisterInitializationRoutes(scoped, p.InitializationHandler, g)
 	RegisterChunkRoutes(scoped, p.ChunkHandler, g)

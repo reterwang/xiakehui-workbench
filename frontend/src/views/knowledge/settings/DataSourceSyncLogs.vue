@@ -3,10 +3,14 @@ import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getSyncLogs, type SyncLog, type SyncItemError } from '@/api/datasource'
 import AssistantActionButton from '@/components/assistant/AssistantActionButton.vue'
+import { get } from '@/utils/request'
+import { withKnowledgeReadContext, type KnowledgeReadOptions } from '@/api/knowledge-base/knowledgeReadOptions'
 
 const props = defineProps<{
   dataSourceId: string
   dataSourceName?: string
+  knowledgeBaseId?: string
+  readOptions?: KnowledgeReadOptions
 }>()
 const visible = defineModel<boolean>('visible', { default: false })
 const { t } = useI18n()
@@ -29,10 +33,12 @@ async function fetchLogs(reset = true) {
 
   try {
     const offset = reset ? 0 : logs.value.length
-    const res = await getSyncLogs(props.dataSourceId, pageSize, offset)
+    const res: any = props.knowledgeBaseId
+      ? await get(withKnowledgeReadContext(`/api/v1/knowledge-bases/${encodeURIComponent(props.knowledgeBaseId)}/processing-syncs?source_id=${encodeURIComponent(props.dataSourceId)}&page=${Math.floor(offset / 20) + 1}`, props.readOptions))
+      : await getSyncLogs(props.dataSourceId, pageSize, offset)
     const items = res?.data || res || []
     logs.value = reset ? items : [...logs.value, ...items]
-    hasMore.value = items.length === pageSize
+    hasMore.value = items.length === (props.knowledgeBaseId ? 20 : pageSize)
   } catch { /* ignore */ }
 
   if (reset) {
@@ -46,7 +52,7 @@ watch(visible, (v) => {
   if (!v) return
   expandedId.value = ''
   fetchLogs(true)
-})
+}, { immediate: true })
 
 function toggleExpand(id: string) {
   expandedId.value = expandedId.value === id ? '' : id
