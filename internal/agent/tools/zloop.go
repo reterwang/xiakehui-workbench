@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
@@ -155,7 +156,24 @@ func (invocation *zloopMCPInvocation) Execute(ctx context.Context, raw json.RawM
 	if json.Unmarshal(raw, &arguments) != nil || arguments.Name != invocation.definition.Name {
 		return zloopToolFailure("INVALID_ARGUMENTS"), nil
 	}
-	return zloopResult(invocation.session.Call(ctx, meta.SessionID, meta.ToolCallID, arguments.Name, arguments.Arguments))
+	data, err := invocation.session.Call(ctx, meta.SessionID, meta.ToolCallID, arguments.Name, arguments.Arguments)
+	if err != nil {
+		return zloopResult(nil, err)
+	}
+	if !IsZloopRemoteCall(string(raw)) {
+		return zloopResult(data, nil)
+	}
+	return awaitZloopTask(ctx, data, func(ctx context.Context, args json.RawMessage) ([]byte, error) {
+		return invocation.session.Call(ctx, meta.SessionID, meta.ToolCallID, zloopTaskStatus, args)
+	}, func(message string) { zloopProgress(ctx, meta, message) }, time.Second)
+}
+
+// OutputLimitChars keeps a bounded final answer intact after process logs are removed.
+func (tool *zloopTool) OutputLimitChars(raw json.RawMessage) int {
+	if tool.Name() == zloopCallTool && IsZloopRemoteCall(string(raw)) {
+		return 1 << 20
+	}
+	return 0
 }
 
 func zloopResult(data []byte, err error) (*types.ToolResult, error) {
@@ -164,7 +182,12 @@ func zloopResult(data []byte, err error) (*types.ToolResult, error) {
 	}
 	var failure *zloop.Failure
 	if errors.As(err, &failure) {
-		return zloopToolFailure(failure.Code), nil
+		result := zloopToolFailure(failure.Code)
+		if failure.Message != "" && len(failure.Message) <= 2048 &&
+			failure.Code != "AUTH_REQUIRED" && failure.Code != "REAUTH_REQUIRED" {
+			result.Error += "：" + failure.Message
+		}
+		return result, nil
 	}
 	return zloopToolFailure("ADAPTER_UNAVAILABLE"), nil
 }
