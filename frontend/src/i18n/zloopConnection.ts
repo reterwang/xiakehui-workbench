@@ -31,6 +31,14 @@ const zh = {
   identityMappingRequired: '无法获取你的公司身份标识，请联系管理员核实后再连接。',
   rateLimited: '当前授权人数较多，请稍后再试。',
   error: 'Zloop 连接操作失败（{code}）。',
+  businessDomain: {
+    title: 'Zloop 业务域', select: '选择 Zloop 业务域', change: '更换业务域：{name}', clear: '清除业务域',
+    hint: 'Zloop 查数 · 点击图标指定业务域', loading: '正在读取可用业务域…', empty: '当前没有可用的查数业务域',
+    failed: '无法加载业务域，请重试。', retry: '重试', connect: '前往 Zloop 连接',
+    authRequired: '请先连接你本人的 Zloop 账号。', disabled: '当前工作区暂不可用。',
+    wait: '请等当前回复结束后，再发送指定业务域的查数问题。',
+    textOnly: '指定 Zloop 业务域只发送正文，请先移除附件和引用。',
+  },
   history: {
     button: '导入', title: '从 Zloop 导入会话', description: '选择本人的会话，导入到当前工作区的「我的对话」。',
     connected: '已连接 Zloop · 本人授权', search: '按标题或关键词搜索 Zloop 会话', dateFilter: '按最近更新时间筛选',
@@ -85,6 +93,14 @@ const en: typeof zh = {
   identityMappingRequired: 'Your company identity could not be resolved. Contact your administrator before connecting.',
   rateLimited: 'Several authorizations are in progress. Try again shortly.',
   error: 'The Zloop connection operation failed ({code}).',
+  businessDomain: {
+    title: 'Zloop business domain', select: 'Select a Zloop business domain', change: 'Change domain: {name}', clear: 'Clear domain',
+    hint: 'Zloop data queries · Click the database icon to choose a domain', loading: 'Loading available domains…', empty: 'No query domains are available',
+    failed: 'Could not load domains. Try again.', retry: 'Retry', connect: 'Open Zloop Connection',
+    authRequired: 'Connect your own Zloop account first.', disabled: 'Not available in this workspace.',
+    wait: 'Wait for the current reply to finish before sending a domain query.',
+    textOnly: 'Zloop domain queries only send text. Remove attachments and references first.',
+  },
   history: {
     button: 'Import', title: 'Import conversations from Zloop', description: 'Choose your own conversations to import to My Chats in this workspace.',
     connected: 'Zloop connected · Personal authorization', search: 'Search Zloop by title or keyword', dateFilter: 'Filter by last updated',

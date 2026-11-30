@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.testclient import TestClient
 
-from business import BusinessAdapter, PILOT_TOOL
+from business import BUSINESS_CHAT_CALL_PREFIX, BUSINESS_CHAT_TIMEOUT, BUSINESS_READBACK_TIMEOUT, BusinessAdapter, PILOT_TOOL
 from catalog import MAINTENANCE, argv, discover
 from zloop_adapter import server
 from zloop_adapter.config import Config
@@ -25,14 +26,37 @@ AGREE = "zloop_oa_approval_agree"
 REMOTE = "zloop_chat_remote"
 SESSION_KEY_PREFIX = "--agent-session-key="
 USERS = ("alice", "bob")
+BUSINESS_SESSION = "fixture-remote-session"
+BUSINESS_QUESTION = "Fixture text"
+BUSINESS_ANSWER = "| 指标 | 数量 |\n| --- | ---: |\n| Sample A | 6 |"
+BUSINESS_FINISH = {"type": "stream.event", "event": {"type": "finish"}}
 
 
 class FakeRunner:
     def __init__(self):
         self.calls = []
+        self.timeouts = []
+        self.business_id = "163"
+        self.terminal = BUSINESS_FINISH
+        self.timestamp = None
+        self.history_total = 2
 
-    async def invoke(self, worker, workspace, command, stdin):
+    async def invoke(self, worker, workspace, command, stdin, *, timeout=None):
         self.calls.append((worker, workspace, command, stdin))
+        self.timeouts.append(timeout)
+        if timeout == BUSINESS_CHAT_TIMEOUT:
+            self.turn_stamp = self.timestamp or datetime.now(timezone.utc).isoformat()
+            frames = [{"type": "session.bound", "business_id": self.business_id, "remote_session_id": BUSINESS_SESSION},
+                      {"type": "stream.text.delta", "delta": "| 指标 | 数量 || --- | ---: |"}]
+            if self.terminal is not None:
+                frames.append(self.terminal)
+            return "\n".join(json.dumps(frame) for frame in frames)
+        if timeout == BUSINESS_READBACK_TIMEOUT:
+            offset = int(command[-1])
+            return {"session_id": BUSINESS_SESSION, "raw_total": self.history_total,
+                    "next_offset": None if offset + 25 >= self.history_total else offset + 25,
+                    "messages": [{"role": "user", "content": BUSINESS_QUESTION, "created_at": self.turn_stamp},
+                                 {"role": "assistant", "content": BUSINESS_ANSWER, "created_at": self.turn_stamp}]}
         return {"session_id": "sample-session", "access_token": "synthetic-secret"}
 
 
@@ -205,6 +229,59 @@ class BusinessTests(unittest.TestCase):
         workspace.mkdir(parents=True)
         result = asyncio.run(adapter.business.invoke(worker, workspace, ("version",), None))
         self.assertEqual(result["version"], "0.0.110")
+
+    def test_selected_business_timeout_only_applies_to_signed_scoped_call(self):
+        runner, service, _, call = self.signed_client()
+        binding = self.bind_users(service)["alice"]
+        arguments = {"flags": {"business-id": "163", "message": BUSINESS_QUESTION, "format": "jsonl"}}
+        for call_id, mode in ((BUSINESS_CHAT_CALL_PREFIX + "fixture", None), ("ordinary", None),
+                              (BUSINESS_CHAT_CALL_PREFIX + "fixture", "default")):
+            flags = dict(arguments["flags"])
+            if mode is not None:
+                flags["mode"] = mode
+            result = call(REMOTE, {"flags": flags}, "alice", binding, tool_call_id=call_id)
+            self.assertFalse(result["is_error"], result)
+            if call_id.startswith(BUSINESS_CHAT_CALL_PREFIX) and mode is None:
+                self.assertEqual(result["data"], {"answer": BUSINESS_ANSWER})
+        self.assertEqual(runner.timeouts, [BUSINESS_CHAT_TIMEOUT, BUSINESS_READBACK_TIMEOUT, None, None])
+        self.assertIn("--business-id=163", runner.calls[0][2])
+        self.assertIn(f"--message={BUSINESS_QUESTION}", runner.calls[0][2])
+        self.assertFalse(any(token.startswith("--mode=") for token in runner.calls[0][2]))
+        self.assertEqual(runner.calls[1][2][:4], ("chat", "remote", "messages", BUSINESS_SESSION))
+
+    def test_selected_business_checks_the_current_turn_and_never_resends(self):
+        runner, service, _, call = self.signed_client()
+        binding = self.bind_users(service)["alice"]
+        arguments = {"flags": {"business-id": "163", "message": BUSINESS_QUESTION, "format": "jsonl"}}
+        tool_call_id = BUSINESS_CHAT_CALL_PREFIX + "fixture"
+        for business_id, terminal, expected in (
+            ("7", BUSINESS_FINISH, "REMOTE_ROUTE_MISMATCH"),
+            ("163", None, "REMOTE_INCOMPLETE"),
+            ("163", {"type": "stream.event", "event": {"type": "error"}}, "REMOTE_FAILED"),
+            ("163", {"type": "stream.event", "event": {"type": "tool-input-available",
+                                                       "data": {"toolName": "AskUserQuestion"}}}, "REMOTE_NEEDS_INPUT"),
+        ):
+            with self.subTest(expected=expected):
+                runner.business_id, runner.terminal = business_id, terminal
+                start = len(runner.calls)
+                result = call(REMOTE, arguments, "alice", binding, tool_call_id=tool_call_id)
+                self.assertEqual(result["error"]["code"], expected)
+                self.assertEqual(runner.timeouts[start:], [BUSINESS_CHAT_TIMEOUT])
+
+        runner.terminal = BUSINESS_FINISH
+        runner.timestamp = "2020-01-01T00:00:00Z"
+        start = len(runner.calls)
+        result = call(REMOTE, arguments, "alice", binding, tool_call_id=tool_call_id)
+        self.assertEqual(result["error"]["code"], "REMOTE_READBACK_UNAVAILABLE")
+        self.assertEqual(runner.timeouts[start:], [BUSINESS_CHAT_TIMEOUT, BUSINESS_READBACK_TIMEOUT])
+
+        runner.timestamp = None
+        runner.history_total = 28
+        start = len(runner.calls)
+        result = call(REMOTE, arguments, "alice", binding, tool_call_id=tool_call_id)
+        self.assertEqual(result["data"], {"answer": BUSINESS_ANSWER})
+        self.assertEqual(runner.timeouts[start:], [BUSINESS_CHAT_TIMEOUT, BUSINESS_READBACK_TIMEOUT, BUSINESS_READBACK_TIMEOUT])
+        self.assertEqual(runner.calls[-1][2][-1], "3")
 
     def test_real_cli_business_arguments_inside_isolated_workspace(self):
         config = self.config(execution_mode="live", executable=CLI,

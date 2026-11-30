@@ -195,6 +195,7 @@
                         @stop-confirmed="handleStopConfirmed"
                         @stop-failed="handleStopFailed" :isReplying="isReplying" :composer-locked="composerLocked" :sessionId="session_id"
                         :assistantMessageId="currentAssistantMessageId" :embeddedMode="embeddedMode"
+                        :initial-zloop-domain="session_id === initialZloopQuery?.sessionId ? initialZloopQuery?.domain : undefined"
                         :model-id="modelId" :default-model-id="defaultModelId"
                         @update:model-id="(id) => emit('update:modelId', id)"
                         :queuedSteers="steerQueue.filter(item => item.delivery === 'after')" :canSteer="isAgentStreamSession()">
@@ -241,7 +242,7 @@ import ChildAgentStream from './components/ChildAgentStream.vue';
 import { createChildAgentTabs, childAgentTabsKey, childAgentTaskLookupKey, findChildAgentTask } from '@/composables/useChildAgentTabs';
 import { makeSteerClientId } from '@/utils/steerId';
 import { storeToRefs } from 'pinia';
-import { inject, ref, onMounted, onBeforeMount, onUnmounted, nextTick, watch, reactive, computed, provide } from 'vue';
+import { inject, ref, shallowRef, onMounted, onBeforeMount, onUnmounted, nextTick, watch, reactive, computed, provide } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import InputField from '../../components/Input-field.vue';
 import HostApprovalCard from './components/HostApprovalCard.vue';
@@ -347,7 +348,8 @@ const isAgentStreamSession = () => {
 const uiStore = useUIStore();
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
 const { t } = useI18n();
-const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin } = storeToRefs(usemenuStore);
+const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin, firstZloopQuery } = storeToRefs(usemenuStore);
+const initialZloopQuery = shallowRef(props.embeddedMode ? undefined : firstZloopQuery.value);
 // Capture before the initial send consumes firstQuery; the child focuses after mounting.
 const focusComposerOnMount = Boolean(props.embeddedMode ? props.initialQuery : firstQuery.value);
 const { onChunk, error, isStreaming, startStream, stopStream, lastStreamRequest } = useStream();
@@ -443,6 +445,7 @@ async function onCancelWork(workId) {
 }
 
 watch(session_id, (id) => {
+    initialZloopQuery.value = undefined;
     backgroundPoller.stop();
     backgroundItems.value = [];
     viewingWorkId.value = '';
@@ -1477,6 +1480,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         if (!currentSession.value) return;
     }
     if (composerLocked.value) return
+    const zloopBusinessId = props.embeddedMode ? undefined : options?.zloopBusinessDomain?.id;
     const reasoningEffort = props.embeddedMode ? undefined : (useSettingsStoreInstance.reasoningEffortOverride || undefined);
     stopStream();
     prepareForNewOutgoingMessage();
@@ -1631,7 +1635,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
     const mcpServiceIds = [...new Set((mentionedItems || []).filter(item => item.type === 'mcp' && item.id).map(item => item.id))];
     const skillNames = [...new Set((mentionedItems || []).filter(item => item.type === 'skill' && item.id).map(item => item.skill_name || item.id))];
 
-    const endpoint = agentEnabled ? '/api/v1/agent-chat' : '/api/v1/knowledge-chat';
+    const endpoint = agentEnabled || zloopBusinessId ? '/api/v1/agent-chat' : '/api/v1/knowledge-chat';
 
     const requestMcpServiceIds = agentEnabled ? mcpServiceIds : [];
     const requestSkillNames = agentEnabled ? skillNames : [];
@@ -1641,13 +1645,14 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
     pendingSuggestionKnowledgeBaseIds = [];
     await startStream({
         session_id: session_id.value,
-        knowledge_base_ids: kbIds,
-        knowledge_ids: knowledgeIds,
+        zloop_business_id: zloopBusinessId,
+        knowledge_base_ids: zloopBusinessId ? undefined : kbIds,
+        knowledge_ids: zloopBusinessId ? undefined : knowledgeIds,
         agent_enabled: agentEnabled,
         agent_id: selectedAgentId,
         agent_source_tenant_id: selectedAgentSourceTenantId,
         web_search_enabled: webSearchEnabled,
-        local_browser_enabled: !props.embeddedMode && agentEnabled && useSettingsStoreInstance.isLocalBrowserEnabled && !useBrowserConnectionStore().knownOffline,
+        local_browser_enabled: zloopBusinessId ? false : !props.embeddedMode && agentEnabled && useSettingsStoreInstance.isLocalBrowserEnabled && !useBrowserConnectionStore().knownOffline,
         summary_model_id: modelId,
         reasoning_effort: reasoningEffort,
         mcp_service_ids: requestMcpServiceIds,
@@ -1855,7 +1860,7 @@ onMounted(async () => {
         scrollLock.value = true;
         historyLoading.value = false;
         sendMsg(props.initialQuery, inputFieldRef.value?.getComposerModelId?.() || props.modelId);
-    } else if (!props.embeddedMode && firstQuery.value) {
+    } else if (!props.embeddedMode && firstQuery.value && (!firstZloopQuery.value || firstZloopQuery.value.sessionId === session_id.value)) {
         scrollLock.value = true;
         historyLoading.value = false;
         if (firstModelId.value) {
@@ -1865,9 +1870,12 @@ onMounted(async () => {
                 rerankModelId: '',
             });
         }
-        sendMsg(firstQuery.value, firstModelId.value || '', firstMentionedItems.value || [], firstImageFiles.value || [], firstAttachmentFiles.value || [], { questionOrigin: firstQuestionOrigin.value || undefined });
+        sendMsg(firstQuery.value, firstModelId.value || '', firstMentionedItems.value || [], firstImageFiles.value || [], firstAttachmentFiles.value || [], {
+            questionOrigin: firstQuestionOrigin.value || undefined, zloopBusinessDomain: firstZloopQuery.value?.domain,
+        });
         usemenuStore.changeFirstQuery('', [], '', [], []);
     } else {
+        if (!props.embeddedMode && firstZloopQuery.value) usemenuStore.changeFirstQuery('');
         scrollLock.value = false;
         hasMoreHistory.value = true;
         historyLoadingMore.value = false;

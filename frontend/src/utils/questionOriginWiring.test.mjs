@@ -17,7 +17,7 @@ test('the composer forwards send options from triggerSend to send-msg', () => {
   const emits = inputField.match(/emit\('send-msg',[^\n]*\)/g) || []
   assert.ok(emits.length >= 2)
   for (const call of emits) {
-    assert.match(call, /, options\)$/, `send-msg must forward options: ${call}`)
+    assert.match(call, /, (options|sendOptions)\)$/, `send-msg must forward options: ${call}`)
   }
 })
 
@@ -26,7 +26,7 @@ test('pages pass the origin through the send instead of shared pending state', (
     assert.doesNotMatch(source, /pendingQuestionOrigin/, `${name} must not keep a pending origin`)
     assert.match(source, /triggerSend\(item\.question, \{ questionOrigin: questionOriginFromSuggestion\(item\) \}\)|triggerSend\(item\.question, options\)/, name)
   }
-  assert.match(homePage, /changeFirstQuery\([^)]*options\.questionOrigin \?\? null\)/)
+  assert.match(homePage, /changeFirstQuery\([^)]*options\.questionOrigin \?\? null, zloopQuery\)/)
   assert.match(chatPage, /@send-msg="\([^"]*options\) => sendMsg\([^"]*options\)"/)
   assert.match(chatPage, /question_origin: options\?\.questionOrigin/)
   assert.match(chatPage, /questionOrigin: firstQuestionOrigin\.value \|\| undefined/)

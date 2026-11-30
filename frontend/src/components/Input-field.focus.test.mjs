@@ -38,6 +38,7 @@ for (const mode of ['normal', 'embedded', 'after', 'inject']) {
     }
     const context = {
       props: { isReplying: ['after', 'inject'].includes(mode), canSteer: true, embeddedMode: mode === 'embedded' },
+      zloopDomainScope: { value: '' }, zloopBusinessDomain: { value: null },
       uploadedAttachments: { value: [] }, uploadedImages: { value: [] },
       allSelectedItems: { value: [] }, selectedModelId: { value: 'model' },
       composerModelId: { value: 'host-model' },
@@ -91,6 +92,7 @@ for (const embeddedMode of [false, true]) {
       let emitted
       const send = vm.runInNewContext(ts.transpile(`${sendCode}\ncreateSession`), {
         props: { embeddedMode, isReplying: true, canSteer: true },
+        zloopDomainScope: { value: '' }, zloopBusinessDomain: { value: null },
         uploadedAttachments: { value: [] }, uploadedImages: { value: [] },
         allSelectedItems: { value: selected },
         emit: (...args) => { emitted = args },
@@ -106,6 +108,25 @@ for (const embeddedMode of [false, true]) {
     })
   }
 }
+
+test('a selected Zloop domain sends the original text and does not steer a running turn', async () => {
+  const domain = { id: '163', name: 'Free Market' }
+  const effects = []
+  const props = { isReplying: true, canSteer: true }
+  const send = vm.runInNewContext(ts.transpile(`${sendCode}\ncreateSession`), {
+    props, zloopDomainScope: { value: 'scope' }, zloopBusinessDomain: { value: domain },
+    uploadedAttachments: { value: [] }, uploadedImages: { value: [] }, allSelectedItems: { value: [] },
+    parseConversationLinks: () => [], window: { location: { origin: 'http://localhost' } },
+    MessagePlugin: { info: key => effects.push(['info', key]) }, t: key => key,
+    emit: (name, question, _model, _mentions, _images, _attachments, options) => effects.push([name, question, options.zloopBusinessDomain]),
+    clearvalue: () => effects.push(['clear']), focusInput: async () => {},
+  })
+  await send('昨天成交量 / 按天', 'inject')
+  assert.deepEqual(effects, [['info', 'zloopConnection.businessDomain.wait']])
+  props.isReplying = false
+  await send('昨天成交量 / 按天')
+  assert.deepEqual(effects.slice(1), [['send-msg', '昨天成交量 / 按天', domain], ['clear']])
+})
 
 test('teardown blurs the active textarea before it is detached', () => {
   const code = source.slice(source.indexOf('onBeforeUnmount(() =>'), source.indexOf('onUnmounted(() =>'))

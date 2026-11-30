@@ -21,6 +21,8 @@ import MentionSelector from './MentionSelector.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { BrowserKnowledgeBase } from '@/utils/mentionFileBrowser';
 import AgentSelector from './AgentSelector.vue';
+import ZloopDomainPicker from './ZloopDomainPicker.vue';
+import type { ZloopBusinessDomain } from '@/api/zloop';
 import { getCaretCoordinates } from '@/utils/caret';
 import { getRootZoom, rectToCssPx, cssViewportSize } from '@/utils/zoom';
 import { type ModelConfig } from '@/api/model';
@@ -59,6 +61,7 @@ import { SKILL_ICON, type MentionItem, type MentionItemType, type MentionRequest
 import { toolboxLocation } from '@/config/toolbox';
 import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, type ReasoningLevel } from '@/utils/reasoningEffort';
 import { customAgentStreamMode } from '@/utils/agent-mode';
+import { parseConversationLinks } from '@/utils/sessionLinks';
 import { isVoiceInputSupported, useVoiceInput, type VoiceInputError } from '@/composables/useVoiceInput';
 import { createHoldToTalk, voiceHotkeyLabel } from '@/utils/voiceHotkey';
 
@@ -653,6 +656,10 @@ const props = defineProps({
     type: String,
     required: false
   },
+  initialZloopDomain: {
+    type: Object as PropType<ZloopBusinessDomain>,
+    required: false
+  },
   assistantMessageId: {
     type: String,
     required: false
@@ -688,6 +695,23 @@ const props = defineProps({
 });
 
 const isAgentEnabled = computed(() => settingsStore.isAgentEnabled);
+const zloopBusinessDomain = ref<ZloopBusinessDomain | null>(props.initialZloopDomain ?? null);
+const zloopDomainScope = computed(() => {
+  const agent = settingsStore.selectedAgentSourceTenantId ? selectedSharedAgent.value?.agent as CustomAgent | undefined : selectedAgent.value;
+  if (props.embeddedMode || !mentionAuth.currentUserId || !mentionAuth.effectiveTenantId ||
+      !agent || agent.id === BUILTIN_QUICK_ANSWER_ID || agent.platform_disabled || agent.config?.agent_mode !== 'smart-reasoning') {
+    return '';
+  }
+  const allowed = agent.config?.allowed_tools?.includes('zloop') ||
+    ((agent.is_builtin || agent.platform_provided) && !agent.config?.disable_default_zloop);
+  return allowed ? JSON.stringify([
+    mentionAuth.currentUserId, mentionAuth.effectiveTenantId, agent.id, settingsStore.selectedAgentSourceTenantId, props.sessionId,
+  ]) : '';
+});
+watch(zloopDomainScope, (_scope, previousScope) => {
+  if (previousScope) zloopBusinessDomain.value = null;
+}, { flush: 'sync' });
+const canQueueSteer = computed(() => props.canSteer && !zloopBusinessDomain.value);
 const isWebSearchEnabled = computed(() => settingsStore.isWebSearchEnabled);
 const selectedKbIds = computed(() => settingsStore.settings.selectedKnowledgeBases || []);
 const selectedFileIds = computed(() => settingsStore.settings.selectedFiles || []);
@@ -2288,6 +2312,10 @@ const createSession = async (
     return;
   }
   if (props.isReplying) {
+    if (zloopBusinessDomain.value) {
+      MessagePlugin.info(t('zloopConnection.businessDomain.wait'));
+      return;
+    }
     if (!props.canSteer) {
       // Quick-answer turns have no round boundary to take a message at, and
       // no follow-up handoff on teardown — queueing here would park the
@@ -2318,6 +2346,18 @@ const createSession = async (
       skill_name: item.skillName,
     }));
     emit('steer-msg', val.trim(), steerMentions, delivery);
+    clearvalue();
+    void focusInput();
+    return;
+  }
+  if (zloopDomainScope.value && zloopBusinessDomain.value) {
+    if (uploadedImages.value.length || uploadedAttachments.value.length || allSelectedItems.value.length || options.questionOrigin ||
+        parseConversationLinks(val, window.location.origin).length) {
+      MessagePlugin.warning(t('zloopConnection.businessDomain.textOnly'));
+      return;
+    }
+    const sendOptions: SendMessageOptions = { ...options, zloopBusinessDomain: zloopBusinessDomain.value };
+    emit('send-msg', val, '', [], [], [], sendOptions);
     clearvalue();
     void focusInput();
     return;
@@ -3207,6 +3247,8 @@ defineExpose({
               </svg>
             </div>
           </t-tooltip>
+          <ZloopDomainPicker v-if="zloopDomainScope" :key="zloopDomainScope" v-model="zloopBusinessDomain"
+            :disabled="composerLocked" />
           <slot name="background-work" />
           </template>
           <slot v-if="embeddedMode" name="background-work" />
@@ -3318,7 +3360,7 @@ defineExpose({
 
         <!-- 右侧控制：回复中且输入为空是停止，一旦输入新内容同一位置变成发送 -->
         <div class="control-right">
-          <t-tooltip v-if="isReplying && (!canSteer || !query.trim())" :content="$t('input.stopGeneration')" placement="top">
+          <t-tooltip v-if="isReplying && (!canQueueSteer || !query.trim())" :content="$t('input.stopGeneration')" placement="top">
             <button type="button" @click="handleStop" class="control-btn stop-btn" :aria-label="$t('input.stopGeneration')">
               <t-icon name="stop" />
             </button>
@@ -3332,6 +3374,7 @@ defineExpose({
           </t-tooltip>
         </div>
       </div>
+      <p v-if="zloopDomainScope" class="zloop-domain-hint">{{ $t('zloopConnection.businessDomain.hint') }}</p>
     </div>
 
     <!-- Mention Selector -->
@@ -3725,6 +3768,13 @@ const getImgSrc = (url: string) => {
   flex: 1;
   flex-wrap: wrap;
   min-width: 0;
+}
+
+.zloop-domain-hint {
+  margin: -4px 14px 8px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+  line-height: 1.4;
 }
 
 .control-btn {

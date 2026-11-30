@@ -37,6 +37,6 @@ test('a selected browser source keeps brand color on hover', () => {
 test('a chat turn does not request the local browser while the extension is known offline', () => {
   assert.match(
     chatPage,
-    /local_browser_enabled:\s*!props\.embeddedMode && agentEnabled && useSettingsStoreInstance\.isLocalBrowserEnabled && !useBrowserConnectionStore\(\)\.knownOffline/,
+    /local_browser_enabled:\s*zloopBusinessId \? false : !props\.embeddedMode && agentEnabled && useSettingsStoreInstance\.isLocalBrowserEnabled && !useBrowserConnectionStore\(\)\.knownOffline/,
   )
 })

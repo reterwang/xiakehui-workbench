@@ -28,6 +28,14 @@ interface ZloopReply<Data> {
 
 const endpoint = '/api/v1/zloop'
 
+export interface ZloopBusinessDomain {
+  id: string
+  name: string
+}
+
+export const listZloopBusinessDomains = (signal: AbortSignal) =>
+  get<ZloopReply<{ domains: ZloopBusinessDomain[] }>>(`${endpoint}/business-domains`, { signal, timeout: 50_000 })
+
 export interface ZloopHistoryFilter {
   from: string
   to: string

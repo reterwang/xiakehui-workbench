@@ -19,11 +19,15 @@ import uvicorn
 from catalog import argv, discover, private_path
 from zloop_adapter import server
 from zloop_adapter.config import load_config
+from zloop_adapter.history import MAX_OFFSET, MESSAGE_PAGE_SIZE, messages, messages_command, timestamp
 from zloop_adapter.runner import CliRunner, RunnerError, _error_code, _strict_json
 from zloop_adapter.service import AdapterService, ServiceError, _SECRET_VALUE, _private_directory
 
 
 PILOT_TOOL = "zloop_list_my_pending_approvals"
+BUSINESS_CHAT_CALL_PREFIX = "zloop-selected-business:"
+BUSINESS_CHAT_TIMEOUT = 600
+BUSINESS_READBACK_TIMEOUT = 6
 EXECUTION_FILES = contextvars.ContextVar("zloop_business_execution_files", default=("", ""))
 SECRET_FIELDS = {
     "accesstoken", "refreshtoken", "apptoken", "idtoken", "runtoken", "authorization", "cookie", "setcookie",
@@ -49,7 +53,7 @@ class BusinessRunner(CliRunner):
                            WEKNORA_ZLOOP_WORKSPACE=workspace, ZLOOP_NO_UPDATE_NOTICE="1")
         return environment
 
-    async def invoke(self, worker, workspace, command, stdin):
+    async def invoke(self, worker, workspace, command, stdin, *, timeout=None):
         self.base._verify_executable()
         with (tempfile.NamedTemporaryFile(dir=worker, mode="w", encoding="utf-8") if stdin is not None else nullcontext()) as stream:
             if stream is not None:
@@ -57,7 +61,7 @@ class BusinessRunner(CliRunner):
                 stream.flush()
             reset = EXECUTION_FILES.set((str(workspace), stream.name if stream is not None else ""))
             try:
-                stdout, exit_code = await self._run_locked(worker, command, self.timeout)
+                stdout, exit_code = await self._run_locked(worker, command, timeout or self.timeout)
             finally:
                 EXECUTION_FILES.reset(reset)
         try:
@@ -86,6 +90,65 @@ def sanitized(value):
     if isinstance(value, str):
         return _SECRET_VALUE.sub("[REDACTED]", value)
     return value
+
+
+def finished_business_session(stream, business_id):
+    session_id, finished = None, False
+    try:
+        for line in stream.splitlines():
+            if not line.strip():
+                continue
+            frame = _strict_json(line)
+            frame_type = frame["type"]
+            if frame_type == "session.bound":
+                if session_id is not None or frame["business_id"] != business_id:
+                    raise RunnerError("REMOTE_ROUTE_MISMATCH")
+                session_id = frame["remote_session_id"]
+            elif frame_type == "stream.done":
+                finished = True
+            elif frame_type == "stream.event":
+                event = frame["event"]
+                event_type = event["type"]
+                details = event.get("data", {})
+                if event_type in {"error", "abort"}:
+                    raise RunnerError("REMOTE_FAILED")
+                if event_type == "finish":
+                    if details.get("finishReason") in {"error", "length"}:
+                        raise RunnerError("REMOTE_INCOMPLETE")
+                    finished = True
+                if event_type == "tool-input-available" and details.get("toolName") == "AskUserQuestion":
+                    raise RunnerError("REMOTE_NEEDS_INPUT")
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        raise RunnerError("UPSTREAM_SCHEMA_MISMATCH") from None
+    if not session_id or not finished:
+        raise RunnerError("REMOTE_INCOMPLETE")
+    return session_id
+
+
+async def read_business_answer(runner, worker, workspace, session_id, question, submitted_at):
+    async def page(offset):
+        command = messages_command(session_id, offset)
+        return await runner.invoke(worker, workspace, command, None, timeout=BUSINESS_READBACK_TIMEOUT)
+
+    try:
+        result = await page(0)
+        total = result["raw_total"]
+        if type(total) is not int or not 2 <= total <= MAX_OFFSET + MESSAGE_PAGE_SIZE:
+            raise ValueError("Invalid transcript length")
+        offset = max(0, total - MESSAGE_PAGE_SIZE)
+        if offset:
+            result = await page(offset)
+        if result.get("raw_total") != total or result.get("next_offset") is not None:
+            raise ValueError("Transcript changed during readback")
+        question_row, answer_row = messages(result, session_id, offset)["messages"][-2:]
+        if (question_row["role"] != "user" or answer_row["role"] != "assistant"
+                or question_row["content"].strip() != question.strip()
+                or not submitted_at <= timestamp(question_row["created_at"]).timestamp()
+                <= timestamp(answer_row["created_at"]).timestamp()):
+            raise ValueError("The answer is not from the submitted turn")
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise RunnerError("REMOTE_READBACK_UNAVAILABLE") from None
+    return {"answer": answer_row["content"]}
 
 
 def work_files(arguments, workspace, limit):
@@ -189,8 +252,20 @@ class BusinessAdapter(AdapterService):
                 task = asyncio.current_task()
                 self._running.setdefault(actor.sub, set()).add(task)
                 try:
-                    data = await self.business.invoke(worker, workspace, command, stdin)
+                    extended = (tool == "zloop_chat_remote" and actor.tool_call_id.startswith(BUSINESS_CHAT_CALL_PREFIX)
+                                and set(arguments) == {"flags"}
+                                and set(arguments["flags"]) == {"business-id", "message", "format"}
+                                and arguments["flags"]["format"] == "jsonl")
+                    options = {"timeout": BUSINESS_CHAT_TIMEOUT} if extended else {}
+                    submitted_at = time.time()
+                    data = await self.business.invoke(worker, workspace, command, stdin, **options)
                     self._assert_current(actor, binding)
+                    if extended:
+                        flags = arguments["flags"]
+                        session_id = finished_business_session(data, flags["business-id"])
+                        data = await read_business_answer(self.business, worker, workspace, session_id,
+                                                          flags["message"], submitted_at)
+                        self._assert_current(actor, binding)
                 except RunnerError as error:
                     self._handle_runner_error(actor, binding, error)
                 except asyncio.CancelledError:
