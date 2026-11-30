@@ -42,16 +42,16 @@ func zloopBusinessDomains(client *zloop.Client, db *gorm.DB) gin.HandlerFunc {
 		ctx := request.Request.Context()
 		actor, allowed := client.Actor(ctx, db)
 		if !allowed {
-			writeHistoryError(request, &zloop.Failure{Code: "FORBIDDEN"})
+			writeZloopImportError(request, &zloop.Failure{Code: "FORBIDDEN"})
 			return
 		}
 		if request.Request.URL.RawQuery != "" || !emptyZloopBody(request.Request.Body) {
-			writeHistoryError(request, &zloop.Failure{Code: "INVALID_ARGUMENTS"})
+			writeZloopImportError(request, &zloop.Failure{Code: "INVALID_ARGUMENTS"})
 			return
 		}
 		domains, err := client.ListBusinessDomains(ctx, actor)
 		if err != nil {
-			writeHistoryError(request, err)
+			writeZloopImportError(request, err)
 			return
 		}
 		request.JSON(http.StatusOK, gin.H{"data": gin.H{"domains": domains}})
