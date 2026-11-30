@@ -127,7 +127,7 @@ for name in ('backend.tar.gz', 'frontend.tar.gz'):
     assert sha(ROOT / name) == manifest['packages'][name], name
 for role, expected in EXPECTED.items():
     assert inspect(PREFIX + role)['Image'] == expected, '实例已有后续版本，停止覆盖'
-assert shutil.disk_usage(ROOT).free > 900 * 1024**2, '备份及构建空间不足'
+assert shutil.disk_usage(ROOT).free > (400 if (ROOT/'database.before.dump').exists() else 900) * 1024**2, '备份及构建空间不足'
 
 before = {c['Name']: {'id': c['Id'], 'image': c['Image'], 'started': c['State']['StartedAt']}
           for c in json.loads(run('inspect', *run('ps', '-aq').decode().split()))}
@@ -149,10 +149,11 @@ assert business['schema'] == '156|f', '数据库基线不符，本批不执行�
 note('protected.before.json', business)
 note('containers.before.json', before)
 
-with (ROOT / 'database.before.dump').open('xb') as output:
-    subprocess.run(command('exec', PREFIX + 'postgres', 'sh', '-c',
-                           'exec pg_dump -Fc -Z6 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'),
-                   stdout=output, check=True)
+if not (ROOT / 'database.before.dump').exists():
+    with (ROOT / 'database.before.dump').open('xb') as output:
+        subprocess.run(command('exec', PREFIX + 'postgres', 'sh', '-c',
+                               'exec pg_dump -Fc -Z6 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'),
+                       stdout=output, check=True)
 with (ROOT / 'database.before.dump').open('rb') as source:
     subprocess.run(command('exec', '-i', PREFIX + 'postgres', 'pg_restore', '--list'),
                    stdin=source, stdout=subprocess.DEVNULL, check=True)
@@ -162,16 +163,20 @@ for role in EXPECTED:
     archive = 'backend.tar.gz' if role == 'app' else 'frontend.tar.gz'
     target = '/app/' if role == 'app' else '/usr/share/nginx/html/'
     dockerfile = ROOT / f'Dockerfile.{role}'
+    base_tag = f'weknora-kb-processing/base-{role}:0178'
+    run('tag', EXPECTED[role], base_tag)
+    assert inspect(base_tag)['Id'] == EXPECTED[role]
     cleanup = 'RUN rm -rf /usr/share/nginx/html/*\n' if role == 'frontend' else ''
-    dockerfile.write_text(f'FROM {EXPECTED[role]}\nLABEL org.opencontainers.image.revision="{revision}"\n{cleanup}ADD {archive} {target}\n')
-    # Send only this component's package, avoiding credentials/backups in the build context.
-    process = subprocess.Popen(command('build', '--network', 'none', '-t', images[role], '-f', dockerfile.name, '-'),
-                               stdin=subprocess.PIPE, stdout=(ROOT / f'build-{role}.log').open('wb'), stderr=subprocess.STDOUT)
-    with tarfile.open(fileobj=process.stdin, mode='w|') as context:
-        context.add(dockerfile, arcname=dockerfile.name)
-        context.add(ROOT / archive, arcname=archive)
-    process.stdin.close()
-    assert process.wait() == 0, f'{role}构建失败，尚未切换服务'
+    dockerfile.write_text(f'FROM {base_tag}\nLABEL org.opencontainers.image.revision="{revision}"\n{cleanup}ADD {archive} {target}\n')
+    # A dedicated context excludes credentials and backups. Hard links avoid duplicate archives.
+    context = ROOT / f'context-{role}'
+    context.mkdir(mode=0o700, exist_ok=True)
+    shutil.copyfile(dockerfile, context / 'Dockerfile')
+    if not (context / archive).exists():
+        os.link(ROOT / archive, context / archive)
+    with (ROOT / f'build-{role}.log').open('wb') as log:
+        subprocess.run(command('build', '--network', 'none', '-t', images[role], str(context)),
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
 
 switched = False
 try:
