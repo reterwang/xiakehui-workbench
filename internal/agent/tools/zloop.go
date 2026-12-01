@@ -2,20 +2,26 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
+	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/zloop"
 	"gorm.io/gorm"
 )
 
-const zloopDiscoverTool = "discover_zloop_tools"
-const zloopCallTool = "call_zloop_tool"
+const (
+	zloopDiscoverTool = "discover_zloop_tools"
+	zloopCallTool     = "call_zloop_tool"
+)
 
 type zloopTool struct {
 	BaseTool
@@ -24,6 +30,7 @@ type zloopTool struct {
 	sessionID string
 	access    operations.Access
 	gate      approval.BuiltinApproval
+	files     SandboxFileSource
 }
 
 func RegisterZloop(ctx context.Context, registry *ToolRegistry, db *gorm.DB, sessionID string, access operations.Access, gate approval.BuiltinApproval) {
@@ -44,8 +51,20 @@ func RegisterZloop(ctx context.Context, registry *ToolRegistry, db *gorm.DB, ses
 		"Find Zloop business commands available with this employee's authorization (OA approvals, orders, payments, Workbench, etc.). Use query to search by keywords or CLI domain. Pass the exact tool name to get its input schema.",
 		json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"name":{"type":"string"},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}`))
 	call.BaseTool = NewBaseTool(zloopCallTool,
-		"Call a Zloop MCP tool discovered with discover_zloop_tools. Get its input schema first, then pass the exact name and the arguments object.",
-		json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"],"additionalProperties":false}`))
+		"Call a Zloop MCP tool discovered with discover_zloop_tools. Get its input schema first. "+
+			"The adapter keeps a separate persistent workspace; use relative paths, never sandbox /workspace paths. "+
+			"To copy files from this session's sandbox, use workspace_files "+
+			"mapping adapter-relative destinations to sandbox source paths; the server encodes the exact bytes. "+
+			"Do not generate base64 yourself. Files persist for the same personal binding and workspace. "+
+			"For a Skill package include SKILL.md, manifest, scripts and references, "+
+			"then package-check and upload that relative package directory. "+
+			"For updating a Skill in this knowledge platform use create_personal_skill instead of Skill Forge. "+
+			"An upload only stages a remote candidate; report publication after publish and version readback succeed.",
+		json.RawMessage(`{"type":"object","properties":{
+			"name":{"type":"string"},"arguments":{"type":"object"},
+			"workspace_files":{"type":"object","maxProperties":64,"additionalProperties":{"type":"string"},
+				"description":"Adapter-relative destination to session sandbox source; copied before this command."}
+		},"required":["name","arguments"],"additionalProperties":false}`))
 	registry.RegisterTool(&discover)
 	registry.RegisterTool(&call)
 }
@@ -62,8 +81,77 @@ func (tool *zloopTool) matchesInvocation(meta *ToolExecContext, actor zloop.Acto
 }
 
 type zloopCallArguments struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
+	Name           string            `json:"name"`
+	Arguments      json.RawMessage   `json:"arguments"`
+	WorkspaceFiles map[string]string `json:"workspace_files,omitempty"`
+}
+
+// BindZloopFiles uses the same session-scoped filesystem as read_file.
+func BindZloopFiles(registry *ToolRegistry, files SandboxFileSource) {
+	if registered, err := registry.GetTool(zloopCallTool); err == nil {
+		if tool, ok := registered.(*zloopTool); ok {
+			tool.files = files
+		}
+	}
+}
+
+func (tool *zloopTool) stageWorkspaceFiles(
+	ctx context.Context, sessionID string, args zloopCallArguments,
+) (json.RawMessage, error) {
+	if len(args.WorkspaceFiles) == 0 {
+		return args.Arguments, nil
+	}
+	if tool.files == nil || len(args.WorkspaceFiles) > 64 {
+		return nil, fmt.Errorf("当前会话无法读取沙箱文件，或文件数量超过 64")
+	}
+	var arguments map[string]json.RawMessage
+	if err := json.Unmarshal(args.Arguments, &arguments); err != nil || arguments == nil {
+		return nil, fmt.Errorf("zloop arguments 必须是对象")
+	}
+	staged := map[string]string{}
+	if raw, ok := arguments["files"]; ok {
+		if err := json.Unmarshal(raw, &staged); err != nil || staged == nil {
+			return nil, fmt.Errorf("zloop files 必须是对象")
+		}
+	}
+	if len(staged)+len(args.WorkspaceFiles) > 64 {
+		return nil, fmt.Errorf("工作区文件总数超过 64")
+	}
+	used := 0
+	layout, layoutErr := executeWorkspaceLayout(ctx, sessionID, tool.files)
+	if layoutErr != nil {
+		return nil, fmt.Errorf("无法解析当前会话的文件读取范围：%s", layoutErr.Error)
+	}
+	ctx = sandbox.WithSessionFileOperation(ctx)
+	for destination, source := range args.WorkspaceFiles {
+		if destination == "." || path.IsAbs(destination) || path.Clean(destination) != destination ||
+			strings.ContainsAny(destination, "\\:") || strings.HasPrefix(destination, "../") || destination == ".." {
+			return nil, fmt.Errorf("zloop 目标必须是工作区内的相对文件路径")
+		}
+		if _, duplicate := staged[destination]; duplicate {
+			return nil, fmt.Errorf("目标文件重复，请仅使用一种文件传递方式")
+		}
+		source = resolveIn(layout, source)
+		if _, allowed := inspectRoot(layout, source); !allowed {
+			return nil, fmt.Errorf("源文件超出当前会话允许的读取范围")
+		}
+		stat, err := tool.files.StatSessionFile(ctx, sessionID, source)
+		if err != nil || stat == nil || stat.Type != sandbox.RemoteEntryFile ||
+			stat.Size < 0 || stat.Size > int64((2<<20)-used) {
+			return nil, fmt.Errorf("源文件不存在、不是普通文件或超过剩余复制限额；请分批暂存")
+		}
+		body, err := tool.files.ReadSessionFile(ctx, sessionID, source)
+		if err != nil {
+			return nil, fmt.Errorf("无法读取本会话的沙箱文件 %s：%w", source, err)
+		}
+		used += len(body)
+		if used > 2<<20 {
+			return nil, fmt.Errorf("本次文件复制超过 2 MiB，请分批暂存后再校验完整技能包")
+		}
+		staged[destination] = base64.StdEncoding.EncodeToString(body)
+	}
+	arguments["files"], _ = json.Marshal(staged)
+	return json.Marshal(arguments)
 }
 
 func (tool *zloopTool) Execute(ctx context.Context, raw json.RawMessage) (*types.ToolResult, error) {
@@ -156,7 +244,11 @@ func (invocation *zloopMCPInvocation) Execute(ctx context.Context, raw json.RawM
 	if json.Unmarshal(raw, &arguments) != nil || arguments.Name != invocation.definition.Name {
 		return zloopToolFailure("INVALID_ARGUMENTS"), nil
 	}
-	data, err := invocation.session.Call(ctx, meta.SessionID, meta.ToolCallID, arguments.Name, arguments.Arguments)
+	prepared, err := invocation.stageWorkspaceFiles(ctx, meta.SessionID, arguments)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	data, err := invocation.session.Call(ctx, meta.SessionID, meta.ToolCallID, arguments.Name, prepared)
 	if err != nil {
 		return zloopResult(nil, err)
 	}

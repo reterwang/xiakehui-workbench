@@ -1,4 +1,4 @@
 export const personalSkillCreateMessages = {
-  zh: { label: '创建个人 Skill', description: '根据对话内容生成并保存个人技能，可在工具箱中查看和管理', group: '技能创建' },
-  en: { label: 'Create personal skill', description: 'Save a personal skill from the conversation and manage it in the toolbox.', group: 'Skill creation' },
+  zh: { label: '创建与更新 Skill', description: '根据对话创建个人技能，或更新有维护权限的已有技能并保留历史版本', group: 'Skill 管理' },
+  en: { label: 'Create and update skills', description: 'Create personal skills or update skills you can manage, retaining version history.', group: 'Skill management' },
 }

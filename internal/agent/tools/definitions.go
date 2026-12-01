@@ -175,8 +175,8 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolDataSchema, Label: "查看数据元信息", Description: "获取表格文件的元信息", Group: ToolGroupData},
 		{Name: ToolZloop, Label: "Zloop", Description: "通过本人授权使用 Zloop 业务工具", Group: ToolGroupZloop},
 		{
-			Name: ToolCreatePersonalSkill, Label: "创建个人 Skill",
-			Description: "根据对话内容生成并保存个人技能，可在工具箱中查看和管理",
+			Name: ToolCreatePersonalSkill, Label: "创建与更新 Skill",
+			Description: "根据对话创建个人技能，或更新有维护权限的已有技能并保留历史版本",
 			Group:       ToolGroupSkillCreate, Danger: true,
 		},
 	}

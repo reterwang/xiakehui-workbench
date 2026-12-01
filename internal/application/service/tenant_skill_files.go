@@ -12,6 +12,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -195,7 +196,7 @@ func (s *TenantSkillService) downloadSkillBundle(
 	ctx context.Context, tenantID uint64, skill *types.TenantSkillEntity,
 ) ([]byte, error) {
 	ref := strings.TrimSpace(skill.BundleRef)
-	fs, err := s.fileServiceForTenant(ctx, tenantID)
+	fs, err := skillBundleFileService(ctx, repository.GormDB(s.skills), s.resolver, tenantID, ref)
 	if err != nil {
 		return nil, err
 	}
