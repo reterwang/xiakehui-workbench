@@ -199,8 +199,13 @@ try:
     for role in ROLES:
         actual = inspect(PREFIX + role)
         assert actual['Image'] == newids[role] and actual['RestartCount'] == 0
-        assert actual['Config']['Env'] == before[role]['Config']['Env']
-        assert actual['Mounts'] == before[role]['Mounts']
+        # Compose may reorder the environment array without changing its values.
+        old_env = dict(value.split('=', 1) for value in before[role]['Config']['Env'] if '=' in value)
+        new_env = dict(value.split('=', 1) for value in actual['Config']['Env'] if '=' in value)
+        assert new_env == old_env, '容器环境变量键值发生变化：' + role
+        old_mounts = sorted(before[role]['Mounts'], key=lambda item: item['Destination'])
+        new_mounts = sorted(actual['Mounts'], key=lambda item: item['Destination'])
+        assert new_mounts == old_mounts, '容器挂载配置发生变化：' + role
         assert inspect(newids[role])['Config']['Labels']['org.opencontainers.image.revision'] == revision
     assert run('exec', PREFIX + 'app', 'sha256sum', '/app/WeKnora').decode().split()[0] == manifest['backend_sha256']
     for role, directory, key in (('frontend', '/usr/share/nginx/html', 'frontend'),
