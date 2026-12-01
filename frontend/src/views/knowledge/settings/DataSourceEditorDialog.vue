@@ -284,12 +284,7 @@ const validatedWikiParents = ref<Resource[]>([])
 const maxWikiParents = 20
 const feishuWikiApp = computed<FeishuWikiAppInput | null>(() => {
   if (!visible.value || !isFeishuWiki.value) return null
-  const scope = { knowledge_base_id: props.kbId, data_source_id: props.dataSource?.id }
-  if (!needsConnectionTest()) return scope
-  const app_id = String(form.value.config.credentials.app_id || '').trim()
-  const app_secret = String(form.value.config.credentials.app_secret || '').trim()
-  if (!app_id && !app_secret && !credentialsConfigured.value) return scope
-  return app_id && app_secret ? { ...scope, credentials: { app_id, app_secret } } : null
+  return { knowledge_base_id: props.kbId, data_source_id: props.dataSource?.id }
 })
 const feishuWikiAuthorization = ref<FeishuWikiAuthorization | null>(null)
 const feishuWikiAuthError = ref('')
@@ -818,6 +813,7 @@ const connectorDefs = computed<ConnectorDef[]>(() => [
 const currentDef = computed(() => connectorDefs.value.find(d => d.type === form.value.type))
 
 const displayedCredentialFields = computed(() => {
+	if (isFeishuWiki.value) return []
   const fields = currentDef.value?.fields || []
   if (form.value.type !== "confluence") return fields
 
@@ -994,7 +990,7 @@ watch([feishuWikiApp, ...editorScope], ([app]) => {
 
 async function authorizeFeishuWikiUser() {
   const app = feishuWikiApp.value
-  if (!app || (!app.credentials && needsConnectionTest() && !feishuWikiAuthorization.value?.browser)) {
+  if (!app || feishuWikiAuthorization.value?.enabled !== true) {
     feishuWikiAuthError.value = t('feishuWikiUser.appRequired')
     return
   }
@@ -1943,7 +1939,7 @@ const drawerConfirmText = computed(() => {
       <section class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ t('datasource.sectionBasic') }}</h4>
 
-        <div v-if="currentDef?.docUrl" class="inline-alert">
+        <div v-if="currentDef?.docUrl && !isFeishuWiki" class="inline-alert">
           <t-icon name="info-circle-filled" class="inline-alert__icon" />
           <span class="inline-alert__text">{{ t('datasource.docHint') }}</span>
           <a
@@ -1981,7 +1977,7 @@ const drawerConfirmText = computed(() => {
       <section class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ t('datasource.credentialsLabel') }}</h4>
 
-        <div v-if="isEdit && credentialsConfigured && !replaceCredentialsMode" class="form-item">
+        <div v-if="!isFeishuWiki && isEdit && credentialsConfigured && !replaceCredentialsMode" class="form-item">
           <div
             class="credential-faux-input"
             :class="{ 'is-confirm-remove': pendingRemoveCredentials }"
@@ -2040,7 +2036,7 @@ const drawerConfirmText = computed(() => {
           </div>
         </div>
 
-        <template v-else-if="credentialsInputVisible">
+        <template v-else-if="!isFeishuWiki && credentialsInputVisible">
           <div v-if="form.type === 'confluence'" class="form-item">
             <label class="form-label">{{ t('datasource.field.confluenceEdition') }}</label>
             <t-select v-model="form.config.credentials.edition">
@@ -2123,7 +2119,7 @@ const drawerConfirmText = computed(() => {
           </div>
         </template>
         <div v-if="isFeishuWiki" class="form-item">
-          <p class="form-desc">{{ t('feishuWikiUser.permissions') }}</p>
+          <p class="form-desc">{{ t('feishuWikiUser.platformAppHint') }}</p>
           <p v-if="isEdit && !dataSource?.feishu_user_auth" class="form-desc">{{ t('feishuWikiUser.legacyHint') }}</p>
           <div class="feishu-wiki-account">
             <t-button
@@ -2139,7 +2135,6 @@ const drawerConfirmText = computed(() => {
             </span>
           </div>
           <p class="form-desc">{{ t('feishuWikiUser.accountHint') }}</p>
-          <p v-if="feishuWikiAuthorization?.browser" class="form-desc">{{ t('feishuWikiUser.platformAppHint') }}</p>
           <p v-if="feishuWikiBrowserPending" class="form-desc" role="status">{{ t('feishuWikiUser.browserPending') }}</p>
           <div v-if="feishuWikiChallenge" class="feishu-wiki-qr">
             <t-qrcode :value="feishuWikiChallenge.verification_url" type="svg" color="#000" bg-color="#fff" :size="176" />
