@@ -36,6 +36,7 @@ type AsynqTaskParams struct {
 	SharedServer         *asynq.Server `name:"sharedAsynqServer"`
 	WikiServer           *asynq.Server `name:"wikiAsynqServer"`
 	KnowledgeService     interfaces.KnowledgeService
+	KnowledgeProcessing  *service.KnowledgeProcessingService
 	WorkspaceRootCopy    *service.WorkspaceRootCopyService
 	KnowledgeBaseService interfaces.KnowledgeBaseService
 	TagService           interfaces.KnowledgeTagService
@@ -295,6 +296,9 @@ func RunAsynqServer(params AsynqTaskParams) *asynq.ServeMux {
 
 	// Register knowledge list reparse handler
 	mux.HandleFunc(types.TypeKnowledgeListReparse, params.KnowledgeService.ProcessKnowledgeListReparse)
+	if params.KnowledgeProcessing != nil {
+		mux.HandleFunc(types.TypeKnowledgeRetryFailed, params.KnowledgeProcessing.Handle)
+	}
 
 	// Register index delete handler
 	mux.HandleFunc(types.TypeIndexDelete, params.TagService.ProcessIndexDelete)

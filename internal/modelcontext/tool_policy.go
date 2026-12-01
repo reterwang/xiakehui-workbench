@@ -207,9 +207,13 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	// Agent-private bookkeeping tools echo model-authored text. They need
 	// compaction so a durable ID quoted back by the model is re-compacted, but
 	// never structured source rendering.
-	"thinking":   {},
-	"todo_write": {},
-	"ask_user":   {},
+	"thinking":              {},
+	"todo_write":            {},
+	"ask_user":              {},
+	"zloop":                 {},
+	"discover_zloop_tools":  {},
+	"call_zloop_tool":       {},
+	"create_personal_skill": {},
 	// The page tools quote the user's screen and echo the text they typed
 	// into it: compact any durable ID shown there, mine nothing structured.
 	"read_page":  {},

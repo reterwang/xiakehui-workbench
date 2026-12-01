@@ -88,10 +88,9 @@ func TestSearchDefaultApprovalNamesImpact(t *testing.T) {
 		"PATCH /api/v1/web-search-providers/p1": {Status: 200, Body: []byte(`{"data":{"id":"p1","is_default":true}}`)},
 	}}
 	gate := &fakeApprover{decision: approval.Decision{Approved: true, PendingID: "p1"}}
-	result, err := newRunTool(
-		d,
-		gate,
-	).Execute(
+	tool := newRunTool(d, gate)
+	tool.rt.Access.SystemAdmin = true
+	result, err := tool.Execute(
 		interactiveCtx(),
 		runArgs(
 			"web_search_provider.update",

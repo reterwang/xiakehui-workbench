@@ -2504,6 +2504,12 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                   <t-icon name="setting" size="16px" />
                 </button>
               </t-tooltip>
+              <t-tooltip :content="$t('processingTasks.title')" placement="top">
+                <button type="button" class="kb-settings-button" :aria-label="$t('processingTasks.title')" :disabled="!kbId"
+                  @click="router.push({ path: `${route.path}/processing-tasks`, query: route.query })">
+                  <t-icon name="queue" size="16px" />
+                </button>
+              </t-tooltip>
             </div>
           </div>
           <p v-if="kbInfo?.description" class="document-subtitle">{{ kbInfo.description }}</p>

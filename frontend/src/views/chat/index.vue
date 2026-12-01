@@ -138,7 +138,7 @@
                                 </botmsg>
                                 <div v-if="isAgentAnswerUnavailable(session)" class="chat-answer-unavailable" role="status">
                                     <span>{{ $t('chat.agentAnswerUnavailable') }}</span>
-                                    <t-button v-if="!embeddedMode && !isAutomationSession && retrySourceAt(index)"
+                                    <t-button v-if="!embeddedMode && !isAutomationSession && !session.isZloopBusinessTurn && retrySourceAt(index)"
                                         size="small" variant="outline" theme="default"
                                         :disabled="composerLocked || hasOutgoingWork"
                                         @click="retryOriginalQuestion(index, session)">
@@ -195,7 +195,6 @@
                         @stop-confirmed="handleStopConfirmed"
                         @stop-failed="handleStopFailed" :isReplying="isReplying" :composer-locked="composerLocked" :sessionId="session_id"
                         :assistantMessageId="currentAssistantMessageId" :embeddedMode="embeddedMode"
-                        :initial-zloop-domain="session_id === initialZloopQuery?.sessionId ? initialZloopQuery?.domain : undefined"
                         :model-id="modelId" :default-model-id="defaultModelId"
                         @update:model-id="(id) => emit('update:modelId', id)"
                         :queuedSteers="steerQueue.filter(item => item.delivery === 'after')" :canSteer="isAgentStreamSession()">
@@ -242,7 +241,7 @@ import ChildAgentStream from './components/ChildAgentStream.vue';
 import { createChildAgentTabs, childAgentTabsKey, childAgentTaskLookupKey, findChildAgentTask } from '@/composables/useChildAgentTabs';
 import { makeSteerClientId } from '@/utils/steerId';
 import { storeToRefs } from 'pinia';
-import { inject, ref, shallowRef, onMounted, onBeforeMount, onUnmounted, nextTick, watch, reactive, computed, provide } from 'vue';
+import { inject, ref, onMounted, onBeforeMount, onUnmounted, nextTick, watch, reactive, computed, provide } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import InputField from '../../components/Input-field.vue';
 import HostApprovalCard from './components/HostApprovalCard.vue';
@@ -349,7 +348,6 @@ const uiStore = useUIStore();
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
 const { t } = useI18n();
 const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin, firstZloopQuery } = storeToRefs(usemenuStore);
-const initialZloopQuery = shallowRef(props.embeddedMode ? undefined : firstZloopQuery.value);
 // Capture before the initial send consumes firstQuery; the child focuses after mounting.
 const focusComposerOnMount = Boolean(props.embeddedMode ? props.initialQuery : firstQuery.value);
 const { onChunk, error, isStreaming, startStream, stopStream, lastStreamRequest } = useStream();
@@ -445,7 +443,6 @@ async function onCancelWork(workId) {
 }
 
 watch(session_id, (id) => {
-    initialZloopQuery.value = undefined;
     backgroundPoller.stop();
     backgroundItems.value = [];
     viewingWorkId.value = '';

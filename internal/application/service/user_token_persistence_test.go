@@ -43,6 +43,7 @@ func TestLoginFailsWhenTokensCannotBePersisted(t *testing.T) {
 	}
 	svc := newAuthTestUserService(tokenRepo)
 	user := persistedTestUser(t, 0, "user@example.com", "Secure9!")
+	user.IsSystemAdmin = true
 	svc.userRepo.(*stubUserRepoForAuth).users["user-1"] = user
 
 	resp, err := svc.Login(ctx, &types.LoginRequest{Email: user.Email, Password: "Secure9!"})

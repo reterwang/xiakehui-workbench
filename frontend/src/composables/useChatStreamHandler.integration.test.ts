@@ -43,6 +43,58 @@ vm.runInNewContext(compiled, {
 })
 const useChatStreamHandler = exports.useChatStreamHandler!
 
+for (const reload of [false, true]) {
+  test(`a selected Zloop query shows one call ${reload ? 'after switching back' : 'before Zloop replies'}`, async () => {
+    const messagesList = vue.reactive<ChatMessage[]>([])
+    const handler = useChatStreamHandler({
+      messagesList, loading: vue.ref(true), isReplying: vue.ref(true), fullContent: vue.ref(''),
+      currentAssistantMessageId: vue.ref(reload ? 'assistant' : ''),
+      isAgentStreamSession: () => false, preserveIncompleteStreamReactive: true, scrollToBottom() {},
+    })
+    const row = { id: 'assistant', role: 'assistant', request_id: 'request', is_completed: false, content: '' }
+    if (reload) await handler.handleMsgList([{ ...row }])
+    const call = { tool_call_id: 'ragpipe-zloop-business-assistant', tool_name: 'zloop', arguments: { business_id: '163' } }
+    const send = (response_type: string, data: ChatMessage, content = '') => handler.processStreamChunk({
+      id: 'request', assistant_message_id: 'assistant', response_type, data, content,
+    })
+    send('agent_query', { zloop_business_call: call })
+    const message = messagesList[0]
+    assert.equal(message?.isRagMode, false, 'the acknowledged query, not the composer mode, selects the timeline')
+    const toolEvents = () => (message.agentEventStream as ChatMessage[]).filter(event => event.type === 'tool_call')
+    assert.equal(toolEvents().length, 1)
+    assert.equal(toolEvents()[0]?.pending, true)
+    assert.equal(toolEvents()[0]?.success, undefined)
+    send('tool_call', call)
+    send('tool_call', call)
+    assert.equal(toolEvents().length, 1)
+    const pending = vue.computed(() => toolEvents()[0]?.pending)
+    assert.equal(pending.value, true)
+    send('tool_result', { ...call, success: !reload, ...(reload ? { error: '需要重新授权' } : {}) })
+    assert.equal(pending.value, false, 'the restored timeline reacts to the result')
+    assert.equal(toolEvents()[0]?.success, !reload)
+    if (!reload) send('answer', { event_id: 'answer', done: true }, '样例：6 台')
+    send('tool_call', call)
+    assert.equal(pending.value, false, 'a replayed call must not reopen a settled one')
+    send('complete', reload ? { run_state: 'answer_failed' } : {})
+    assert.equal(messagesList.length, 1)
+    assert.equal(message.is_completed, true)
+    assert.equal(message.content, reload ? '' : '样例：6 台')
+
+    messagesList.splice(0)
+    await handler.handleMsgList([{
+      ...row, is_completed: true, content: reload ? '' : '样例：6 台',
+      run_state: reload ? 'answer_failed' : '', agent_steps: [{ tool_calls: [{
+        id: call.tool_call_id, name: 'zloop', args: call.arguments,
+        result: { success: !reload, ...(reload ? { error: '需要重新授权' } : {}) },
+      }] }],
+    }])
+    assert.equal(messagesList[0]?.isRagMode, false)
+    const restored = (messagesList[0]?.agentEventStream as ChatMessage[]).filter(event => event.type === 'tool_call')
+    assert.equal(restored.length, 1)
+    assert.equal(restored[0]?.success, !reload)
+  })
+}
+
 function setup(t: TestContext, mode: 'ordinary' | 'quick-timeline' | 'agent') {
   const effects = vue.effectScope()
   const oldWindow = (globalThis as any).window

@@ -81,6 +81,7 @@ import type { SuggestedQuestion } from "@/api/agent/index";
 import { questionOriginFromSuggestion, type SendMessageOptions } from '@/utils/questionOrigin';
 import { useMenuStore } from '@/stores/menu';
 import { useSettingsStore } from '@/stores/settings';
+import { useZloopDomainSelectionStore } from '@/stores/zloopDomainSelection';
 import { useAuthStore } from '@/stores/auth';
 import { useUIStore } from '@/stores/ui';
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities';
@@ -94,6 +95,7 @@ const router = useRouter();
 const route = useRoute();
 const usemenuStore = useMenuStore();
 const settingsStore = useSettingsStore();
+const zloopSelections = useZloopDomainSelectionStore();
 const authStore = useAuthStore();
 const sendScope = () => JSON.stringify([
     authStore.currentUserId, authStore.effectiveTenantId, route.fullPath,
@@ -298,6 +300,10 @@ const navigateToSession = async (sessionId: string, value: string, modelId: stri
     usemenuStore.updataMenuChildren(obj);
     usemenuStore.changeIsFirstSession(true);
     const zloopQuery = options.zloopBusinessDomain ? { sessionId, domain: options.zloopBusinessDomain } : undefined;
+    if (zloopQuery) {
+        const agentScope = JSON.stringify([settingsStore.selectedAgentId, settingsStore.selectedAgentSourceTenantId]);
+        zloopSelections.set(sessionId, agentScope, zloopQuery.domain);
+    }
     usemenuStore.changeFirstQuery(value, mentionedItems, modelId, imageFiles, attachmentFiles, options.questionOrigin ?? null, zloopQuery);
     router.push(`/platform/chat/${sessionId}`);
 }

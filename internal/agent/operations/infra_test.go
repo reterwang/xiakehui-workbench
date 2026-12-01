@@ -3,6 +3,7 @@ package operations
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -43,7 +44,12 @@ func TestBuiltinInfrastructureWrites(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, tc.risk, op.Risk)
 			assert.Equal(t, tc.method, op.Method)
-			assert.Equal(t, types.TenantRoleAdmin, op.Role)
+			if strings.HasPrefix(tc.id, "mcp_service.") {
+				assert.Equal(t, types.TenantRoleViewer, op.Role)
+				assert.False(t, op.SystemAdmin)
+			} else {
+				assert.True(t, op.SystemAdmin, "platform infrastructure requires a system administrator")
+			}
 			assert.ElementsMatch(t, tc.params, paramNames(op))
 			for _, p := range op.Params {
 				secrets := []string{"api_key", "token", "client_secret", "headers", "custom_headers", "envs"}

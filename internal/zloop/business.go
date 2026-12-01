@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 const (
@@ -29,6 +31,15 @@ type BusinessDomain struct {
 
 // ValidBusinessID checks the syntax of a CLI business identifier, not its authorization.
 func ValidBusinessID(id string) bool { return businessIDPattern.MatchString(id) }
+
+// BusinessTimelineCall is the display-only tool call for an explicit domain query.
+func BusinessTimelineCall(messageID, businessID string) types.ToolCall {
+	return types.ToolCall{
+		ID:   types.PipelineToolCallIDPrefix + "zloop-business-" + messageID,
+		Name: "zloop",
+		Args: map[string]any{"business_id": businessID},
+	}
+}
 
 // ListBusinessDomains reads the caller's current queryable business domains.
 func (client *Client) ListBusinessDomains(ctx context.Context, actor Actor) ([]BusinessDomain, error) {

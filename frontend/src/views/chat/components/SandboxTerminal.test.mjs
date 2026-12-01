@@ -84,7 +84,7 @@ test('a non-reattachable (Docker) terminal never redials silently after ready', 
   assert.match(terminal, /chat\.sandbox\.stopped/)
 })
 
-test('interactive bash defines Debian-style ls aliases', () => {
+test('interactive bash defines Debian-style ls aliases', { skip: process.platform === 'win32' }, () => {
   const out = execFileSync('bash', [
     '--norc',
     '--noprofile',

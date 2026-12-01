@@ -83,8 +83,13 @@ class BusinessRunner(CliRunner):
         except UnicodeError as error:
             raise RunnerError("UPSTREAM_SCHEMA_MISMATCH") from error
         if isinstance(payload, dict) and payload.get("ok") is False:
-            raise cli_error(payload)
+            error = cli_error(payload)
+            if command[:1] == ("skill-forge",) and error.code == "CLI_FAILED":
+                raise skill_forge_error(payload)
+            raise error
         if exit_code:
+            if command[:1] == ("skill-forge",):
+                raise skill_forge_error(payload)
             raise RunnerError("CLI_FAILED")
         if isinstance(payload, dict) and payload.get("ok") is True and "data" in payload:
             return payload["data"]
@@ -100,6 +105,34 @@ def sanitized(value):
     if isinstance(value, str):
         return _SECRET_VALUE.sub("[REDACTED]", value)
     return value
+
+
+def skill_forge_error(payload):
+    """Preserve bounded validation hints, never echo a complete CLI response."""
+    detail = payload.get("error", {}) if isinstance(payload, dict) else {}
+    message = detail.get("message", "") if isinstance(detail, dict) else ""
+    if not isinstance(message, str) or not message.strip():
+        message = "Skill Forge 校验或命令执行失败；请核对完整技能包、必填参数和基线版本。"
+    message = sanitized(message[:1500])
+    message = re.sub(r"(?i)(bearer\s+|(?:token|secret|password|api[_-]?key)\s*[:=]\s*)[^\s,;]+",
+                     r"\1[REDACTED]", message)
+    return RunnerError("SKILL_FORGE_FAILED", message)
+
+
+def check_skill_package(definition, arguments, workspace):
+    if definition.path not in {("skill-forge", "package-check"), ("skill-forge", "upload")}:
+        return
+    slots = definition.positionals()
+    if "<package-dir>" not in slots:
+        return
+    directory = private_path(arguments["positionals"][slots.index("<package-dir>")], workspace)
+    if not directory.is_dir():
+        raise ValueError("技能包目录不存在；请先将完整包暂存到 Zloop 工作区，再使用相对目录调用")
+    prefix = "" if directory == workspace else directory.relative_to(workspace).as_posix() + "/"
+    missing = [name for name in ("SKILL.md", "skill.manifest.json")
+               if not private_path(prefix + name, workspace).is_file()]
+    if missing:
+        raise ValueError("技能包缺少必需文件：" + ", ".join(missing))
 
 
 def work_files(arguments, workspace, limit):
@@ -213,8 +246,10 @@ class BusinessAdapter(AdapterService):
                                 os.replace(output.name, path)
                             finally:
                                 Path(output.name).unlink(missing_ok=True)
-                except (TypeError, ValueError, binascii.Error):
-                    raise ServiceError("INVALID_ARGUMENTS", "The command arguments or workspace files are invalid.") from None
+                    check_skill_package(definition, arguments, workspace)
+                except (TypeError, ValueError, binascii.Error) as error:
+                    hint = str(error)[:300]
+                    raise ServiceError("INVALID_ARGUMENTS", "命令参数或工作区文件无效：" + hint) from None
                 selection = None
                 if tool == "zloop_chat_remote" and actor.tool_call_id.startswith(BUSINESS_CHAT_CALL_PREFIX):
                     flags = arguments.get("flags", {})

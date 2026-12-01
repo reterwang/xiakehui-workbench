@@ -32,7 +32,17 @@ CREATE TABLE IF NOT EXISTS custom_agents (
 func setupModelUsageTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupKBTestDB(t)
+	require.NoError(t, db.AutoMigrate(&types.PlatformModelDefaults{}, &types.Model{}))
+	require.NoError(t, db.Create(&types.PlatformModelDefaults{ID: 1, Prepared: true}).Error)
+	// These fixtures test reference queries, with no implicit default bindings.
+	for _, id := range []string{"chat-model-1", "all-agent-bindings"} {
+		require.NoError(t, db.Create(&types.Model{
+			ID: id, Name: id, TenantID: 1,
+			Enabled: true, Status: types.ModelStatusActive,
+		}).Error)
+	}
 	require.NoError(t, db.Exec(customAgentsTestDDL).Error)
+	require.NoError(t, db.AutoMigrate(&types.CustomAgent{}))
 	return db
 }
 

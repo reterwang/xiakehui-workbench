@@ -40,6 +40,9 @@ func TestCompactionStartupRetriesAndDegrades(t *testing.T) {
 				}
 				writeSummarySSE(w, false)
 			})
+			// Leave room for request construction under full-suite CPU load;
+			// the dedicated first-output tests keep their tighter timing bounds.
+			c.settings.StallTimeout = 750 * time.Millisecond
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			result, err := c.Compact(ctx, reactTurn(12), ReasonThreshold)

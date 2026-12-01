@@ -1583,13 +1583,13 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         line-height: 1;
 
         strong {
-            font-size: 18px;
+            font-size: var(--app-text-2xl);
             font-weight: 700;
             letter-spacing: -0.025em;
         }
 
         > span {
-            font-size: 12px;
+            font-size: var(--app-text-sm);
             font-weight: 400;
         }
     }
@@ -1600,7 +1600,7 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         gap: 4px;
 
         > span {
-            font-size: 10px;
+            font-size: var(--app-text-2xs);
             letter-spacing: 0.14em;
             color: var(--td-text-color-secondary);
         }
@@ -1892,7 +1892,7 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     .session-section + .session-section { margin-top: 9px; }
 
     .session-section-header { display: flex; align-items: center; }
-    .session-section-chevron { font-size: 13px; }
+    .session-section-chevron { font-size: var(--app-text-md); }
 
     .session-section-toggle,
     .session-archive-link {

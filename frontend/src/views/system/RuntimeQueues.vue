@@ -639,6 +639,7 @@ function queueMeta(row: QueueStat): string {
 }
 
 function runtimeTaskTypeLabel(type: string): string {
+	if (type === 'knowledge:retry_failed') return t('processingTasks.recovery')
   const key = runtimeTaskTypeKeys[type]
   if (!key) return type
   const path = `system.globalSettings.runtime.tasks.taskTypes.${key}`

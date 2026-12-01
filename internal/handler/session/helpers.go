@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/Tencent/WeKnora/internal/zloop"
 	"github.com/gin-gonic/gin"
 )
 
@@ -433,6 +434,12 @@ func (h *Handler) writeAgentQueryEvent(
 	agentQueryEvent := createAgentQueryEvent(
 		sessionID, assistantMessageID, userMessageID, userCreatedAt, assistantCreatedAt,
 	)
+	if assistantMessage != nil && assistantMessage.ExecutionContext.ZloopBusinessID != "" {
+		call := zloop.BusinessTimelineCall(assistantMessageID, assistantMessage.ExecutionContext.ZloopBusinessID)
+		agentQueryEvent.Data["zloop_business_call"] = map[string]any{
+			"tool_call_id": call.ID, "tool_name": call.Name, "arguments": call.Args,
+		}
+	}
 	if resume != nil && resume.Prompt != nil {
 		agentQueryEvent.Data["resume_pending_id"] = resume.Prompt.ID
 		agentQueryEvent.Data["resume_tool_call_id"] = resume.Prompt.ToolCallID

@@ -264,13 +264,13 @@ onMounted(async () => {
 
 <style scoped lang="less">
 .platform-management { color: var(--td-text-color-primary); }
-.section-header { margin-bottom: 24px; h2 { margin: 0 0 12px; font-size: 22px; font-weight: 600; } p { color: var(--td-text-color-secondary); font-size: 14px; line-height: 1.6; } }
+.section-header { margin-bottom: 24px; h2 { margin: 0 0 12px; font-size: 22px; font-weight: 600; } p { color: var(--td-text-color-secondary); font-size: var(--app-text-base); line-height: 1.6; } }
 .platform-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 24px 0 20px; :deep(.t-select__wrap), :deep(.t-input__wrap) { width: 220px; } }
-.muted { color: var(--td-text-color-secondary); font-size: 12px; margin-top: 4px; }
+.muted { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); margin-top: 4px; }
 .ownership-info { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 .ownership-label { color: var(--td-text-color-secondary); }
 .ownership-transfer { display: flex; align-items: center; gap: 6px; }
 .history-message { padding: 24px 0; border-bottom: 1px solid var(--td-component-border); }
-.message-heading { display: flex; justify-content: space-between; gap: 16px; font-weight: 600; margin-bottom: 12px; span { font-size: 12px; color: var(--td-text-color-secondary); font-weight: 400; } }
-details { margin-top: 16px; summary { cursor: pointer; color: var(--td-brand-color); } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--td-bg-color-secondarycontainer); padding: 12px; border-radius: 6px; } }
+.message-heading { display: flex; justify-content: space-between; gap: 16px; font-weight: 600; margin-bottom: 12px; span { font-size: var(--app-text-sm); color: var(--td-text-color-secondary); font-weight: 400; } }
+details { margin-top: 16px; summary { cursor: pointer; color: var(--td-brand-color); } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--app-text-sm); background: var(--td-bg-color-secondarycontainer); padding: 12px; border-radius: 6px; } }
 </style>

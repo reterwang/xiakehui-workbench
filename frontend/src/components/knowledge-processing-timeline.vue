@@ -16,6 +16,7 @@ import { resolveTimelineHeaderStatus, shouldShowProcessingError } from '@/utils/
 import { shownStall, stalledMinutes, STALLED_POLL_INTERVAL_MS } from '@/utils/knowledgeProcessingStall'
 import { axisGridStepPct, buildAxisTicks, computeTraceAxis } from '@/utils/traceAxis'
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess'
+import type { KnowledgeReadOptions } from '@/api/knowledge-base/knowledgeReadOptions'
 
 type SpanNode = KnowledgeTraceNode
 
@@ -71,6 +72,8 @@ const props = withDefaults(
     docTitle?: string
     /** Show a close control (secondary trace drawer). */
     showClose?: boolean
+    readOptions?: KnowledgeReadOptions
+    readOnly?: boolean
   }>(),
   {
     autoPoll: true,
@@ -368,7 +371,7 @@ async function fetchSpans(opts: { manual?: boolean } = {}) {
   if (!data.value) loading.value = true
   let attemptOk = false
   try {
-    const res: any = await getKnowledgeSpans(props.knowledgeId, selectedAttempt.value)
+    const res: any = await getKnowledgeSpans(props.knowledgeId, selectedAttempt.value, props.readOptions)
     if (res?.success && res.data) {
       data.value = res.data as SpansResponse
       attemptOk = true
@@ -442,7 +445,7 @@ function ensureAttemptStatuses() {
   if (latest <= 1) return
   for (let n = 1; n <= latest; n++) {
     if (attemptStatuses.has(n)) continue
-    getKnowledgeSpans(props.knowledgeId, n)
+    getKnowledgeSpans(props.knowledgeId, n, props.readOptions)
       .then((res: any) => {
         if (res?.success && res.data?.trace) {
           attemptStatuses.set(n, resolveTimelineHeaderStatus({
@@ -579,7 +582,7 @@ function onKeydown(ev: KeyboardEvent) {
 async function fetchProcessOverrides() {
   if (props.compact || !props.knowledgeId) return
   try {
-    const res: any = await getKnowledgeDetails(props.knowledgeId)
+    const res: any = await getKnowledgeDetails(props.knowledgeId, props.readOptions)
     if (res?.success && res.data) {
       processOverrides.value = res.data.metadata?.process_overrides ?? null
       currentKnowledgeFileType.value = normalizeFileType(
@@ -1617,7 +1620,7 @@ const processConfigLines = computed<string[]>(() => {
                 <t-icon name="refresh" size="16px" />
               </button>
               <t-popconfirm
-                v-if="canCancelParse"
+                v-if="canCancelParse && !readOnly"
                 theme="warning"
                 :content="t('knowledgeBase.cancelParseConfirmBody', { title: props.docTitle || props.knowledgeId })"
                 :confirm-btn="{ content: t('knowledgeBase.cancelParse'), theme: 'danger' }"
@@ -1632,7 +1635,7 @@ const processConfigLines = computed<string[]>(() => {
                   <t-icon :name="cancelling ? 'loading' : 'close-circle'" size="15px" />
                 </button>
               </t-popconfirm>
-              <t-button v-if="showToolbarRetry" size="small" theme="danger" variant="outline" @click="onRetry">
+              <t-button v-if="showToolbarRetry && !readOnly" size="small" theme="danger" variant="outline" @click="onRetry">
                 <t-icon name="refresh" size="14px" />
                 <span style="margin-left: 4px">{{ t('knowledgeStages.retry') }}</span>
               </t-button>
@@ -1679,7 +1682,7 @@ const processConfigLines = computed<string[]>(() => {
               </div>
             </div>
             <t-popconfirm
-              v-if="canCancelParse"
+              v-if="canCancelParse && !readOnly"
               theme="warning"
               :content="t('knowledgeBase.cancelParseConfirmBody', { title: props.docTitle || props.knowledgeId })"
               :confirm-btn="{ content: t('knowledgeBase.cancelParse'), theme: 'danger' }"
@@ -1712,7 +1715,7 @@ const processConfigLines = computed<string[]>(() => {
               <AssistantActionButton :label="t('assistant.actions.diagnose')"
                 :query="t('assistant.prompts.documentFailure', { title: docTitle || knowledgeId, id: knowledgeId })"
                 :selection="{ field: errorHeadline, text: [data.last_error.error_code, data.last_error.error_message].filter(Boolean).join('\n') }" />
-              <button v-if="data.parse_status === 'failed'" type="button" class="kp-err-btn" @click="onRetry">
+              <button v-if="data.parse_status === 'failed' && !readOnly" type="button" class="kp-err-btn" @click="onRetry">
                 <t-icon name="refresh" size="14px" />
                 <span>{{ t('knowledgeStages.retry') }}</span>
               </button>
@@ -2367,7 +2370,7 @@ const processConfigLines = computed<string[]>(() => {
 }
 
 .kp-attempt-glyph {
-  font-size: 9px;
+  font-size: calc(var(--app-text-2xs) - 1px);
   line-height: 1;
 }
 
@@ -2882,7 +2885,7 @@ const processConfigLines = computed<string[]>(() => {
   left: clamp(0px, calc(var(--kp-offset-position) - 45px), max(0px, calc(100% - 90px)));
   width: min(90px, 100%);
   line-height: 11px;
-  font-size: 9px;
+  font-size: calc(var(--app-text-2xs) - 1px);
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3507,7 +3510,7 @@ const processConfigLines = computed<string[]>(() => {
   display: inline-block;
   margin-left: 6px;
   padding: 0 6px;
-  font-size: 9px;
+  font-size: calc(var(--app-text-2xs) - 1px);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;

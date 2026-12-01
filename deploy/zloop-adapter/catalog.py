@@ -58,7 +58,7 @@ class Command:
                 name: flag.schema() for name, flag in self.flags.items()
                 if not (self.session_bound and name == AGENT_SESSION_KEY)
             }},
-            "files": {"type": "object", "description": "Stage files by relative path; values are base64.",
+            "files": {"type": "object", "description": "Stage files by relative path; values are base64. Files persist across calls in this personal binding/workspace. Sandbox /workspace paths are not adapter paths.",
                       "additionalProperties": {"type": "string"}},
             "read_files": {"type": "array", "description": "Return workspace files by relative path as base64.",
                            "items": {"type": "string"}},
@@ -130,6 +130,8 @@ def discover(executable):
 def private_path(value, work):
     if type(value) is not str or not re.fullmatch(r"[\w./ -]{1,512}", value):
         raise ValueError("A relative workspace file path is required")
+    if value.startswith("/"):
+        raise ValueError("Use a relative Zloop workspace path; sandbox /workspace paths must first be copied with workspace_files")
     if value == ".":
         return work
     parts = value.split("/")

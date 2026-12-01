@@ -82,7 +82,8 @@ test('streaming tool log uses the same timeline structure', () => {
 })
 
 test('final done row uses an existing common translation key', () => {
-  assert.match(source, /t\(wasUserStopped \? 'input\.messages\.stopSuccess' : 'common\.finish'\)/)
+  assert.match(source, /if \(wasUserStopped\.value\) return 'input\.messages\.stopSuccess'/)
+  assert.match(source, /answerUnavailable\.value \? 'chat\.noAnswerContent' : 'common\.finish'/)
   assert.doesNotMatch(source, /\$t\('common\.done'\)/)
   assert.match(source, /'tree-child-last': !isSegmentDone && index === visibleIntermediateEvents\.length - 1/)
 })

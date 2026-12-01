@@ -633,6 +633,7 @@ func (s *agentService) registerSandboxFileTools(
 		return
 	}
 	if store := sessionSandboxFileStore(sandboxMgr); store != nil {
+		tools.BindZloopFiles(toolRegistry, store)
 		if _, err := toolRegistry.GetTool(tools.ToolShellExec); err != nil {
 			toolRegistry.RegisterTool(tools.NewListSandboxFilesTool(store))
 		}
@@ -1144,9 +1145,7 @@ func (s *agentService) readSkillBundle(
 	if s.storageResolver == nil {
 		return nil, errors.New("storage resolver is not configured")
 	}
-	fs, _, err := s.storageResolver.ResolveFileService(
-		ctx, &types.Tenant{ID: tenantID}, "", "", "",
-	)
+	fs, err := skillBundleFileService(ctx, s.db, s.storageResolver, tenantID, ref)
 	if err != nil {
 		return nil, err
 	}

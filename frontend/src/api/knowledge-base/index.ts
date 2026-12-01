@@ -636,9 +636,9 @@ export function cancelKnowledgeParse(id: string) {
   return post(`/api/v1/knowledge/${id}/cancel-parse`);
 }
 
-export function getKnowledgeSpans(id: string, attempt?: number) {
+export function getKnowledgeSpans(id: string, attempt?: number, options?: KnowledgeReadOptions) {
   const qs = attempt ? `?attempt=${attempt}` : '';
-  return get(`/api/v1/knowledge/${id}/spans${qs}`);
+  return get(withKnowledgeReadContext(`/api/v1/knowledge/${id}/spans${qs}`, options));
 }
 
 export function delKnowledgeDetails(id: string) {

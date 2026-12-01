@@ -145,6 +145,18 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          path: "knowledge-bases/:kbId/processing-tasks",
+          name: "knowledgeBaseProcessingTasks",
+          component: () => import("../views/knowledge/KnowledgeProcessingTasks.vue"),
+          meta: { requiresInit: true, requiresAuth: true },
+        },
+        {
+          path: "manage/tenants/:platformTenantId/knowledge-bases/:kbId/processing-tasks",
+          name: "platformKnowledgeBaseProcessingTasks",
+          component: () => import("../views/knowledge/KnowledgeProcessingTasks.vue"),
+          meta: { requiresInit: true, requiresAuth: true, requiresSystemAdmin: true },
+        },
+        {
           path: "knowledge-search",
           // 旧路径保留为重定向，打开全局命令面板（⌘K），带上可选的 q 参数
           redirect: (to) => {

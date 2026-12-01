@@ -15,10 +15,12 @@ import (
 )
 
 func skillRevision(cat *types.TenantSkillCatalogEntity, actor, operation string, now time.Time) *types.TenantSkillRevision {
-	return &types.TenantSkillRevision{ID: uuid.NewString(), TenantID: cat.TenantID, CatalogID: cat.ID,
+	return &types.TenantSkillRevision{
+		ID: uuid.NewString(), TenantID: cat.TenantID, CatalogID: cat.ID,
 		Revision: cat.Revision, Name: cat.Name, Version: cat.Version, Description: cat.Description,
 		Instructions: cat.Instructions, BundleRef: cat.BundleRef, BundleSHA256: cat.BundleSHA256,
-		CreatedBy: actor, Operation: operation, CreatedAt: now, PublishedAt: &now}
+		CreatedBy: actor, Operation: operation, CreatedAt: now, PublishedAt: &now,
+	}
 }
 
 func (s *TenantSkillService) revisionDB(ctx context.Context) (*gorm.DB, error) {
@@ -46,9 +48,12 @@ func (s *TenantSkillService) registerVersionedSkill(ctx context.Context, tenant 
 		return s.PublishSkillRevision(ctx, tenant, existing.ID, preview.ID)
 	}
 	now := s.now()
-	cat := &types.TenantSkillCatalogEntity{ID: uuid.NewString(), TenantID: tenant, Name: bundle.Name,
+	cat := &types.TenantSkillCatalogEntity{
+		ID: uuid.NewString(), TenantID: tenant, Name: bundle.Name,
 		Revision: 1, Version: bundle.Version, Description: bundle.Description, Instructions: bundle.Instructions,
-		BundleSHA256: bundle.SHA256, CreatedBy: repository.ToolUserID(ctx), Enabled: true, CreatedAt: now, UpdatedAt: now}
+		BundleSHA256: bundle.SHA256, CreatedBy: repository.ToolUserID(ctx), Enabled: true,
+		CreatedAt: now, UpdatedAt: now,
+	}
 	cat.PlatformProvided = cat.CreatedBy != "" && types.IsSystemAdminFromContext(ctx)
 	if _, _, err := s.storeCatalogBundle(ctx, tenant, cat, archive, true); err != nil {
 		return nil, err
@@ -87,6 +92,13 @@ func (s *TenantSkillService) PrepareSkillRevision(ctx context.Context, tenant ui
 }
 
 func (s *TenantSkillService) prepareSkillRevision(ctx context.Context, tenant uint64, cat *types.TenantSkillCatalogEntity, bundle *SkillBundle, archive []byte) (*types.TenantSkillRevision, error) {
+	return s.prepareSkillRevisionWithID(ctx, tenant, cat, bundle, archive, uuid.NewString())
+}
+
+func (s *TenantSkillService) prepareSkillRevisionWithID(
+	ctx context.Context, _ uint64, cat *types.TenantSkillCatalogEntity,
+	bundle *SkillBundle, archive []byte, id string,
+) (*types.TenantSkillRevision, error) {
 	if !repository.CanManageTool(ctx, cat.CreatedBy, cat.PlatformProvided) {
 		return nil, apperrors.NewForbiddenError("无权更新此技能")
 	}
@@ -99,6 +111,7 @@ func (s *TenantSkillService) prepareSkillRevision(ctx context.Context, tenant ui
 	}
 	next.Version, next.Description, next.Instructions, next.BundleSHA256 = bundle.Version, bundle.Description, bundle.Instructions, bundle.SHA256
 	row := skillRevision(&next, repository.ToolUserID(ctx), "update", s.now())
+	row.ID = id
 	row.Revision, row.BaseRevision, row.PublishedAt = 0, cat.Revision, nil
 	db, err := s.revisionDB(ctx)
 	if err != nil {

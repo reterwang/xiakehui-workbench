@@ -38,7 +38,7 @@ func (s *defaultsTenantService) GetTenantByID(_ context.Context, id uint64) (*ty
 	return s.tenant, nil
 }
 
-func TestListModelsResolvesBackgroundDefaultsByTenantID(t *testing.T) {
+func TestListModelsPreservesRepositoryPlatformDefaults(t *testing.T) {
 	repo := &defaultsModelRepository{models: []*types.Model{
 		{ID: "chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive, IsDefault: true},
 		{ID: "utility", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
@@ -51,6 +51,8 @@ func TestListModelsResolvesBackgroundDefaultsByTenantID(t *testing.T) {
 		UtilityModelID: "utility", VLMModelID: "vision",
 	}}}
 	svc := &modelService{repo: repo, tenantService: tenants}
+	tenantDefaults := *tenants.tenant.DefaultSettings
+	tenantDefaults.ApplyModelDefaults(repo.models)
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
 	// A shared agent may switch tenant ID while retaining the originating tenant info.
 	ctx = context.WithValue(ctx, types.TenantInfoContextKey, &types.Tenant{
@@ -59,12 +61,10 @@ func TestListModelsResolvesBackgroundDefaultsByTenantID(t *testing.T) {
 	})
 	models, err := svc.ListModels(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint64(7), tenants.requestedID)
+	assert.Zero(t, tenants.requestedID, "repository already resolves platform defaults")
 	assert.Equal(t, "utility", types.PickUtilityModel(models).ID)
 	assert.Equal(t, "chat", types.PickDefaultModel(models, types.ModelTypeKnowledgeQA).ID)
 	assert.Equal(t, "vision", types.PickDefaultModel(models, types.ModelTypeVLLM).ID)
 	assert.Contains(t, dto.NewModelResponse(ctx, models[2]).DefaultFor, "VLLM")
-	for _, model := range repo.models {
-		assert.Empty(t, model.DefaultFor, "defaults must not be written into stored model rows")
-	}
+	assert.Contains(t, repo.models[1].DefaultFor, "Utility")
 }

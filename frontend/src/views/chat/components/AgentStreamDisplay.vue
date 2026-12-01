@@ -274,12 +274,12 @@
                       <ToolResultRenderer :display-type="resolveToolDisplayType(event)" :tool-data="event.tool_data"
                         :output="toolResultOutput(event)" :arguments="event.arguments" :success="event.success" />
                     </div>
-                    <div v-else-if="event.output" class="tool-output-wrapper">
+                    <div v-else-if="event.output || (event.tool_name === 'zloop' && event.error)" class="tool-output-wrapper">
                       <div class="fallback-header">
                         <span class="fallback-label">{{ $t('chat.rawOutputLabel') }}</span>
                       </div>
                       <div class="detail-output-wrapper">
-                        <div class="detail-output">{{ event.output }}</div>
+                        <div class="detail-output">{{ event.output || event.error }}</div>
                       </div>
                     </div>
                     <!-- Raw arguments hidden for user-friendly display -->
@@ -656,12 +656,12 @@
                       :output="toolResultOutput(event)" :arguments="event.arguments" :success="event.success" />
                   </div>
 
-                  <div v-else-if="event.output" class="tool-output-wrapper">
+                  <div v-else-if="event.output || (event.tool_name === 'zloop' && event.error)" class="tool-output-wrapper">
                     <div class="fallback-header">
                       <span class="fallback-label">{{ $t('chat.rawOutputLabel') }}</span>
                     </div>
                     <div class="detail-output-wrapper">
-                      <div class="detail-output">{{ event.output }}</div>
+                      <div class="detail-output">{{ event.output || event.error }}</div>
                     </div>
                   </div>
 
@@ -3167,6 +3167,11 @@ const getSandboxToolDetail = (event: any): string => {
 // Get tool title - prefer summary over description, add query for search tools
 const getToolTitle = (event: any): string => {
   if (event.tool_name === 'local_browser') return browserToolTitle(t, event);
+  const businessId = event.tool_name === 'zloop' ? event.arguments?.business_id : undefined;
+  if (typeof businessId === 'string') {
+    const status = event.pending ? 'queryRunning' : event.success === true ? 'queryDone' : 'queryFailed';
+    return t(`zloopConnection.businessDomain.${status}`, { id: businessId });
+  }
   const mcpTitle = getMcpToolTitle(t, event)
   if (mcpTitle) return mcpTitle
   const catalogTitle = getCatalogToolTitle(t, event)

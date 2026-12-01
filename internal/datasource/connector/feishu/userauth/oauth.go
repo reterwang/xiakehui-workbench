@@ -84,12 +84,14 @@ type deviceAttempt struct {
 
 // Service manages pending authorizations and stored user grants per workspace and app.
 type Service struct {
-	db          *gorm.DB
-	client      *http.Client
-	pendingMu   sync.Mutex
-	pending     map[attemptOwner]*deviceAttempt
-	sqliteWrite sync.Mutex
-	browser     browserOAuthConfig
+	db               *gorm.DB
+	client           *http.Client
+	pendingMu        sync.Mutex
+	pending          map[attemptOwner]*deviceAttempt
+	sqliteWrite      sync.Mutex
+	browser          browserOAuthConfig
+	sharedApp        App
+	sharedConfigured bool
 }
 
 // NewService constructs a grant service backed by the workspace database.

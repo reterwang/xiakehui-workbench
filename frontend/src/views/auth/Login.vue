@@ -1057,7 +1057,7 @@ onMounted(async () => {
 
 .showcase-subtitle {
   margin-top: 0;
-  font-size: 22px;
+  font-size: calc(var(--app-text-4xl) - 2px);
   color: rgba(255, 255, 255, 0.95);
   margin: 0 0 8px 0;
   font-family: var(--app-font-family);
@@ -1385,7 +1385,7 @@ onMounted(async () => {
   border-radius: var(--app-radius-md);
   background: var(--td-success-color-light);
   color: var(--td-brand-color-active);
-  font-size: 12.5px;
+  font-size: calc(var(--app-text-sm) + 0.5px);
   line-height: 1.5;
   font-family: var(--app-font-family);
 }
@@ -1703,7 +1703,7 @@ onMounted(async () => {
   }
 
   .form-title {
-    font-size: 22px;
+    font-size: calc(var(--app-text-4xl) - 2px);
   }
 }
 

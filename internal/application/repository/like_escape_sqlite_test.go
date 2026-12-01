@@ -252,6 +252,7 @@ func TestTenantMemberSearchTreatsLikeWildcardsLiterally(t *testing.T) {
 // Covers the session sidebar keyword filter in QueryPaged.
 func TestSessionQueryPagedKeywordTreatsLikeWildcardsLiterally(t *testing.T) {
 	db := setupLikeEscapeTestDB(t)
+	require.NoError(t, db.AutoMigrate(&types.SessionFolder{}))
 	repo := NewSessionRepository(db)
 	ctx := context.Background()
 	const tenantID = uint64(7)
