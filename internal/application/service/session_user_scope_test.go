@@ -45,7 +45,7 @@ func newTestSessionService(t *testing.T) (*sessionService, *gorm.DB) {
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&types.Session{}))
+	require.NoError(t, db.AutoMigrate(&types.Session{}, &types.SessionFolder{}, &testListSessionsIMChannelSession{}))
 
 	return &sessionService{
 		sessionRepo: repository.NewSessionRepository(db),
@@ -80,8 +80,8 @@ func TestGetSessionIsScopedToCurrentUser(t *testing.T) {
 	require.Equal(t, bobSession.ID, got.ID)
 
 	got, err = svc.GetSession(testSessionScopeContext(1, "bob"), legacySession.ID)
-	require.NoError(t, err)
-	require.Equal(t, legacySession.ID, got.ID)
+	require.ErrorIs(t, err, apperrors.ErrSessionNotFound)
+	require.Nil(t, got, "unowned legacy rows cannot grant personal access")
 }
 
 func TestUpdateSessionIsScopedToCurrentUserAndAllowsNoOp(t *testing.T) {
@@ -224,6 +224,10 @@ func TestGetSessionAllowsAdminToOpenAPIKeySessions(t *testing.T) {
 
 	// An admin can open the API-key session.
 	adminCtx := context.WithValue(testSessionScopeContext(1, "alice"), types.TenantRoleContextKey, types.TenantRoleAdmin)
+	_, err = svc.GetSession(adminCtx, apiSession.ID)
+	require.ErrorIs(t, err, apperrors.ErrSessionNotFound, "workspace admin does not grant platform inspection")
+	adminCtx = context.WithValue(adminCtx, types.SystemAdminContextKey, true)
+	adminCtx = context.WithValue(adminCtx, types.PlatformSessionReadContextKey, apiSession.ID)
 	got, err := svc.GetSession(adminCtx, apiSession.ID)
 	require.NoError(t, err)
 	require.Equal(t, apiSession.ID, got.ID)
@@ -248,6 +252,10 @@ func TestGetOwnedSessionDeniesAdminOnAPIKeySessions(t *testing.T) {
 	)
 
 	// The read path lets an admin open the API-key session (folder navigation)...
+	_, err := svc.GetSession(adminCtx, apiSession.ID)
+	require.ErrorIs(t, err, apperrors.ErrSessionNotFound, "workspace admin does not grant platform inspection")
+	adminCtx = context.WithValue(adminCtx, types.SystemAdminContextKey, true)
+	adminCtx = context.WithValue(adminCtx, types.PlatformSessionReadContextKey, apiSession.ID)
 	got, err := svc.GetSession(adminCtx, apiSession.ID)
 	require.NoError(t, err)
 	require.Equal(t, apiSession.ID, got.ID)
@@ -258,7 +266,7 @@ func TestGetOwnedSessionDeniesAdminOnAPIKeySessions(t *testing.T) {
 	require.ErrorIs(t, err, apperrors.ErrSessionNotFound)
 }
 
-func TestListSessionsAPISourceRequiresAdminAndReturnsAllKeys(t *testing.T) {
+func TestPersonalAPIListKeepsOwnerScope(t *testing.T) {
 	svc, db := newTestSessionService(t)
 	require.NoError(t, db.AutoMigrate(&testListSessionsIMChannelSession{}))
 
@@ -275,19 +283,17 @@ func TestListSessionsAPISourceRequiresAdminAndReturnsAllKeys(t *testing.T) {
 	require.NoError(t, db.Create(externalUser).Error)
 	require.NoError(t, db.Create(web).Error)
 
-	// A non-admin (viewer) web user is rejected.
+	// Both roles remain scoped to their personal session owner.
 	viewerCtx := testSessionScopeContext(1, "alice")
-	_, err := svc.ListSessions(viewerCtx, &types.SessionListQuery{Source: types.SessionSourceAPI})
-	require.Error(t, err)
-	var appErr *apperrors.AppError
-	require.ErrorAs(t, err, &appErr)
-	require.Equal(t, apperrors.ErrForbidden, appErr.Code)
+	viewerResult, err := svc.ListSessions(viewerCtx, &types.SessionListQuery{Source: types.SessionSourceAPI})
+	require.NoError(t, err)
+	require.Zero(t, viewerResult.Total, "personal lists do not expose other owners")
 
-	// An admin sees every API-key session in the tenant, not just their own.
+	// Platform-wide inspection uses a separate endpoint.
 	adminCtx := context.WithValue(testSessionScopeContext(1, "alice"), types.TenantRoleContextKey, types.TenantRoleAdmin)
 	result, err := svc.ListSessions(adminCtx, &types.SessionListQuery{Source: types.SessionSourceAPI})
 	require.NoError(t, err)
-	require.EqualValues(t, 3, result.Total)
+	require.Zero(t, result.Total, "workspace admin does not widen a personal list")
 }
 
 func TestGetSessionAllowsAdminToReadAPIExternalUserSession(t *testing.T) {
@@ -306,12 +312,16 @@ func TestGetSessionAllowsAdminToReadAPIExternalUserSession(t *testing.T) {
 	require.ErrorIs(t, err, apperrors.ErrSessionNotFound)
 
 	adminCtx := context.WithValue(viewerCtx, types.TenantRoleContextKey, types.TenantRoleAdmin)
+	_, err = svc.GetSession(adminCtx, apiSession.ID)
+	require.ErrorIs(t, err, apperrors.ErrSessionNotFound, "workspace admin does not grant platform inspection")
+	adminCtx = context.WithValue(adminCtx, types.SystemAdminContextKey, true)
+	adminCtx = context.WithValue(adminCtx, types.PlatformSessionReadContextKey, apiSession.ID)
 	got, err := svc.GetSession(adminCtx, apiSession.ID)
 	require.NoError(t, err)
 	require.Equal(t, apiSession.ID, got.ID)
 }
 
-func TestListSessionsIMSourceRequiresAdmin(t *testing.T) {
+func TestPersonalIMListKeepsOwnerScope(t *testing.T) {
 	svc, db := newTestSessionService(t)
 	require.NoError(t, db.AutoMigrate(&testListSessionsIMChannelSession{}))
 
@@ -322,19 +332,17 @@ func TestListSessionsIMSourceRequiresAdmin(t *testing.T) {
 	}).Error)
 
 	viewerCtx := testSessionScopeContext(1, "alice")
-	_, err := svc.ListSessions(viewerCtx, &types.SessionListQuery{Source: "feishu"})
-	require.Error(t, err)
-	var appErr *apperrors.AppError
-	require.ErrorAs(t, err, &appErr)
-	require.Equal(t, apperrors.ErrForbidden, appErr.Code)
+	viewerResult, err := svc.ListSessions(viewerCtx, &types.SessionListQuery{Source: "feishu"})
+	require.NoError(t, err)
+	require.Zero(t, viewerResult.Total, "personal lists do not expose other owners")
 
 	adminCtx := context.WithValue(testSessionScopeContext(1, "alice"), types.TenantRoleContextKey, types.TenantRoleAdmin)
 	result, err := svc.ListSessions(adminCtx, &types.SessionListQuery{Source: "feishu"})
 	require.NoError(t, err)
-	require.EqualValues(t, 1, result.Total)
+	require.Zero(t, result.Total, "workspace admin does not widen a personal list")
 }
 
-func TestListSessionsEmbedSourceRequiresAdmin(t *testing.T) {
+func TestPersonalEmbedListKeepsOwnerScope(t *testing.T) {
 	svc, db := newTestSessionService(t)
 	require.NoError(t, db.AutoMigrate(&testListSessionsIMChannelSession{}))
 
@@ -347,16 +355,14 @@ func TestListSessionsEmbedSourceRequiresAdmin(t *testing.T) {
 	require.NoError(t, db.Create(embed).Error)
 
 	viewerCtx := testSessionScopeContext(1, "alice")
-	_, err := svc.ListSessions(viewerCtx, &types.SessionListQuery{Source: "embed:ch-1"})
-	require.Error(t, err)
-	var appErr *apperrors.AppError
-	require.ErrorAs(t, err, &appErr)
-	require.Equal(t, apperrors.ErrForbidden, appErr.Code)
+	viewerResult, err := svc.ListSessions(viewerCtx, &types.SessionListQuery{Source: "embed:ch-1"})
+	require.NoError(t, err)
+	require.Zero(t, viewerResult.Total, "personal lists do not expose other owners")
 
 	adminCtx := context.WithValue(testSessionScopeContext(1, "alice"), types.TenantRoleContextKey, types.TenantRoleAdmin)
 	result, err := svc.ListSessions(adminCtx, &types.SessionListQuery{Source: "embed:ch-1"})
 	require.NoError(t, err)
-	require.EqualValues(t, 1, result.Total)
+	require.Zero(t, result.Total, "workspace admin does not widen a personal list")
 }
 
 func TestGetSessionDeniesViewerOnIMSession(t *testing.T) {
@@ -374,6 +380,10 @@ func TestGetSessionDeniesViewerOnIMSession(t *testing.T) {
 	require.ErrorIs(t, err, apperrors.ErrSessionNotFound)
 
 	adminCtx := context.WithValue(testSessionScopeContext(1, "alice"), types.TenantRoleContextKey, types.TenantRoleAdmin)
+	_, err = svc.GetSession(adminCtx, imSession.ID)
+	require.ErrorIs(t, err, apperrors.ErrSessionNotFound, "workspace admin does not grant platform inspection")
+	adminCtx = context.WithValue(adminCtx, types.SystemAdminContextKey, true)
+	adminCtx = context.WithValue(adminCtx, types.PlatformSessionReadContextKey, imSession.ID)
 	got, err := svc.GetSession(adminCtx, imSession.ID)
 	require.NoError(t, err)
 	require.Equal(t, imSession.ID, got.ID)

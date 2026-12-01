@@ -12,12 +12,16 @@ import (
 
 type modelCredentialTenants struct {
 	interfaces.TenantRepository
-	owner *types.Tenant
-	calls []uint64
+	owner  *types.Tenant
+	caller *types.Tenant
+	calls  []uint64
 }
 
 func (r *modelCredentialTenants) GetTenantByID(_ context.Context, id uint64) (*types.Tenant, error) {
 	r.calls = append(r.calls, id)
+	if r.caller != nil && id == r.caller.ID {
+		return r.caller, nil
+	}
 	return r.owner, nil
 }
 
@@ -30,19 +34,19 @@ func TestSharedChatModelCredentialsUseModelTenant(t *testing.T) {
 	}}
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(2))
 	ctx = context.WithValue(ctx, types.TenantInfoContextKey, caller)
-	repo := &modelCredentialTenants{owner: owner}
+	repo := &modelCredentialTenants{owner: owner, caller: caller}
 	svc := &modelService{tenantService: &tenantService{repo: repo}}
 	params := &types.ModelParameters{Provider: providers.WeKnoraCloudID}
 
 	appID, secret := svc.resolveWeKnoraCloudCredentials(ctx, params)
 	require.Equal(t, "caller-app", appID)
 	require.Equal(t, "caller-secret", secret)
-	require.Empty(t, repo.calls, "same-tenant credentials use middleware cache")
+	require.Equal(t, []uint64{2}, repo.calls, "credentials are refreshed through the current infrastructure policy")
 
 	cm := &types.ChatManage{PipelineRequest: types.PipelineRequest{ChatModelTenantID: 1}}
 	appID, secret = svc.resolveWeKnoraCloudCredentials(cm.ChatModelContext(ctx), params)
 	require.Equal(t, "owner-app", appID)
 	require.Equal(t, "owner-secret", secret)
-	require.Equal(t, []uint64{1}, repo.calls)
+	require.Equal(t, []uint64{2, 1}, repo.calls)
 	require.Equal(t, uint64(2), types.MustTenantIDFromContext(ctx))
 }

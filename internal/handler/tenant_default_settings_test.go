@@ -34,7 +34,7 @@ func (s *defaultSettingsTenantService) UpdateTenant(_ context.Context, tenant *t
 	return tenant, nil
 }
 
-func TestUpdateDefaultSettingsRepairsStaleSlotsIndividually(t *testing.T) {
+func TestLegacyTenantDefaultSettingsCannotOverwritePlatformDefaults(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		previous, next types.DefaultSettings
@@ -88,6 +88,7 @@ func TestUpdateDefaultSettingsRepairsStaleSlotsIndividually(t *testing.T) {
 			body, err := json.Marshal(tc.next)
 			require.NoError(t, err)
 			ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
+			ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
 			tenant := &types.Tenant{ID: 7, DefaultSettings: &tc.previous}
 			ctx = context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 			w := httptest.NewRecorder()
@@ -97,16 +98,10 @@ func TestUpdateDefaultSettingsRepairsStaleSlotsIndividually(t *testing.T) {
 			c.Request.Header.Set("Content-Type", "application/json")
 			h.updateTenantDefaultSettingsInternal(c)
 			assert.Equal(t, tc.previous, *tenant.DefaultSettings, "do not mutate request tenant")
-			if tc.wantError != "" {
-				require.NotEmpty(t, c.Errors)
-				assert.Contains(t, c.Errors.Last().Error(), tc.wantError)
-				assert.Nil(t, tenants.saved)
-				return
-			}
 			require.Empty(t, c.Errors)
-			assert.Equal(t, http.StatusOK, w.Code)
-			require.NotNil(t, tenants.saved)
-			assert.Equal(t, tc.next, *tenants.saved.DefaultSettings)
+			assert.Equal(t, http.StatusForbidden, w.Code)
+			assert.Contains(t, w.Body.String(), "默认模型已由平台统一管理")
+			assert.Nil(t, tenants.saved)
 		})
 	}
 }

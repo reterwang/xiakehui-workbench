@@ -2370,7 +2370,7 @@ const processConfigLines = computed<string[]>(() => {
 }
 
 .kp-attempt-glyph {
-  font-size: 9px;
+  font-size: calc(var(--app-text-2xs) - 1px);
   line-height: 1;
 }
 
@@ -2885,7 +2885,7 @@ const processConfigLines = computed<string[]>(() => {
   left: clamp(0px, calc(var(--kp-offset-position) - 45px), max(0px, calc(100% - 90px)));
   width: min(90px, 100%);
   line-height: 11px;
-  font-size: 9px;
+  font-size: calc(var(--app-text-2xs) - 1px);
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3510,7 +3510,7 @@ const processConfigLines = computed<string[]>(() => {
   display: inline-block;
   margin-left: 6px;
   padding: 0 6px;
-  font-size: 9px;
+  font-size: calc(var(--app-text-2xs) - 1px);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;

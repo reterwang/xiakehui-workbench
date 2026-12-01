@@ -9,7 +9,7 @@ const source = readFileSync(new URL('./AgentEditorModal.vue', import.meta.url), 
 test('editing an agent closes the editor after a successful save', () => {
   assert.match(
     source,
-    /await updateAgent\(formData\.value\.id, payload\);\s*MessagePlugin\.success\(t\('agent\.messages\.updated'\)\);\s*emit\('success'\);\s*handleClose\(\);/
+    /await \(props\.platformBuiltin \? updatePlatformBuiltinAgent : updateAgent\)\(formData\.value\.id, payload\);\s*MessagePlugin\.success\(t\('agent\.messages\.updated'\)\);\s*emit\('success'\);\s*handleClose\(\);/
   )
 })
 
@@ -167,8 +167,8 @@ test('agent skill picker offers upgrades to admins only and keeps upgrading skil
   assert.match(source, /v-else-if="canUpgradeSkillRow\(skill\)"/)
   assert.match(source, /agent\.editor\.upgradeOnThisSandbox/)
   // The progress drawer reads admin-only endpoints, so it is not offered to others.
-  assert.match(source, /v-else-if="canInstallSkills && isSkillBusy\(skill\)"/)
-  assert.match(source, /skill\.selectable \|\| \(skill\.installed && isSkillBusy\(skill\)\)/)
+  assert.match(source, /v-else-if="canInstallSkills && !skill\.shared && isSkillBusy\(skill\)"/)
+  assert.match(source, /:disabled="!skill\.selectable"/)
 })
 
 test('a skill whose previous version still runs stays selectable during and after an upgrade', () => {

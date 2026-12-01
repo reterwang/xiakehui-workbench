@@ -37,13 +37,22 @@ function parse(html: string): any {
     }
     el.querySelectorAll = (selector: string) => Array.from(el.getElementsByTagName('img'))
       .filter((img: any) => selector.includes('src^=') || img.hasAttribute('data-protected-src'))
+    el.after = (node: any) => el.parentNode.insertBefore(node, el.nextSibling)
+    el.remove = () => el.parentNode?.removeChild(el)
     for (const child of el.children) adapt(child)
   }
   adapt(root)
+  const document = root.ownerDocument!
+  const createElement = document.createElement.bind(document)
+  document.createElement = (name: string) => {
+    const element = createElement(name)
+    adapt(element)
+    return element
+  }
   return root
 }
 
-test('missing image and paragraph stay hidden across streaming morphs, then recover without new HTML', async t => {
+test('missing image stays hidden with a visible failure hint across streaming morphs and recovers', async t => {
   const previous = {
     Node: (globalThis as any).Node, HTMLImageElement: (globalThis as any).HTMLImageElement,
     document: (globalThis as any).document, window: (globalThis as any).window, fetch: globalThis.fetch,
@@ -53,8 +62,8 @@ test('missing image and paragraph stay hidden across streaming morphs, then reco
     HTMLImageElement: class { static [Symbol.hasInstance](el: any) { return el?.tagName === 'IMG' } },
     document: {
       createElement(tag: string) {
-        assert.equal(tag, 'template')
-        return { content: null, set innerHTML(html: string) { this.content = parse(html) } }
+        if (tag === 'template') return { content: null, set innerHTML(html: string) { this.content = parse(html) } }
+        return parse(`<${tag}></${tag}>`).firstElementChild
       },
     },
     window: { location: { origin: 'http://localhost' }, addEventListener() {} },
@@ -71,7 +80,7 @@ test('missing image and paragraph stay hidden across streaming morphs, then reco
     ? new Response(new Blob(['png'], { type: 'image/png' })) : new Response(null, { status: 404 })
   await hydrateProtectedFileImages(root, access)
   assert.equal(img.style.display, 'none')
-  assert.equal(paragraph.style.display, 'none')
+  assert.equal(paragraph.style.display, '', 'the failure hint must stay visible')
   let previousHTML = `${imageHTML}<p>first</p>`
   for (const text of ['first second', 'first second third']) {
     const html = `${imageHTML}<p>${text}</p>`
@@ -79,7 +88,7 @@ test('missing image and paragraph stay hidden across streaming morphs, then reco
     // Assert BEFORE another onUpdated/hydrate pass can mask a flicker.
     assert.equal(root.children[0].firstElementChild, img)
     assert.equal(img.style.display, 'none')
-    assert.equal(paragraph.style.display, 'none')
+    assert.equal(paragraph.style.display, '')
     previousHTML = html
   }
   persisted = true

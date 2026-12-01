@@ -38,6 +38,8 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// session (SSE clone) must stamp the same source the request had.
 	PrincipalAuthSourceContextKey: true,
 	SystemAdminContextKey:         true,
+	// Platform session inspection is a request-scoped grant, not identity.
+	PlatformSessionReadContextKey: false,
 	// TenantRoleContextKey: the caller's resolved role in the active tenant
 	// (PR 2 #1303). Must survive for the same reason as TenantIDContextKey —
 	// any handler that does `ctx := logger.CloneContext(c.Request.Context())`

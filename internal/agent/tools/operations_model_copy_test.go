@@ -46,6 +46,7 @@ func TestModelCopyApprovalsPolicyAndResult(t *testing.T) {
 			d := modelCopyDispatcher()
 			gate := &fakeApprover{decision: approval.Decision{Approved: approved, PendingID: "copy-approval"}}
 			tool := newRunTool(d, gate)
+			tool.rt.Access.SystemAdmin = true
 			tool.rt.Access.Level = level
 			result, err := tool.Execute(
 				interactiveCtx(),

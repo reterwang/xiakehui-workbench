@@ -71,6 +71,7 @@ func newTenantHandlerTestEngine(t *testing.T, role types.TenantRole, tenant *typ
 		ctx := c.Request.Context()
 		ctx = context.WithValue(ctx, types.TenantIDContextKey, tenant.ID)
 		ctx = context.WithValue(ctx, types.TenantRoleContextKey, role)
+		ctx = context.WithValue(ctx, types.SystemAdminContextKey, role == types.TenantRoleAdmin)
 		ctx = context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 		c.Request = c.Request.WithContext(ctx)
 		c.Set(types.TenantIDContextKey.String(), tenant.ID)

@@ -61,15 +61,15 @@ func TestAssistantListAlwaysScopesOwner(t *testing.T) {
 	}
 }
 
-func TestAssistantListWithoutOwnerReturnsNothing(t *testing.T) {
+func TestAssistantListWithoutOwnerIsDenied(t *testing.T) {
 	svc, db := newTestSessionService(t)
 	require.NoError(t, db.AutoMigrate(&testListSessionsIMChannelSession{}))
 	require.NoError(t, db.Create(&types.Session{TenantID: 1, Kind: types.SessionKindAssistant}).Error)
 	result, err := svc.ListSessions(testSessionScopeContext(1, ""), &types.SessionListQuery{
 		Kind: types.SessionKindAssistant, UserID: "injected",
 	})
-	require.NoError(t, err)
-	require.Zero(t, result.Total)
+	require.Error(t, err)
+	require.Nil(t, result)
 	_, err = svc.ListSessions(testSessionScopeContext(1, "alice"), &types.SessionListQuery{Kind: "unknown"})
 	require.Error(t, err)
 }

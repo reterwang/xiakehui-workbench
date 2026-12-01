@@ -48,9 +48,8 @@ test('skill credentials follow the sandbox capability rather than a key of their
   assert.equal(SETTINGS_SECTION_CAPABILITY.envvars, 'settings.sandbox')
 })
 
-test('the skill catalog follows the sandbox capability', () => {
-  // Task 16 will gate this section with skillSettingsSupported.
-  assert.equal(SETTINGS_SECTION_CAPABILITY.skills, 'settings.sandbox')
+test('the server skill catalog stays available without an execution sandbox', () => {
+  assert.equal(SETTINGS_SECTION_CAPABILITY.skills, undefined)
 })
 
 test('sandbox settings section requires the remote sandbox capability', () => {

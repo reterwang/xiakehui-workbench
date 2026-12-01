@@ -56,7 +56,7 @@ func TestRunOperationSkillInstallAsksEvenWithAutoWrite(t *testing.T) {
 	tool := NewRunOperationTool(OperationsRuntime{
 		Catalog: operations.Builtin(), Dispatcher: d, Gate: gate,
 		Identity: operations.Identity{UserID: "u1", TenantID: 7},
-		Access:   operations.Access{Level: types.AssistantAccessAutoWrite},
+		Access:   operations.Access{Level: types.AssistantAccessAutoWrite, SystemAdmin: true},
 	})
 
 	res, _ := tool.Execute(englishCtx(), runArgs("skill.install", map[string]any{
@@ -83,6 +83,7 @@ func TestRunOperationModelRenameNamesTheModel(t *testing.T) {
 	}}
 	gate := &fakeApprover{decision: approval.Decision{Approved: true, PendingID: "p1"}}
 	tool := newRunTool(d, gate)
+	tool.rt.Access.SystemAdmin = true
 
 	res, _ := tool.Execute(englishCtx(), runArgs("model.update", map[string]any{
 		"model_id": "m1", "display_name": "Production Qwen",

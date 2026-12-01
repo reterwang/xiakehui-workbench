@@ -684,7 +684,8 @@ func TestBuiltinProbeOperations(t *testing.T) {
 	test, ok := catalog.Get("mcp_service.test")
 	require.True(t, ok)
 	assert.Equal(t, RiskProbe, test.Risk)
-	assert.Equal(t, types.TenantRoleAdmin, test.Role)
+	assert.Equal(t, types.TenantRoleViewer, test.Role)
+	assert.False(t, test.SystemAdmin, "personal MCP probes follow resource ownership")
 	assert.JSONEq(t, `{"data":{"success":false,"message":"Connection failed: 401","oauth_required":true}}`,
 		project(test, `{"success":true,"data":{"success":false,"message":"Connection failed: 401",
 		"oauth_required":true,"description":"server","tools":[{"name":"t"}]}}`))

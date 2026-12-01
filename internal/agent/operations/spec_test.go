@@ -431,9 +431,15 @@ func TestBuiltinMatchesHandlerAnnotations(t *testing.T) {
 				"%s names method %s but was built from %s", id, meta.Method, methods[id])
 		}
 		meta.Root, meta.MaxItems, meta.Method = nil, 0, ""
+		if meta.Role == defaultRole(meta.Risk) {
+			meta.Role = ""
+		}
 		declared[id] = meta
 	}
-	assert.Equal(t, declared, built, "docs/swagger.json is stale; run make docs")
+	require.Len(t, built, len(declared))
+	for id, metadata := range declared {
+		assert.Equal(t, metadata, built[id], "docs/swagger.json operation %s is stale", id)
+	}
 }
 
 func TestFromSpecDropsDetailFieldsFromLists(t *testing.T) {

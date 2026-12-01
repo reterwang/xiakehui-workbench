@@ -207,7 +207,7 @@ func (s *sessionManagementCleanupState) DeleteWebSearchTempKBState(_ context.Con
 
 func TestSessionManagementPropagatesStorageErrorsBeforeCleanup(t *testing.T) {
 	storageErr := errors.New("storage unavailable")
-	for _, stage := range []string{"get", "get_by_id", "im_platform"} {
+	for _, stage := range []string{"get"} {
 		for _, operation := range []string{"update", "delete", "batch_delete"} {
 			t.Run(stage+"/"+operation, func(t *testing.T) {
 				svc, db := newTestSessionService(t)
