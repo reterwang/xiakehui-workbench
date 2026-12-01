@@ -47,6 +47,15 @@ func (s *TenantSkillService) CreatePersonalSkill(
 	identity, _ := json.Marshal([]any{"personal-skill", caller.TenantID, caller.UserID, callKey})
 	id := uuid.NewSHA1(uuid.NameSpaceOID, identity).String()
 	cat, _, err := s.savePersonalSkill(ctx, caller, id, nil, bundle, archive)
+	if err == nil {
+		stored, readErr := s.catalogBundleArchive(ctx, cat.TenantID, cat)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if !archiveMatchesSHA(stored, cat.BundleSHA256) {
+			return nil, apperrors.NewConflictError("技能已保存，但回读摘要不一致，请先核对当前版本")
+		}
+	}
 	return cat, err
 }
 

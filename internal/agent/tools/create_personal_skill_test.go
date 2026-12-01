@@ -16,6 +16,30 @@ type personalSkillFake struct {
 	key   string
 }
 
+func (f *personalSkillFake) ManagePersonalSkill(
+	_ context.Context, req types.PersonalSkillRequest, _ string,
+) (*types.PersonalSkillResult, error) {
+	f.calls++
+	return &types.PersonalSkillResult{Status: req.Action, SkillID: req.SkillID}, nil
+}
+
+func TestPersonalSkillCombinedToolReadActionsDoNotGrantWriteAccess(t *testing.T) {
+	creator := &personalSkillFake{}
+	tool := NewConfirmedTool(NewCreatePersonalSkillTool(creator), operations.RiskWrite,
+		operations.Access{Level: types.AssistantAccessReadOnly}, nil)
+	ctx := WithToolExecContext(context.Background(), &ToolExecContext{
+		SessionID: "session", AssistantMessageID: "message", ToolCallID: "call",
+	})
+	for _, action := range []string{"list", "read", "preview_update", "publish_update", "create", "unknown"} {
+		args, err := json.Marshal(types.PersonalSkillRequest{Action: action, SkillID: "skill-id"})
+		require.NoError(t, err)
+		result, err := tool.Execute(ctx, args)
+		require.NoError(t, err)
+		require.Equal(t, action == "list" || action == "read", result.Success, action)
+	}
+	require.Equal(t, 2, creator.calls)
+}
+
 func (f *personalSkillFake) CreatePersonalSkill(
 	_ context.Context, _, key string,
 ) (*types.TenantSkillCatalogEntity, error) {
