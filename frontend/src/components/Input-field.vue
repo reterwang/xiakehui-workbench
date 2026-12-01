@@ -10,6 +10,7 @@ import { useBrowserConnectionStore } from '@/stores/browserConnection';
 import { useUIStore } from '@/stores/ui';
 import BrowserIcon from '@/components/icons/BrowserIcon.vue';
 import { useMenuStore } from '@/stores/menu';
+import { useZloopDomainSelectionStore } from '@/stores/zloopDomainSelection';
 import { listKnowledgeBases, searchKnowledge, batchQueryKnowledge, listKnowledgeTags } from '@/api/knowledge-base';
 import { listMCPServices, type MCPService } from '@/api/mcp-service';
 import { stopSession, transcribeVoice } from '@/api/chat';
@@ -656,10 +657,6 @@ const props = defineProps({
     type: String,
     required: false
   },
-  initialZloopDomain: {
-    type: Object as PropType<ZloopBusinessDomain>,
-    required: false
-  },
   assistantMessageId: {
     type: String,
     required: false
@@ -695,7 +692,9 @@ const props = defineProps({
 });
 
 const isAgentEnabled = computed(() => settingsStore.isAgentEnabled);
-const zloopBusinessDomain = ref<ZloopBusinessDomain | null>(props.initialZloopDomain ?? null);
+const zloopSelections = useZloopDomainSelectionStore();
+const draftZloopDomain = ref<ZloopBusinessDomain | null>(null);
+const zloopAgentScope = computed(() => JSON.stringify([selectedAgentId.value, settingsStore.selectedAgentSourceTenantId]));
 const zloopDomainScope = computed(() => {
   const agent = settingsStore.selectedAgentSourceTenantId ? selectedSharedAgent.value?.agent as CustomAgent | undefined : selectedAgent.value;
   if (props.embeddedMode || !mentionAuth.currentUserId || !mentionAuth.effectiveTenantId ||
@@ -705,11 +704,22 @@ const zloopDomainScope = computed(() => {
   const allowed = agent.config?.allowed_tools?.includes('zloop') ||
     ((agent.is_builtin || agent.platform_provided) && !agent.config?.disable_default_zloop);
   return allowed ? JSON.stringify([
-    mentionAuth.currentUserId, mentionAuth.effectiveTenantId, agent.id, settingsStore.selectedAgentSourceTenantId, props.sessionId,
+    mentionAuth.currentUserId, mentionAuth.effectiveTenantId, zloopAgentScope.value, props.sessionId,
   ]) : '';
 });
-watch(zloopDomainScope, (_scope, previousScope) => {
-  if (previousScope) zloopBusinessDomain.value = null;
+const zloopBusinessDomain = computed<ZloopBusinessDomain | null>({
+  get: () => {
+    if (!zloopDomainScope.value) return null;
+    return props.sessionId ? zloopSelections.get(props.sessionId, zloopAgentScope.value) : draftZloopDomain.value;
+  },
+  set: (domain) => {
+    if (!zloopDomainScope.value) return;
+    if (props.sessionId) zloopSelections.set(props.sessionId, zloopAgentScope.value, domain);
+    else draftZloopDomain.value = domain;
+  },
+});
+watch(zloopDomainScope, () => {
+  draftZloopDomain.value = null;
 }, { flush: 'sync' });
 const canQueueSteer = computed(() => props.canSteer && !zloopBusinessDomain.value);
 const isWebSearchEnabled = computed(() => settingsStore.isWebSearchEnabled);
@@ -3374,7 +3384,6 @@ defineExpose({
           </t-tooltip>
         </div>
       </div>
-      <p v-if="zloopDomainScope" class="zloop-domain-hint">{{ $t('zloopConnection.businessDomain.hint') }}</p>
     </div>
 
     <!-- Mention Selector -->
@@ -3768,13 +3777,6 @@ const getImgSrc = (url: string) => {
   flex: 1;
   flex-wrap: wrap;
   min-width: 0;
-}
-
-.zloop-domain-hint {
-  margin: -4px 14px 8px;
-  color: var(--td-text-color-secondary);
-  font-size: var(--app-text-xs);
-  line-height: 1.4;
 }
 
 .control-btn {
