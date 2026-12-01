@@ -43,8 +43,8 @@
 
       <section v-if="selectedItem" class="toolbox-main" role="tabpanel">
         <div class="toolbox-panel">
-          <SkillSettings v-if="selectedItem.key === 'skills'" ref="panel" :key="sandboxId"
-            :initial-sandbox-id="sandboxId" @count="counts.skills = $event" />
+          <SkillSettings v-if="selectedItem.key === 'skills'" ref="panel" :key="JSON.stringify([sandboxId, zloopScope])"
+            :initial-sandbox-id="sandboxId" :zloop-skill-import="zloopSkillImport" @count="counts.skills = $event" />
           <McpSettings v-else-if="selectedItem.key === 'mcp'" ref="panel" @count="counts.mcp = $event" />
           <BrowserConnectionSettings v-else-if="selectedItem.key === 'browserconnection'" />
           <ZloopConnection v-else-if="selectedItem.key === 'zloop'" :key="zloopScope" />
@@ -93,16 +93,21 @@ const sandboxId = computed(() => typeof route.query.sandboxId === 'string' ? rou
 const zloopScope = computed(() => authStore.isLoggedIn && authStore.effectiveTenantId
   ? JSON.stringify([authStore.user?.id, authStore.effectiveTenantId]) : '')
 const zloopAvailable = ref(false)
+const zloopSkillImport = ref(false)
 const zloopLoading = ref(false)
 watch(zloopScope, async (scope, _, onCleanup) => {
   zloopAvailable.value = false
+  zloopSkillImport.value = false
   zloopLoading.value = Boolean(scope)
   if (!scope) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   try {
     const status = await getZloopStatus(controller.signal)
-    if (!controller.signal.aborted) zloopAvailable.value = status.available === true
+    if (!controller.signal.aborted) {
+      zloopAvailable.value = status.available === true
+      zloopSkillImport.value = zloopAvailable.value && status.data?.skill_import === true
+    }
   } catch {
     return
   } finally {

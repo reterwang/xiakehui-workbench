@@ -11,12 +11,14 @@ import re
 import signal
 import stat
 import subprocess
+import tempfile
 import time
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 from .commands import validate_command
 from .history import list_command, messages_command, selection
+from .skill_import import fetch_command, list_command as skill_list_command, package_archive
 
 
 _ERROR_MESSAGES = {
@@ -278,6 +280,33 @@ class CliRunner:
     async def history_messages(self, private_dir: Path, upstream_id: str, arguments: dict) -> dict:
         _, offset = selection(arguments, read=True)
         return await self._run_json(private_dir, messages_command(upstream_id, offset))
+
+    async def skill_list(self, private_dir: Path, arguments: dict) -> dict:
+        return await self._run_json(private_dir, skill_list_command(arguments))
+
+    async def skill_archive(self, private_dir: Path, public_id: str, version_id: str) -> bytes:
+        directory = self._private_directory(private_dir)
+        workspaces = directory / "workspaces"
+        self._check_path_components(workspaces)
+        workspaces.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="skill-import-", dir=workspaces) as staging:
+            workspace = Path(staging)
+            output = workspace / "package"
+            command = fetch_command(public_id, version_id, output)
+            await self._fetch_skill(directory, workspace, command)
+            try:
+                return package_archive(output)
+            except (OSError, ValueError) as error:
+                raise RunnerError("SKILL_BUNDLE_INVALID") from error
+
+    async def _fetch_skill(self, directory: Path, workspace: Path, command: tuple[str, ...]) -> None:
+        stdout, returncode = await self._run_locked(directory, command, self.timeout)
+        if returncode:
+            try:
+                reply = _strict_json(stdout.decode("utf-8-sig"))
+            except (UnicodeError, ValueError, RecursionError):
+                reply = None
+            raise RunnerError(_error_code(reply))
 
     async def _run_json(self, private_dir: Path, command: tuple[str, ...]) -> dict[str, Any]:
         stdout, returncode = await self._run_locked(private_dir, command, self.timeout)

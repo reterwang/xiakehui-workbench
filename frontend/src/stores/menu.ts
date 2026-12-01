@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
 import type { QuestionOrigin } from '@/utils/questionOrigin'
+import type { ZloopBusinessDomain } from '@/api/zloop'
 
 type MenuChild = Record<string, any>
 
@@ -48,6 +49,7 @@ export const useMenuStore = defineStore('menuStore', () => {
   const firstImageFiles = ref<any[]>([])
   const firstAttachmentFiles = ref<any[]>([])
   const firstQuestionOrigin = ref<QuestionOrigin | null>(null)
+  const firstZloopQuery = ref<{ sessionId: string; domain: ZloopBusinessDomain }>()
   const prefillQuery = ref('')
 
   const applyMenuTranslations = () => {
@@ -131,13 +133,14 @@ export const useMenuStore = defineStore('menuStore', () => {
     isFirstSession.value = payload
   }
 
-  const changeFirstQuery = (payload: string, mentionedItems: any[] = [], modelId: string = '', imageFiles: any[] = [], attachmentFiles: any[] = [], questionOrigin: QuestionOrigin | null = null) => {
+  const changeFirstQuery = (payload: string, mentionedItems: any[] = [], modelId: string = '', imageFiles: any[] = [], attachmentFiles: any[] = [], questionOrigin: QuestionOrigin | null = null, zloopQuery?: typeof firstZloopQuery.value) => {
     firstQuery.value = payload
     firstMentionedItems.value = mentionedItems
     firstModelId.value = modelId
     firstImageFiles.value = imageFiles
     firstAttachmentFiles.value = attachmentFiles
     firstQuestionOrigin.value = questionOrigin
+    firstZloopQuery.value = zloopQuery
   }
 
   const setPrefillQuery = (q: string) => {
@@ -160,6 +163,7 @@ export const useMenuStore = defineStore('menuStore', () => {
     firstImageFiles,
     firstAttachmentFiles,
     firstQuestionOrigin,
+    firstZloopQuery,
     prefillQuery,
     clearMenuArr,
     updatemenuArr,

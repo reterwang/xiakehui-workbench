@@ -213,8 +213,12 @@ func (client *Client) send(ctx context.Context, actor Actor, method, path, opera
 		return Reply{}, &Failure{Code: "ADAPTER_UNAVAILABLE"}
 	}
 	defer response.Body.Close()
-	content, err := io.ReadAll(io.LimitReader(response.Body, maxResponseSize+1))
-	if err != nil || len(content) > maxResponseSize || (len(content) != 0 && !json.Valid(content)) {
+	limit := int64(maxResponseSize)
+	if path == skillArchivePath && operation == "skill_archive" {
+		limit = 12 << 20
+	}
+	content, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || int64(len(content)) > limit || (len(content) != 0 && !json.Valid(content)) {
 		return Reply{}, &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
 	}
 	if response.StatusCode >= 300 && response.StatusCode < 400 {

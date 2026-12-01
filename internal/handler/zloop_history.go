@@ -45,7 +45,7 @@ func registerZloopHistoryRoutes(routes *gin.RouterGroup, db *gorm.DB, client *zl
 			request.Header("Cache-Control", "no-store")
 			actor, allowed := client.Actor(request.Request.Context(), db)
 			if !allowed {
-				writeHistoryError(request, &zloop.Failure{Code: "FORBIDDEN"})
+				writeZloopImportError(request, &zloop.Failure{Code: "FORBIDDEN"})
 				return
 			}
 			operation(request, actor)
@@ -55,7 +55,7 @@ func registerZloopHistoryRoutes(routes *gin.RouterGroup, db *gorm.DB, client *zl
 	registerHistory("/history/import", history.importSession)
 }
 
-func decodeHistoryBody(request *gin.Context, target any) bool {
+func decodeZloopImportBody(request *gin.Context, target any) bool {
 	if request.Request.URL.RawQuery != "" || request.Request.Body == nil {
 		return false
 	}
@@ -66,19 +66,19 @@ func decodeHistoryBody(request *gin.Context, target any) bool {
 
 func (history zloopHistoryHandler) list(request *gin.Context, actor zloop.Actor) {
 	var filters zloop.HistoryFilter
-	if !decodeHistoryBody(request, &filters) || filters.From.IsZero() || filters.To.IsZero() ||
+	if !decodeZloopImportBody(request, &filters) || filters.From.IsZero() || filters.To.IsZero() ||
 		!filters.To.After(filters.From) || filters.To.Sub(filters.From) > 90*24*time.Hour ||
 		utf8.RuneCountInString(filters.Keyword) > 100 || utf8.RuneCountInString(filters.Cursor) > 2048 ||
 		strings.IndexFunc(filters.Keyword, unicode.IsControl) != -1 ||
 		strings.IndexFunc(filters.Cursor, unicode.IsControl) != -1 {
-		writeHistoryError(request, &zloop.Failure{Code: "INVALID_ARGUMENTS"})
+		writeZloopImportError(request, &zloop.Failure{Code: "INVALID_ARGUMENTS"})
 		return
 	}
 	filters.Keyword = strings.TrimSpace(filters.Keyword)
 	ctx := request.Request.Context()
 	list, err := history.source.ListHistory(ctx, actor, filters)
 	if err != nil {
-		writeHistoryError(request, err)
+		writeZloopImportError(request, err)
 		return
 	}
 	type item struct {
@@ -93,7 +93,7 @@ func (history zloopHistoryHandler) list(request *gin.Context, actor zloop.Actor)
 	items := make([]item, 0, len(list.Items))
 	for _, candidate := range list.Items {
 		if !candidate.Valid() || !zloop.ValidHistoryHandle(candidate.Handle) {
-			writeHistoryError(request, &zloop.Failure{Code: "INVALID_ADAPTER_RESPONSE"})
+			writeZloopImportError(request, &zloop.Failure{Code: "INVALID_ADAPTER_RESPONSE"})
 			return
 		}
 		id := zloopSessionID(actor, candidate.Origin)
@@ -105,7 +105,7 @@ func (history zloopHistoryHandler) list(request *gin.Context, actor zloop.Actor)
 	}
 	existing, err := repository.ExistingPersonalSessionIDs(ctx, history.db, actor.WorkspaceID, actor.UserID, ids)
 	if err != nil {
-		writeHistoryError(request, err)
+		writeZloopImportError(request, err)
 		return
 	}
 	for index := range items {
@@ -118,8 +118,8 @@ func (history zloopHistoryHandler) importSession(request *gin.Context, actor zlo
 	var selection struct {
 		Handle string `json:"handle"`
 	}
-	if !decodeHistoryBody(request, &selection) || !zloop.ValidHistoryHandle(selection.Handle) {
-		writeHistoryError(request, &zloop.Failure{Code: "INVALID_ARGUMENTS"})
+	if !decodeZloopImportBody(request, &selection) || !zloop.ValidHistoryHandle(selection.Handle) {
+		writeZloopImportError(request, &zloop.Failure{Code: "INVALID_ARGUMENTS"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(request.Request.Context(), 75*time.Second)
@@ -129,7 +129,7 @@ func (history zloopHistoryHandler) importSession(request *gin.Context, actor zlo
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			err = &zloop.Failure{Code: "UPSTREAM_TIMEOUT"}
 		}
-		writeHistoryError(request, err)
+		writeZloopImportError(request, err)
 		return
 	}
 	status := "skipped"
@@ -229,7 +229,7 @@ func (history zloopHistoryHandler) readTranscript(
 	return nil, &zloop.Failure{Code: "HISTORY_TOO_LARGE"}
 }
 
-func writeHistoryError(request *gin.Context, err error) {
+func writeZloopImportError(request *gin.Context, err error) {
 	status, code := http.StatusInternalServerError, "IMPORT_FAILED"
 	var failure *zloop.Failure
 	if errors.As(err, &failure) {
@@ -240,11 +240,11 @@ func writeHistoryError(request *gin.Context, err error) {
 		case "FORBIDDEN", "WORKSPACE_DISABLED":
 			status = http.StatusForbidden
 		case "AUTH_REQUIRED", "REAUTH_REQUIRED", "IDENTITY_MISMATCH", "STALE_BINDING",
-			"BINDING_REVOKED", "INVALID_HANDLE":
+			"BINDING_REVOKED", "INVALID_HANDLE", "SKILL_NAME_CONFLICT":
 			status = http.StatusConflict
-		case "HISTORY_EMPTY", "HISTORY_TOO_LARGE", "OUTPUT_TOO_LARGE":
+		case "HISTORY_EMPTY", "HISTORY_TOO_LARGE", "OUTPUT_TOO_LARGE", "SKILL_BUNDLE_INVALID":
 			status = http.StatusUnprocessableEntity
-		case "HISTORY_UNAVAILABLE":
+		case "HISTORY_UNAVAILABLE", "SKILL_IMPORT_UNAVAILABLE":
 			status = http.StatusServiceUnavailable
 		case "UPSTREAM_TIMEOUT":
 			status = http.StatusGatewayTimeout

@@ -81,6 +81,7 @@ import type { SuggestedQuestion } from "@/api/agent/index";
 import { questionOriginFromSuggestion, type SendMessageOptions } from '@/utils/questionOrigin';
 import { useMenuStore } from '@/stores/menu';
 import { useSettingsStore } from '@/stores/settings';
+import { useAuthStore } from '@/stores/auth';
 import { useUIStore } from '@/stores/ui';
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities';
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
@@ -93,6 +94,11 @@ const router = useRouter();
 const route = useRoute();
 const usemenuStore = useMenuStore();
 const settingsStore = useSettingsStore();
+const authStore = useAuthStore();
+const sendScope = () => JSON.stringify([
+    authStore.currentUserId, authStore.effectiveTenantId, route.fullPath,
+    settingsStore.selectedAgentId, settingsStore.selectedAgentSourceTenantId,
+]);
 onBeforeRouteLeave((to) => {
     // The first send carries the draft into its new session; abandoning the
     // composer must not make this a default for the next conversation.
@@ -246,6 +252,7 @@ const sendMsg = (value: string, modelId: string, mentionedItems: any[], imageFil
 }
 
 async function createNewSession(value: string, modelId: string, mentionedItems: any[] = [], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) {
+    const selectedScope = options.zloopBusinessDomain ? sendScope() : '';
     const selectedKbs = settingsStore.settings.selectedKnowledgeBases || [];
     const selectedFiles = settingsStore.settings.selectedFiles || [];
 
@@ -264,6 +271,7 @@ async function createNewSession(value: string, modelId: string, mentionedItems: 
 
     try {
         const res = await createSessions(withOptionalProjectDir(sessionData, selectedProjectDir.value));
+        if (selectedScope && selectedScope !== sendScope()) return;
         if (res.data && res.data.id) {
             await navigateToSession(res.data.id, value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
         } else {
@@ -289,7 +297,8 @@ const navigateToSession = async (sessionId: string, value: string, modelId: stri
     };
     usemenuStore.updataMenuChildren(obj);
     usemenuStore.changeIsFirstSession(true);
-    usemenuStore.changeFirstQuery(value, mentionedItems, modelId, imageFiles, attachmentFiles, options.questionOrigin ?? null);
+    const zloopQuery = options.zloopBusinessDomain ? { sessionId, domain: options.zloopBusinessDomain } : undefined;
+    usemenuStore.changeFirstQuery(value, mentionedItems, modelId, imageFiles, attachmentFiles, options.questionOrigin ?? null, zloopQuery);
     router.push(`/platform/chat/${sessionId}`);
 }
 

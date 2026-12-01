@@ -2,8 +2,12 @@ import asyncio
 import hashlib
 import json
 import tempfile
+import time
 import unittest
 import uuid
+import zipfile
+from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,7 +17,7 @@ from starlette.testclient import TestClient
 
 from business import BusinessAdapter, PILOT_TOOL
 from catalog import MAINTENANCE, argv, discover
-from remote_tasks import STATUS_DEFINITION, STATUS_TOOL
+from remote_tasks import BUSINESS_CHAT_CALL_PREFIX, BUSINESS_READBACK_TIMEOUT, STATUS_DEFINITION, STATUS_TOOL
 from zloop_adapter import server
 from zloop_adapter.config import Config
 from zloop_adapter.security import sign_request
@@ -26,14 +30,42 @@ AGREE = "zloop_oa_approval_agree"
 REMOTE = "zloop_chat_remote"
 SESSION_KEY_PREFIX = "--agent-session-key="
 USERS = ("alice", "bob")
+BUSINESS_SESSION = "fixture-remote-session"
+BUSINESS_QUESTION = "Fixture text"
+BUSINESS_ANSWER = "| 指标 | 数量 |\n| --- | ---: |\n| Sample A | 6 |"
+BUSINESS_FINISH = {"type": "stream.event", "event": {"type": "finish"}}
 
 
 class FakeRunner:
     def __init__(self):
         self.calls = []
+        self.timeouts = []
+        self.business_id = "163"
+        self.terminal = BUSINESS_FINISH
+        self.timestamp = None
+        self.history_total = 2
+        self.pacing = 0
 
-    async def invoke(self, worker, workspace, command, stdin):
+    async def stream_selected(self, worker, workspace, command, collector):
+        self.calls.append((worker, workspace, command, None))
+        self.turn_stamp = self.timestamp or datetime.now(timezone.utc).isoformat()
+        frames = [{"type": "session.bound", "business_id": self.business_id, "remote_session_id": BUSINESS_SESSION}]
+        await asyncio.sleep(self.pacing)
+        if self.terminal is not None:
+            frames.append(self.terminal)
+        for frame in frames:
+            collector.accept(json.dumps(frame).encode())
+        return collector.result()
+
+    async def invoke(self, worker, workspace, command, stdin, *, timeout=None):
         self.calls.append((worker, workspace, command, stdin))
+        self.timeouts.append(timeout)
+        if timeout == BUSINESS_READBACK_TIMEOUT:
+            offset = int(command[-1])
+            return {"session_id": BUSINESS_SESSION, "raw_total": self.history_total,
+                    "next_offset": None if offset + 25 >= self.history_total else offset + 25,
+                    "messages": [{"role": "user", "content": BUSINESS_QUESTION, "created_at": self.turn_stamp},
+                                 {"role": "assistant", "content": BUSINESS_ANSWER, "created_at": self.turn_stamp}]}
         return {"session_id": "sample-session", "access_token": "synthetic-secret"}
 
 
@@ -209,6 +241,34 @@ class BusinessTests(unittest.TestCase):
         result = asyncio.run(adapter.business.invoke(worker, workspace, ("version",), None))
         self.assertEqual(result["version"], "0.0.110")
 
+    def test_skill_archive_uses_isolated_workspace_and_removes_staging(self):
+        config = self.config(execution_mode="live", executable=CLI,
+                             executable_sha256=hashlib.sha256(CLI.read_bytes()).hexdigest(),
+                             authorize_origins=("https://auth.synthetic.invalid",))
+        adapter = BusinessAdapter(config, LAUNCHER, commands={})
+        self.addCleanup(adapter._state_lock.close)
+        worker = self.working / "worker"
+        worker.mkdir()
+        skill_id = str(uuid.uuid4())
+        version_id = uuid.uuid4().hex
+
+        async def stage_skill(private_dir, workspace, command, stdin):
+            self.assertEqual(private_dir, worker)
+            self.assertEqual(workspace.parent, worker / "workspaces")
+            self.assertIsNone(stdin)
+            output = workspace / "package"
+            self.assertEqual(command, ("skill-forge", "fetch", skill_id, "--version-id", version_id,
+                                       "--output", str(output)))
+            output.mkdir()
+            (output / "SKILL.md").write_bytes(b"fixture")
+
+        with patch.object(adapter.business, "invoke", side_effect=stage_skill) as invoke:
+            archive = asyncio.run(adapter.skill_archive_runner.skill_archive(worker, skill_id, version_id))
+            invoke.assert_awaited_once()
+        with zipfile.ZipFile(BytesIO(archive)) as bundle:
+            self.assertEqual(bundle.read("SKILL.md"), b"fixture")
+        self.assertEqual(list((worker / "workspaces").iterdir()), [])
+
     def test_signed_remote_task_status_and_no_duplicate_submission(self):
         runner, service, rpc, call = self.signed_client()
         bindings = self.bind_users(service)
@@ -228,10 +288,80 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(duplicate["data"]["task_id"], task_id)
         denied = call(STATUS_TOOL, {"task_id": task_id}, "bob", bindings["bob"])
         self.assertEqual(denied["error"]["code"], "TASK_NOT_FOUND")
-        __import__('time').sleep(.2)
+        time.sleep(.2)
         completed = call(STATUS_TOOL, {"task_id": task_id}, "alice", bindings["alice"])
         self.assertEqual(completed["data"]["final_answer"], "signed final")
         self.assertEqual(len(runner.calls), 1)
+
+    def wait_for_task(self, call, binding, task_id):
+        for _ in range(100):
+            result = call(STATUS_TOOL, {"task_id": task_id}, "alice", binding)
+            self.assertFalse(result["is_error"], result)
+            if result["data"]["status"] != "running":
+                return result["data"]
+            time.sleep(.01)
+        self.fail("Fixture task did not finish")
+
+    def test_selected_business_polls_original_task_and_reads_exact_answer(self):
+        runner, service, _, call = self.signed_client()
+        binding = self.bind_users(service)["alice"]
+        runner.invoke_remote = runner.stream_selected
+        runner.pacing = .25
+        runner.history_total = 28
+        arguments = {"flags": {"business-id": "163", "message": BUSINESS_QUESTION, "format": "jsonl"}}
+        call_id = BUSINESS_CHAT_CALL_PREFIX + "turn-one"
+        result = call(REMOTE, arguments, "alice", binding, tool_call_id=call_id)
+        self.assertFalse(result["is_error"], result)
+        self.assertEqual(result["data"]["status"], "running")
+        task_id = result["data"]["task_id"]
+        conflicting = {"flags": {**arguments["flags"], "business-id": "7"}}
+        second = call(REMOTE, conflicting, "alice", binding, tool_call_id=BUSINESS_CHAT_CALL_PREFIX + "unrelated")
+        self.assertEqual(second["error"]["code"], "REMOTE_BUSY")
+        finished = self.wait_for_task(call, binding, task_id)
+        self.assertEqual(finished["status"], "completed", finished)
+        self.assertEqual(finished["final_answer"], BUSINESS_ANSWER)
+        self.assertIn("--business-id=163", runner.calls[0][2])
+        self.assertIn(f"--message={BUSINESS_QUESTION}", runner.calls[0][2])
+        self.assertFalse(any(token.startswith("--mode=") for token in runner.calls[0][2]))
+        self.assertEqual(runner.calls[1][2][:4], ("chat", "remote", "messages", BUSINESS_SESSION))
+        self.assertEqual(runner.calls[-1][2][-1], "3")
+        self.assertEqual(runner.timeouts, [BUSINESS_READBACK_TIMEOUT] * 2)
+        same = call(REMOTE, arguments, "alice", binding, tool_call_id=call_id)
+        self.assertEqual(same["data"]["task_id"], task_id)
+        self.assertEqual(len(runner.calls), 3)
+
+        first_key = next(arg for arg in runner.calls[0][2] if arg.startswith(SESSION_KEY_PREFIX))
+        runner.business_id = "7"
+        second = call(REMOTE, conflicting, "alice", binding, tool_call_id=BUSINESS_CHAT_CALL_PREFIX + "turn-two")
+        finished = self.wait_for_task(call, binding, second["data"]["task_id"])
+        self.assertEqual(finished["final_answer"], BUSINESS_ANSWER)
+        self.assertIn("--business-id=7", runner.calls[3][2])
+        self.assertIn(first_key, runner.calls[3][2])
+        self.assertEqual(len(runner.calls), 6)
+
+    def test_selected_business_checks_the_current_turn_and_never_resends(self):
+        runner, service, _, call = self.signed_client()
+        binding = self.bind_users(service)["alice"]
+        runner.invoke_remote = runner.stream_selected
+        arguments = {"flags": {"business-id": "163", "message": BUSINESS_QUESTION, "format": "jsonl"}}
+        for business_id, terminal, stamp, expected, state in (
+            ("7", BUSINESS_FINISH, None, "REMOTE_ROUTE_MISMATCH", "failed"),
+            ("163", None, None, "REMOTE_INCOMPLETE", "failed"),
+            ("163", {"type": "stream.event", "event": {"type": "error"}}, None, "REMOTE_FAILED", "failed"),
+            ("163", BUSINESS_FINISH, "2020-01-01T00:00:00Z", "REMOTE_READBACK_UNAVAILABLE", "failed"),
+            ("163", {"type": "stream.event", "event": {"type": "tool-input-available",
+                                                       "data": {"toolName": "AskUserQuestion"}}}, None, None, "waiting_input"),
+        ):
+            with self.subTest(expected=expected, state=state):
+                runner.business_id, runner.terminal, runner.timestamp = business_id, terminal, stamp
+                start = len(runner.calls)
+                result = call(REMOTE, arguments, "alice", binding, tool_call_id=BUSINESS_CHAT_CALL_PREFIX + uuid.uuid4().hex)
+                self.assertFalse(result["is_error"], result)
+                finished = self.wait_for_task(call, binding, result["data"]["task_id"])
+                self.assertEqual(finished["status"], state, finished)
+                self.assertEqual(finished.get("error_code"), expected)
+                self.assertNotIn("final_answer", finished)
+                self.assertEqual(len(runner.calls) - start, 2 if stamp else 1)
 
     def test_real_cli_business_arguments_inside_isolated_workspace(self):
         config = self.config(execution_mode="live", executable=CLI,

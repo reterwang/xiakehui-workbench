@@ -8,6 +8,7 @@ import uuid
 
 from mcp import types
 
+from zloop_adapter.history import MAX_OFFSET, MESSAGE_PAGE_SIZE, messages, messages_command, timestamp
 from zloop_adapter.runner import RunnerError, _error_code, _strict_json
 from zloop_adapter.service import ServiceError
 
@@ -15,6 +16,8 @@ from zloop_adapter.service import ServiceError
 STATUS_TOOL = "zloop_chat_task_status"
 REMOTE_TOOLS = {"zloop_chat_remote", "zloop_chat_resume"}
 REMOTE_TIMEOUT = 900
+BUSINESS_CHAT_CALL_PREFIX = "zloop-selected-business:"
+BUSINESS_READBACK_TIMEOUT = 6
 STATUS_DEFINITION = types.Tool(
     name=STATUS_TOOL,
     description="Read the existing remote analysis task. Never submit a new message to check progress.",
@@ -31,10 +34,12 @@ class PendingQuestion(Exception):
 
 class StreamResult:
     """Only CLI envelopes carry lifecycle state; nested tool output is never interpreted."""
-    def __init__(self, limit, update):
+    def __init__(self, limit, update, business_id=None):
         self.limit = limit
         self.update = update
+        self.business_id = business_id
         self.session_id = ""
+        self.finished = False
         self.answer = None
 
     def accept(self, line):
@@ -46,11 +51,20 @@ class StreamResult:
             return
         if envelope.get("ok") is False:
             raise cli_error(envelope)
-        data = envelope.get("data", {})
+        data = envelope.get("data", envelope)
         if not isinstance(data, dict):
             return
         session_id = data.get("remote_session_id")
-        if isinstance(session_id, str):
+        if self.business_id is not None and data.get("type") == "session.bound":
+            if self.session_id or data.get("business_id") != self.business_id:
+                raise RunnerError("REMOTE_ROUTE_MISMATCH")
+            try:
+                messages_command(session_id, 0)
+            except ValueError:
+                raise RunnerError("UPSTREAM_SCHEMA_MISMATCH") from None
+            self.session_id = session_id
+            self.update(session_id)
+        elif self.business_id is None and isinstance(session_id, str):
             try:
                 self.session_id = str(uuid.UUID(session_id))
             except ValueError:
@@ -58,6 +72,9 @@ class StreamResult:
             else:
                 self.update(self.session_id)
         if data.get("type") == "stream.done":
+            if self.business_id is not None:
+                self.finished = True
+                return
             answer = data.get("final_text")
             if not isinstance(answer, str):
                 raise RunnerError("UPSTREAM_SCHEMA_MISMATCH")
@@ -73,12 +90,53 @@ class StreamResult:
             detail = event.get("data", event)
             if not isinstance(detail, dict):
                 return
+            if event.get("type") in {"error", "abort"}:
+                raise RunnerError("REMOTE_FAILED")
+            if event.get("type") == "finish" and self.business_id is not None:
+                if detail.get("finishReason") in {"error", "length"}:
+                    raise RunnerError("REMOTE_INCOMPLETE")
+                self.finished = True
             if (event.get("type") == "tool-input-available" and
                     detail.get("toolName", event.get("toolName")) == "AskUserQuestion"):
                 question = {k: detail[k] for k in ("toolCallId", "requestId", "input") if k in detail}
                 # A question is returned for the user to answer, never chosen locally.
                 if len(json.dumps(question).encode()) <= self.limit // 2:
                     raise PendingQuestion(question)
+
+    def result(self):
+        if self.business_id is not None:
+            if not self.session_id or not self.finished:
+                raise RunnerError("REMOTE_INCOMPLETE")
+            return self.session_id
+        if self.answer is None:
+            raise RunnerError("REMOTE_INTERRUPTED", "结果尚未确认完成，请恢复原任务，不要重新发起分析。")
+        return self.answer
+
+
+async def read_business_answer(runner, worker, workspace, session_id, question, submitted_at):
+    async def page(offset):
+        command = messages_command(session_id, offset)
+        return await runner.invoke(worker, workspace, command, None, timeout=BUSINESS_READBACK_TIMEOUT)
+
+    try:
+        result = await page(0)
+        total = result["raw_total"]
+        if type(total) is not int or not 2 <= total <= MAX_OFFSET + MESSAGE_PAGE_SIZE:
+            raise ValueError("Invalid transcript length")
+        offset = max(0, total - MESSAGE_PAGE_SIZE)
+        if offset:
+            result = await page(offset)
+        if result.get("raw_total") != total or result.get("next_offset") is not None:
+            raise ValueError("Transcript changed during readback")
+        question_row, answer_row = messages(result, session_id, offset)["messages"][-2:]
+        if (question_row["role"] != "user" or answer_row["role"] != "assistant"
+                or question_row["content"].strip() != question.strip()
+                or not submitted_at <= timestamp(question_row["created_at"]).timestamp()
+                <= timestamp(answer_row["created_at"]).timestamp()):
+            raise ValueError("The answer is not from the submitted turn")
+    except (KeyError, TypeError, ValueError, OverflowError, RunnerError):
+        raise RunnerError("REMOTE_READBACK_UNAVAILABLE") from None
+    return answer_row["content"]
 
 
 def cli_error(envelope):
@@ -148,10 +206,7 @@ async def run_stream(runner, worker, workspace, command, collector):
                     except (UnicodeError, ValueError, RecursionError):
                         raise RunnerError("CLI_FAILED") from None
                     raise cli_error(envelope) if isinstance(envelope, dict) else RunnerError("CLI_FAILED")
-                if collector.answer is None:
-                    # A normal process exit is insufficient evidence of stream completion.
-                    raise RunnerError("REMOTE_INTERRUPTED", "结果尚未确认完成，请恢复原任务，不要重新发起分析。")
-                return collector.answer
+                return collector.result()
             except BaseException:
                 await runner._kill_and_drain(process, tasks)
                 raise
@@ -212,7 +267,7 @@ class RemoteTasks:
             result["message"] = "远端任务已取消。"
         return result
 
-    def submit(self, actor, binding, worker, workspace, tool, command):
+    def submit(self, actor, binding, worker, workspace, tool, command, selection=None):
         fingerprint = hashlib.sha256(json.dumps(command).encode()).hexdigest()
         with self.store._transaction() as connection:
             row = connection.execute("SELECT * FROM remote_tasks WHERE sub=? AND workspace=? AND session=? "
@@ -227,6 +282,11 @@ class RemoteTasks:
                                      "ORDER BY created_at DESC LIMIT 1", self.scope(actor)).fetchone()
             if row:
                 row = dict(row)
+                if selection and (row["state"] != "interrupted" or time.time() - row["created_at"] < REMOTE_TIMEOUT):
+                    raise ServiceError("REMOTE_BUSY", "先检查当前会话中的原 Zloop 任务，工作台没有发送这条问题。", 409)
+                if selection:
+                    row = None
+            if row:
                 if tool != "zloop_chat_resume" or row["state"] == "running":
                     return self.view(row)
                 task_id = row["id"]
@@ -241,22 +301,30 @@ class RemoteTasks:
                                    (task_id, *self.scope(actor), actor.tool_call_id, fingerprint, now, now))
         # Always use incremental machine output; do not replay from sequence zero.
         command = tuple(arg for arg in command if not arg.startswith(("--format=", "--start-seq="))) + ("--format=jsonl",)
-        task = asyncio.create_task(self.execute(task_id, actor, binding, worker, workspace, command))
+        task = asyncio.create_task(self.execute(task_id, actor, binding, worker, workspace, command, selection))
         self.tasks[task_id] = task
         self.service._running.setdefault(actor.sub, set()).add(task)
         return self.view(self.record(actor, task_id))
 
-    async def execute(self, task_id, actor, binding, worker, workspace, command):
-        collector = StreamResult(max(1024, self.service.config.max_output_bytes - 4096),
-                                 lambda session: self.change(task_id, remote_session=session))
+    async def execute(self, task_id, actor, binding, worker, workspace, command, selection=None):
+        limit = max(1024, self.service.config.max_output_bytes - 4096)
+        business_id = selection[0] if selection else None
+        collector = StreamResult(limit, lambda session: self.change(task_id, remote_session=session), business_id)
         try:
             self.service._assert_current(actor, binding)
             age = time.time() - self.record(actor, task_id)["created_at"]
             async with asyncio.timeout(max(1, REMOTE_TIMEOUT - age)):
+                submitted_at = time.time()
                 answer = await self.service.business.invoke_remote(worker, workspace, command, collector)
+                if selection:
+                    self.service._assert_current(actor, binding)
+                    answer = await read_business_answer(self.service.business, worker, workspace, answer,
+                                                        selection[1], submitted_at)
             self.service._assert_current(actor, binding)
-            self.change(task_id, state="completed", result=json.dumps(
-                {"final_answer": self.service.sanitize_result(answer)}, ensure_ascii=False))
+            result = json.dumps({"final_answer": self.service.sanitize_result(answer)}, ensure_ascii=False)
+            if len(result.encode("utf-8")) > limit:
+                raise RunnerError("UPSTREAM_OUTPUT_TOO_LARGE")
+            self.change(task_id, state="completed", result=result)
         except PendingQuestion as question:
             self.change(task_id, state="waiting_input", result=json.dumps(
                 {"pending_question": self.service.sanitize_result(question.question)}))
@@ -273,7 +341,7 @@ class RemoteTasks:
             self.service._running.get(actor.sub, set()).discard(asyncio.current_task())
 
     def recover(self, actor, binding, row):
-        if (row["state"] != "interrupted" or row["recoveries"] >= 2 or
+        if (row["state"] != "interrupted" or row["call_id"].startswith(BUSINESS_CHAT_CALL_PREFIX) or row["recoveries"] >= 2 or
                 time.time() - row["created_at"] >= REMOTE_TIMEOUT):
             return self.view(row)
         worker = self.service._worker_path(binding["worker_ref"])
