@@ -539,6 +539,7 @@ func (t *spanTracker) failSpan(
 		ErrorCode:    strings.TrimSpace(errorCode),
 		ErrorMessage: errorMessage,
 		ErrorDetail:  detail,
+		Metadata:     spanRetryMetadata(ctx, willRetry, errorDetail),
 		StartedAt:    &span.StartedAt,
 		FinishedAt:   &now,
 		DurationMs:   dur,
@@ -575,6 +576,16 @@ func (t *spanTracker) failSpan(
 		}
 	}
 	t.touchKnowledgeHeartbeat(ctx, span.KnowledgeID, span.Kind)
+}
+
+func spanRetryMetadata(ctx context.Context, willRetry bool, cause error) types.JSONMap {
+	retried, limit, ok := types.TaskRetryMetadataFromContext(ctx)
+	if !ok {
+		retried, _ = asynq.GetRetryCount(ctx)
+		limit, _ = asynq.GetMaxRetry(ctx)
+	}
+	auto := willRetry && !isPermanentVLMFailure(cause) && retried < limit
+	return types.JSONMap{"retried": retried, "max_retry": limit, "auto_retry": auto}
 }
 
 func (t *spanTracker) SkipSpan(ctx context.Context, span *Span, reason string) {

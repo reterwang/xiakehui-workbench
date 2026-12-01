@@ -693,6 +693,7 @@ func (s *DataSourceService) ProcessSync(ctx context.Context, task *asynq.Task) e
 	ctx = withKBActivityTask(ctx, taskID, payload.Trigger)
 
 	logger.Infof(ctx, "processing data source sync: ds=%s syncLog=%s", payload.DataSourceID, payload.SyncLogID)
+	ctx = context.WithValue(ctx, processingSyncBatchKey{}, payload.SyncLogID)
 
 	// Get data source
 	ds, err := s.GetDataSource(ctx, payload.DataSourceID)
@@ -1574,6 +1575,9 @@ func (s *DataSourceService) ingestItem(ctx context.Context, ds *types.DataSource
 		"external_id":        item.ExternalID,
 		"source_resource_id": item.SourceResourceID,
 		"datasource_id":      ds.ID,
+	}
+	if batch, ok := ctx.Value(processingSyncBatchKey{}).(string); ok && batch != "" {
+		metadata["sync_log_id"] = batch
 	}
 	// The source system's own last-modified time, when the connector supplied
 	// one. The knowledge row's UpdatedAt moves on every re-parse, so this is
