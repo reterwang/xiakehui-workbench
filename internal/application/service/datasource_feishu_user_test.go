@@ -102,6 +102,51 @@ type testFeishuWikiTokens struct {
 	app      userauth.App
 }
 
+type sharedFeishuWikiTokens struct {
+	testFeishuWikiTokens
+	configured bool
+}
+
+func (tokens *sharedFeishuWikiTokens) DefaultApp() (userauth.App, bool) {
+	return userauth.App{ID: "cli_shared", Secret: "server-only-secret"}, tokens.configured
+}
+
+func TestFeishuWikiSharedAppKeepsCredentialsServerSideAndPreservesLegacy(t *testing.T) {
+	tokens := &sharedFeishuWikiTokens{configured: true}
+	s := &DataSourceService{feishuWikiOAuth: tokens}
+	app, err := s.feishuWikiApp(nil)
+	require.NoError(t, err)
+	require.Equal(t, "cli_shared", app.ID)
+	legacy := map[string]interface{}{"app_id": "cli_legacy", "app_secret": "legacy-secret"}
+	app, err = s.feishuWikiApp(legacy)
+	require.NoError(t, err)
+	require.Equal(t, "cli_legacy", app.ID)
+	ctx := context.WithValue(t.Context(), types.TenantIDContextKey, uint64(7))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, "alice")
+	ctx = types.WithPrincipalAuthSource(ctx, types.AuthSourceWeb)
+	cfg := &types.DataSourceConfig{
+		Type: types.ConnectorTypeFeishu, ResourceIDs: []string{"space:parent"},
+		Settings: map[string]interface{}{feishuWikiParentURL: "https://team.feishu.cn/wiki/parent"},
+	}
+	ds := &types.DataSource{TenantID: 7, Type: types.ConnectorTypeFeishu}
+	require.NoError(t, s.prepareFeishuUserSource(ctx, ds, nil, cfg, nil))
+	saved, err := ds.ParseConfig()
+	require.NoError(t, err)
+	require.Empty(t, saved.Credentials)
+	require.Equal(t, "alice", ds.FeishuUserID)
+	provider := core.UserTokenProviderFromContext(s.dataSourceContext(ctx, ds, saved))
+	_, _, err = provider(ctx, "")
+	require.NoError(t, err)
+	require.Equal(t, "alice", tokens.userID)
+	require.Equal(t, "cli_shared", tokens.app.ID)
+	tokens.configured = false
+	_, err = s.feishuWikiApp(nil)
+	require.ErrorIs(t, err, datasource.ErrFeishuOAuthUnavailable)
+	app, err = s.feishuWikiApp(legacy)
+	require.NoError(t, err)
+	require.Equal(t, "cli_legacy", app.ID)
+}
+
 func (tokens *testFeishuWikiTokens) AccessToken(
 	_ context.Context, tenantID uint64, userID string, app userauth.App, _ string,
 ) (string, time.Time, error) {

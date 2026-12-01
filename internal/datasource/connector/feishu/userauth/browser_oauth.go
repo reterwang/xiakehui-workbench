@@ -40,6 +40,7 @@ type browserOAuthConfig struct {
 // NewConfiguredService enables platform browser consent when its callback is configured.
 func NewConfiguredService(db *gorm.DB, cfg *config.Config) *Service {
 	service := NewService(db)
+	service.configureSharedApp()
 	if cfg == nil || cfg.FeishuAuth == nil {
 		return service
 	}

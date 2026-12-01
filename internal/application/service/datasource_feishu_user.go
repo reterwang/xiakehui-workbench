@@ -22,6 +22,12 @@ type feishuWikiUserTokens interface {
 
 func (s *DataSourceService) feishuWikiApp(credentials map[string]interface{}) (userauth.App, error) {
 	if len(credentials) == 0 {
+		if provider, ok := s.feishuWikiOAuth.(interface{ DefaultApp() (userauth.App, bool) }); ok {
+			if app, configured := provider.DefaultApp(); configured {
+				return app, nil
+			}
+			return userauth.App{}, datasource.ErrFeishuOAuthUnavailable
+		}
 		if provider, ok := s.feishuWikiOAuth.(interface{ PlatformApp() (userauth.App, bool) }); ok {
 			if app, ok := provider.PlatformApp(); ok {
 				return app, nil

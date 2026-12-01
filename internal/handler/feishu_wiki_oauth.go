@@ -81,8 +81,8 @@ func (h *FeishuWikiOAuthHandler) app(c *gin.Context, tenantID uint64, userID str
 		}
 	}
 	if len(req.Credentials) == 0 {
-		app, _ := h.oauth.PlatformApp()
-		return app, true, true
+		app, _ := h.oauth.DefaultApp()
+		return app, app.UsesBrowserConsent(), true
 	}
 	app, err := userauth.AppFromCredentials(req.Credentials)
 	if err != nil {
@@ -132,7 +132,7 @@ func (h *FeishuWikiOAuthHandler) Status(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if browser && app.ID == "" {
+	if app.ID == "" {
 		c.JSON(http.StatusOK, userauth.Status{})
 		return
 	}

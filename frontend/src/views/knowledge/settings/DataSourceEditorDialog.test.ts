@@ -546,16 +546,28 @@ test('new Feishu Wiki uses personal export while Feishu Drive keeps its blocks d
 })
 
 const wikiParentURL = 'https://example.feishu.cn/wiki/parent-node'
-const wikiAppCredentials = { app_id: 'cli_fixture', app_secret: 'fixture-secret' }
-const wikiUserAuthorization = { knowledge_base_id: 'kb-one', credentials: wikiAppCredentials }
+const wikiUserAuthorization = { knowledge_base_id: 'kb-one' }
 
 async function newWikiSource(wikiParentCheck?: (url: string) => Promise<unknown>) {
   const dialog = await fixture({ create: true, wikiParentCheck })
   dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'feishu'))
-  dialog.vm.form.config.credentials = { ...wikiAppCredentials }
   await dialog.runTimer()
   return dialog
 }
+
+test('shared Feishu app has no editable credentials and remains blocked until server configuration is ready', async () => {
+  const dialog = await fixture({create:true,configured:false,wikiStatus:{enabled:false,authorized:false}})
+  try {
+    dialog.vm.selectType(dialog.vm.connectorDefs.find((definition:any) => definition.type === 'feishu'))
+    await dialog.runTimer()
+    assert.deepEqual(Array.from(dialog.vm.displayedCredentialFields), [])
+    await dialog.vm.authorizeFeishuWikiUser()
+    assert.equal(dialog.vm.feishuWikiAuthError, 'feishuWikiUser.appRequired')
+    assert.equal(dialog.authorizationCalls.some(call => call.method === 'start'), false)
+    assert.equal(dialog.calls.some(call => call.method === 'putDataSourceCredentials'), false)
+    assert.equal(dialog.authorizationCalls[0].args[0].credentials, undefined)
+  } finally { dialog.close() }
+})
 
 test('Feishu does not validate a parent link until the user authorizes an account', async () => {
   const dialog = await newWikiSource()
@@ -633,7 +645,7 @@ test('Feishu validates without a draft or resource picker and saves only the par
     assert.deepEqual(saved.config.resource_ids, ['12345:parent-node'])
     assert.equal(saved.config.settings.wiki_parent_url, wikiParentURL)
     assert.equal(saved.config.settings.wiki_auth_mode, undefined)
-    assert.deepEqual(saved.config.credentials, wikiAppCredentials)
+    assert.deepEqual(saved.config.credentials, {})
   } finally { dialog.close() }
 })
 
@@ -686,7 +698,7 @@ test('existing Feishu sources cannot save legacy scope without authorization and
   } finally { dialog.close() }
 })
 
-test('Feishu renders an in-drawer challenge and ignores a poll after the app changes', async () => {
+test('Feishu uses the shared device app without credentials and ignores a poll after connector changes', async () => {
   let finishPoll!: (result: { state: string; account_name?: string }) => void
   const dialog = await fixture({ create: true, wikiStatus: { enabled: true, authorized: false },
     wikiPoll: () => new Promise(resolve => { finishPoll = resolve }),
@@ -695,8 +707,8 @@ test('Feishu renders an in-drawer challenge and ignores a poll after the app cha
     dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'feishu'))
     await dialog.vm.authorizeFeishuWikiUser()
     assert.equal(dialog.vm.feishuWikiAuthError, 'feishuWikiUser.appRequired')
-    dialog.vm.form.config.credentials = { ...wikiAppCredentials }
     await dialog.runTimer()
+    assert.equal(dialog.vm.displayedCredentialFields.length, 0)
     await dialog.vm.authorizeFeishuWikiUser()
     assert.equal(dialog.vm.feishuWikiChallenge.verification_url, 'https://accounts.feishu.cn/device')
     const polling = dialog.runTimer()
@@ -704,7 +716,7 @@ test('Feishu renders an in-drawer challenge and ignores a poll after the app cha
     assert.deepEqual(dialog.authorizationCalls.slice(1), [
       { method: 'start', args: [wikiUserAuthorization] }, { method: 'poll', args: ['device-attempt'] },
     ])
-    dialog.vm.form.config.credentials.app_secret = 'another-secret'
+    dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'gitlab'))
     await nextTick()
     finishPoll({ state: 'authorized', account_name: 'previous account' })
     await polling
@@ -786,7 +798,6 @@ test('an overlapping Feishu scope cannot be saved until the extra link is remove
   })
   try {
     dialog.vm.selectType(dialog.vm.connectorDefs.find((def: any) => def.type === 'feishu'))
-    dialog.vm.form.config.credentials = { ...wikiAppCredentials }
     await dialog.runTimer()
     dialog.vm.wikiParentLink = wikiParentURL
     dialog.vm.additionalWikiParentLinks.push('https://team.feishu.cn/wiki/nested')
