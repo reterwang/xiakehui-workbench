@@ -403,6 +403,15 @@ func derive(parent *types.Knowledge, all []types.Knowledge, resources map[string
 	links := map[string]types.DocumentAsset{}
 	issues := []Issue{}
 	pm := parent.GetMetadata()
+	metadata := make(map[string]map[string]string, len(all))
+	available := map[string]bool{}
+	for i := range all {
+		m := all[i].GetMetadata()
+		metadata[all[i].ID] = m
+		if m["datasource_id"] == pm["datasource_id"] && m["parent_doc_id"] == pm["external_id"] {
+			available[m["external_id"]] = true
+		}
+	}
 	var declared []string
 	_ = json.Unmarshal([]byte(pm["attachment_ids"]), &declared)
 	declaredSet := map[string]bool{}
@@ -410,19 +419,11 @@ func derive(parent *types.Knowledge, all []types.Knowledge, resources map[string
 		declaredSet[id] = true
 	}
 	for _, externalID := range declared {
-		found := false
-		for i := range all {
-			cm := all[i].GetMetadata()
-			if cm["datasource_id"] == pm["datasource_id"] && cm["parent_doc_id"] == pm["external_id"] &&
-				cm["external_id"] == externalID {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !available[externalID] {
 			issues = append(issues, Issue{parent.ID, externalID, "source_attachment_missing"})
 		}
 	}
+
 	add := func(r types.StoredResource, child *types.Knowledge, basis, ref string) {
 		link, exists := links[r.ID]
 		if !exists {
@@ -468,11 +469,12 @@ func derive(parent *types.Knowledge, all []types.Knowledge, resources map[string
 		add(r, nil, "embedded", types.BuildResourcePath(r.Handle))
 	}
 	refs := contentrefs.References(body)
+	singleMain := singlePrimary(parent, all)
 	counts := map[string]int{}
 	for _, ref := range refs {
 		for i := range all {
 			c := &all[i]
-			if c.ID != parent.ID && exactReference(parent, c, ref) {
+			if c.ID != parent.ID && exactReference(parent, c, pm, metadata[c.ID], ref) {
 				counts[ref]++
 			}
 		}
@@ -482,17 +484,17 @@ func derive(parent *types.Knowledge, all []types.Knowledge, resources map[string
 		if child.ID == parent.ID {
 			continue
 		}
-		cm := child.GetMetadata()
+		cm := metadata[child.ID]
 		sourcePair := pm["datasource_id"] != "" && pm["datasource_id"] == cm["datasource_id"] &&
 			pm["external_id"] != "" &&
-			cm["parent_doc_id"] == pm["external_id"] && declaredSet[cm["external_id"]] && IsChild(child)
+			cm["parent_doc_id"] == pm["external_id"] && declaredSet[cm["external_id"]] && cm["attachment"] == "true"
 		resourceFolder := path.Join(parent.FolderPath, "图片和附件")
 		insideResources := child.FolderPath == resourceFolder || strings.HasPrefix(child.FolderPath, resourceFolder+"/")
 		packagePair := clean && pm["datasource_id"] == "" && cm["datasource_id"] == "" &&
-			pm["upload_batch_id"] == cm["upload_batch_id"] && insideResources && singlePrimary(parent, all)
+			pm["upload_batch_id"] == cm["upload_batch_id"] && insideResources && singleMain
 		childResources := resources[child.ID+":source_file"]
 		for _, ref := range refs {
-			if exactReference(parent, child, ref) {
+			if exactReference(parent, child, pm, cm, ref) {
 				if counts[ref] > 1 {
 					issues = append(issues, Issue{parent.ID, ref, "reference_ambiguous"})
 					continue
@@ -562,12 +564,11 @@ func singlePrimary(parent *types.Knowledge, all []types.Knowledge) bool {
 
 func isBareToken(ref string) bool { return len(ref) >= 15 && !strings.ContainsAny(ref, "/.:?# \\()%") }
 
-func exactReference(parent, child *types.Knowledge, ref string) bool {
+func exactReference(parent, child *types.Knowledge, pm, cm map[string]string, ref string) bool {
 	if strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "resource:") {
 		return false
 	}
-	cm := child.GetMetadata()
-	if parent.GetMetadata()["datasource_id"] != "" && parent.GetMetadata()["datasource_id"] == cm["datasource_id"] {
+	if pm["datasource_id"] != "" && pm["datasource_id"] == cm["datasource_id"] {
 		parts := strings.Split(cm["external_id"], "#")
 		if len(parts) == 3 && (ref == parts[2] || ref == "https://feishu.cn/file/"+parts[2]) {
 			return true
@@ -586,8 +587,7 @@ func exactReference(parent, child *types.Knowledge, ref string) bool {
 		return false
 	}
 	return resolved == path.Join(child.FolderPath,
-		child.FileName) && parent.GetMetadata()["datasource_id"] == "" && cm["datasource_id"] == "" &&
-		parent.GetMetadata()["upload_batch_id"] == cm["upload_batch_id"]
+		child.FileName) && pm["datasource_id"] == "" && cm["datasource_id"] == "" && pm["upload_batch_id"] == cm["upload_batch_id"]
 }
 
 // Apply rechecks the preview and atomically replaces derived links. It never

@@ -3,6 +3,7 @@ package documentassets
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -66,6 +67,35 @@ func fixture(t *testing.T) (*Service, context.Context, *types.Knowledge, *types.
 			TenantID:   1, OwnerType: "knowledge", OwnerID: "child", Relation: "source_file",
 		}).Error)
 	return NewService(db, nil, nil, nil), context.Background(), p, c
+}
+
+func BenchmarkDeriveLargeSourceDirectory(b *testing.B) {
+	parent := types.Knowledge{ID: "main", TenantID: 1, KnowledgeBaseID: "kb", FileType: "md"}
+	declared := []string{}
+	all := []types.Knowledge{parent}
+	resources := map[string][]types.StoredResource{}
+	body := ""
+	for i := 0; i < 2000; i++ {
+		token := fmt.Sprintf("imageToken%015d", i)
+		external := "main#image#" + token
+		child := types.Knowledge{ID: fmt.Sprint(i), TenantID: 1, KnowledgeBaseID: "kb", FileType: "png"}
+		setMeta(&child, map[string]string{"datasource_id": "source", "parent_doc_id": "main", "external_id": external, "attachment": "true"})
+		all = append(all, child)
+		if i < 40 {
+			declared = append(declared, external)
+			body += "![](" + token + ")\n"
+			resources[child.ID+":source_file"] = []types.StoredResource{{ID: child.ID, MimeType: "image/png"}}
+		}
+	}
+	list, _ := json.Marshal(declared)
+	setMeta(&parent, map[string]string{"datasource_id": "source", "external_id": "main", "attachment_ids": string(list)})
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		links, _ := derive(&parent, all, resources, body, false)
+		if len(links) != 40 {
+			b.Fatalf("expected40 links, got %d", len(links))
+		}
+	}
 }
 
 func setMeta(k *types.Knowledge, m map[string]string) { k.Metadata, _ = json.Marshal(m) }
