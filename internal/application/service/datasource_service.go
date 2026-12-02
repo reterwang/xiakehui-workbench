@@ -16,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/datasource"
 	"github.com/Tencent/WeKnora/internal/datasource/connector/feishu/userauth"
+	"github.com/Tencent/WeKnora/internal/documentassets"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -26,6 +27,7 @@ import (
 
 // DataSourceService implements the DataSourceService interface
 type DataSourceService struct {
+	assets            *documentassets.Service
 	dsRepo            interfaces.DataSourceRepository
 	syncLogRepo       interfaces.SyncLogRepository
 	knowledgeService  interfaces.KnowledgeService
@@ -52,8 +54,10 @@ func NewDataSourceService(
 	tagService interfaces.KnowledgeTagService,
 	audit interfaces.AuditLogService,
 	feishuWikiOAuth *userauth.Service,
+	assets *documentassets.Service,
 ) interfaces.DataSourceService {
 	return &DataSourceService{
+		assets:            assets,
 		dsRepo:            dsRepo,
 		syncLogRepo:       syncLogRepo,
 		knowledgeService:  knowledgeService,
@@ -1063,6 +1067,16 @@ func (s *DataSourceService) applyFetchedItem(
 	}
 
 	isUpdate, err := s.ingestItem(ctx, ds, item, tagIDs)
+	if err == nil && s.assets != nil && item.Metadata["attachment"] != "true" {
+		k,
+			lookupErr := s.knowledgeService.GetRepository().FindByDataSourceExternalID(ctx,
+			ds.TenantID, ds.KnowledgeBaseID, ds.ID, item.ExternalID)
+		if lookupErr == nil && k != nil {
+			if linkErr := s.assets.Refresh(ctx, k); linkErr != nil {
+				logger.Warnf(ctx, "Document asset reconciliation deferred: %v", linkErr)
+			}
+		}
+	}
 	if err != nil {
 		var dupErr *types.DuplicateKnowledgeError
 		switch {
@@ -1465,7 +1479,9 @@ func allFetchedItemsFailedError(result *types.SyncResult, nonBlockingFailures in
 }
 
 // ValidateCredentials tests connectivity using raw credentials without persisting anything.
-func (s *DataSourceService) ValidateCredentials(ctx context.Context, connectorType string, credentials map[string]interface{}) error {
+func (s *DataSourceService) ValidateCredentials(ctx context.Context,
+	connectorType string, credentials map[string]interface{},
+) error {
 	connector, err := s.connectorRegistry.Get(connectorType)
 	if err != nil {
 		return err

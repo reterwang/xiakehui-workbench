@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/documentassets"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/filetransport"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -30,6 +31,7 @@ import (
 
 // KnowledgeHandler processes HTTP requests related to knowledge resources
 type KnowledgeHandler struct {
+	assets            *documentassets.Service
 	cfg               *config.Config
 	kgService         interfaces.KnowledgeService
 	kbService         interfaces.KnowledgeBaseService
@@ -97,12 +99,14 @@ func NewKnowledgeHandler(
 	asynqClient interfaces.TaskEnqueuer,
 	spanRepo repository.KnowledgeSpanRepository,
 	housekeeping *service.HousekeepingService,
+	assets *documentassets.Service,
 ) *KnowledgeHandler {
 	var backlog backlogProbe
 	if housekeeping != nil {
 		backlog = housekeeping
 	}
 	return &KnowledgeHandler{
+		assets:            assets,
 		backlog:           backlog,
 		cfg:               cfg,
 		kgService:         kgService,
@@ -383,6 +387,15 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 		logger.Infof(ctx, "Received file metadata: %s", secutils.SanitizeForLog(fmt.Sprintf("%v", metadata)))
 	}
 
+	for _, reserved := range []string{
+		"datasource_id",
+		"external_id",
+		"source_resource_id",
+		"parent_doc_id", "parent_node_token", "attachment_ids", "attachment", "source_updated_at",
+		"source_created_at",
+	} {
+		delete(metadata, reserved)
+	}
 	enableMultimodelForm := c.PostForm("enable_multimodel")
 	var enableMultimodel *bool
 	if enableMultimodelForm != "" {
@@ -2988,7 +3001,9 @@ func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
 			})
 			return
 		}
-		knowledges, hasMore, total, err := h.kgService.SearchKnowledgeForScopes(ctx, scopes, keyword, offset, limit, fileTypes)
+		knowledges,
+			hasMore, total, err := h.kgService.SearchKnowledgeForScopes(ctx, scopes, keyword,
+			offset, limit, fileTypes)
 		if err != nil {
 			logger.ErrorWithFields(ctx, err, nil)
 			c.Error(errors.NewInternalServerError("Failed to search knowledge").WithDetails(err.Error()))

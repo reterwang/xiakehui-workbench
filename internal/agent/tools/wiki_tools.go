@@ -696,6 +696,7 @@ func (t *wikiReadPageTool) Execute(ctx context.Context, args json.RawMessage) (*
 			if kbs := filteredOut[slug]; len(kbs) > 0 {
 				errs = append(errs, fmt.Sprintf(
 					"Wiki page '%s' exists in %v but none of its source documents are within the scope pinned by the user",
+
 					slug, kbs,
 				))
 			} else if !lookupFailed[slug] {
@@ -716,6 +717,20 @@ func (t *wikiReadPageTool) Execute(ctx context.Context, args json.RawMessage) (*
 	}
 
 	finalOutput, truncatedSlugs, omittedSlugs := renderWikiPagesWithinBudget(pending, OutputBudget(ctx))
+	assetSources := map[string][]string{}
+	for _, p := range pending {
+		omitted := false
+		for _, slug := range omittedSlugs {
+			if p.page.Slug == slug {
+				omitted = true
+			}
+		}
+		if !omitted {
+			assetSources[p.kbID] = append(assetSources[p.kbID],
+				p.page.SourceKnowledgeIDs()...)
+		}
+	}
+
 	if len(omittedSlugs) > 0 {
 		finalOutput += fmt.Sprintf(
 			"\n\n<omitted_pages reason=\"output budget exceeded\">\n%s\n</omitted_pages>"+
@@ -745,6 +760,7 @@ func (t *wikiReadPageTool) Execute(ctx context.Context, args json.RawMessage) (*
 			"ambiguous_slugs": ambiguous,
 			"truncated_slugs": truncatedSlugs,
 			"omitted_slugs":   omittedSlugs,
+			"asset_sources":   assetSources,
 		},
 	}, nil
 }
@@ -876,6 +892,7 @@ func (t *wikiSearchTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 	var allOutputs []string
 	var searchErrors []string
 	successfulSearchCalls := 0
+	assetSources := map[string][]string{}
 	// Per-slug list of KB IDs that produced a match. Multiple KBs may share a
 	// slug when the agent has several wiki KBs in scope, so we keep the full list.
 	foundKBs := make(map[string][]string)
@@ -977,6 +994,8 @@ func (t *wikiSearchTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 				snippetTag = fmt.Sprintf("\n<match_snippet>%s</match_snippet>", snippet)
 			}
 
+			assetSources[h.kbID] = append(assetSources[h.kbID], p.SourceKnowledgeIDs()...)
+
 			aliasesTag := ""
 			if len(p.Aliases) > 0 {
 				aliasesTag = fmt.Sprintf("\n<aliases>%s</aliases>", strings.Join(p.Aliases, ", "))
@@ -988,6 +1007,7 @@ func (t *wikiSearchTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 			}
 			fmt.Fprintf(&sb,
 				"<page>\n<knowledge_base_id>%s</knowledge_base_id>\n<link>[[%s|%s]]</link>\n<type>%s</type>%s\n<summary>%s</summary>%s\n</page>\n",
+
 				h.kbID, p.Slug, p.Title, p.PageType, aliasesTag, summary, snippetTag,
 			)
 		}
@@ -1006,7 +1026,8 @@ func (t *wikiSearchTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 		Success: true,
 		Output:  output,
 		Data: map[string]interface{}{
-			"found_kbs": foundKBs,
+			"found_kbs":     foundKBs,
+			"asset_sources": assetSources,
 		},
 	}, nil
 }

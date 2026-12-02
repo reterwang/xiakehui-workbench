@@ -63,6 +63,11 @@
                 </div>
               </div>
 
+              <div v-if="mode === 'file' && assetPackagePlan.resources" class="sidebar-header">
+                <t-checkbox v-model="assetCleanStructure">{{ assetText('按已清洗目录建立文档归属', 'Use the confirmed document-folder structure') }}</t-checkbox>
+                <p>{{ assetText('一篇主文档与“图片和附件”组成一份资料。识别到', 'One main file and 图片和附件 form a document package. Found') }} {{ assetPackagePlan.packages }} {{ assetText('份资料，', 'packages,') }} {{ assetPackagePlan.resources }} {{ assetText('个资源。', 'resources.') }}</p>
+                <p v-if="assetPackagePlan.ambiguous">{{ assetPackagePlan.ambiguous }} {{ assetText('个目录主文档不明确，导入后需确认归属。', 'folders need a main document assignment after import.') }}</p>
+              </div>
               <div class="files-list-wrap">
                 <div v-if="mode === 'manual' && manualPreview" class="manual-source-panel">
                   <p class="manual-source-title" :title="manualPreview.title">{{ manualPreview.title }}</p>
@@ -667,6 +672,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { previewDocumentPackages } from '../utils/documentAssetPlan'
 import { MessagePlugin } from 'tdesign-vue-next'
 import ModelSelector from '@/components/ModelSelector.vue'
 import KBParserSettings from '../settings/KBParserSettings.vue'
@@ -795,7 +801,11 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+const assetCleanStructure = ref(false)
+const assetPackagePlan = computed(() => previewDocumentPackages(localFiles.value))
+const assetText = (cn: string, en: string) => String(locale.value).startsWith('zh') ? cn : en
+watch(() => props.visible, () => { assetCleanStructure.value = false })
 
 // The attribute panel and the OCR conditions are rendered from the registry in
 // the operator's language: the registry supplies the wording, the i18n overlay
@@ -1672,6 +1682,7 @@ const handleConfirm = () => {
       files: [...localFiles.value],
       urls: [...localUrls.value],
       targetFolder: localTargetFolder.value,
+      cleanStructure: assetCleanStructure.value,
     })
   }
   emit('update:visible', false)

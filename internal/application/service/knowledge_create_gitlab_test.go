@@ -70,10 +70,17 @@ func TestCreateKnowledgeFromFileGitLabPreservesSourcePaths(t *testing.T) {
 	require.ErrorAs(t, err, &dupErr)
 	require.Equal(t, nested.ID, duplicate.ID, "a retry must match this path's own knowledge")
 
-	for _, channel := range []string{"", types.ConnectorTypeFeishu} {
+	for _, channel := range []string{""} {
 		_, err := create(channel, "ds-3", "another/README.md")
 		require.ErrorAs(t, err, &dupErr, "other import channels retain content deduplication")
 	}
+	feishuFirst, err := create(types.ConnectorTypeFeishu, "ds-feishu", "main-a/README.md")
+	require.NoError(t, err)
+	feishuSecond, err := create(types.ConnectorTypeFeishu, "ds-feishu", "main-b/README.md")
+	require.NoError(t, err, "Feishu copies retain their parent/source identities")
+	require.NotEqual(t, feishuFirst.ID, feishuSecond.ID)
+	_, err = create(types.ConnectorTypeFeishu, "ds-feishu", "main-b/README.md")
+	require.ErrorAs(t, err, &dupErr, "Feishu retry remains scoped to the same source")
 	_, err = create(types.ConnectorTypeGitLab, "", "missing-identity/README.md")
 	require.ErrorAs(t, err, &dupErr, "incomplete source identity retains content deduplication")
 }

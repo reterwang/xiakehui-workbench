@@ -1,4 +1,5 @@
 export default {
+  documentAssets: { manage: '文档关联', formatLabel: '知识返回方式', legacy: '兼容现有接入', documentFormat: '按文档返回图片和附件', formatHint: '切换后以主文档组织知识，图片与附件单独列出。请先确认客户端支持新的返回结构。' },
   processingTasks: {
     caption:'图片描述',
     retryCount: '已重试 {current} 次，上限 {max} 次', autoRetry:'等待自动重试', manualRetry:'自动重试已结束',

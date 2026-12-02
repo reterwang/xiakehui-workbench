@@ -89,6 +89,16 @@ MCP 管理页支持按服务名称和卡片显示的用途说明搜索。搜索�
 
 工具实现直接复用 Agent 的原生工具（`internal/agent/tools/`），鉴权复用 API Key 的作用域模型：端点被换算成一把仅含 retrieve / chat / ingest 等能力、限定知识库范围的作用域，所以后端各服务对它的检查与对受限 API Key 完全一致。实现细节见下方内置 MCP Server 参考。
 
+## 按文档返回图片和附件
+
+编辑 MCP 端点时，可将“知识返回方式”设为“按文档返回图片和附件”。旧端点默认沿用兼容格式；新格式值为 `document-assets.v1`，也可在单次工具调用中传入 `output_format`，以 `legacy` 使用原返回结构。
+
+文档格式的检索与阅读结果提供 `documents`，每篇含标题、正文或片段、`evidence`、`image` 和 `attachments`。图片及附件有明确归属时才列入文档；PDF、Word、Excel 附件正文可以参与检索，证据保留具体附件来源。独立图片及归属未确认的来源附件不会作为主文档返回。原图读取不依赖 OCR 或描述任务成功，文件不可用时返回明确状态。
+
+`image` 与 `attachments` 默认提供授权后的链接，空值为 `[]`，不默认返回Base64。每篇最多20项资源，存在后续资源时使用 `next_asset_offset` 继续传入 `asset_offset`。正文沿用 `read_document` 的 `next_offset`。Wiki返回的图片仅从已核验来源关系补充，结构化来源缺失时不猜配图。
+
+关系来源于同步、内嵌资源或已确认的目录结构。库内有写权限的用户可通过“文档关联”预览和保存存量关系；切换MCP格式前先检查预览中的未解析引用。仅修改图片模型或 `include_images` 不能修复缺失的来源关系。
+
 ## 接入方式对照 {#两个方向的对照速览}
 
 | 维度 | WeKnora 作为 MCP 客户端 | WeKnora 作为 MCP Server |

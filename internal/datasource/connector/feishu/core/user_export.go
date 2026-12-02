@@ -11,6 +11,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/contentrefs"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -61,6 +62,7 @@ func ExportDocxWithAttachments(
 	mediaDir := path.Join(title, "图片和附件")
 	var children []*types.FetchedItem
 	var attachmentIDs, replacements []string
+	imageTargets := map[string]string{}
 	seen := make(map[string]struct{})
 	for _, block := range blocks {
 		var token, name, kind string
@@ -95,6 +97,8 @@ func ExportDocxWithAttachments(
 			contentType = imageType
 			if len(data) <= maxInlineImageBytes {
 				uri := "data:" + imageType + ";base64," + base64.StdEncoding.EncodeToString(data)
+				imageTargets[token] = uri
+				imageTargets[fileLink] = uri
 				if kind == "board" {
 					replacements = append(replacements, `<whiteboard token="`+token+`"></whiteboard>`, "![画板]("+uri+")")
 				} else {
@@ -130,7 +134,8 @@ func ExportDocxWithAttachments(
 		main.Metadata["attachment_ids"] = string(ids)
 	}
 	if len(replacements) > 0 {
-		main.Content = []byte(strings.NewReplacer(replacements...).Replace(markdown))
+		main.Content = []byte(contentrefs.RewriteImages(strings.NewReplacer(replacements...).Replace(markdown),
+			imageTargets))
 	}
 	return append(children, main), nil
 }

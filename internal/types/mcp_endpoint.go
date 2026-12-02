@@ -24,6 +24,8 @@ type MCPEndpoint struct {
 	Name        string `json:"name"        gorm:"type:varchar(255);not null;default:''"`
 	Description string `json:"description" gorm:"type:text;not null;default:''"`
 	Enabled     bool   `json:"enabled"     gorm:"not null;default:true"`
+	// DocumentResultFormat is opt-in per endpoint, preserving existing integrations.
+	DocumentResultFormat string `json:"document_result_format" gorm:"type:varchar(32);not null;default:'legacy'"`
 	// TokenHash is the SHA-256 hex digest of the bearer token. The plaintext
 	// is shown once on create/rotate and never stored, mirroring
 	// TenantAPIKey.KeyHash rather than the plaintext embed publish token.

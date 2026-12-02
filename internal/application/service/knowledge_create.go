@@ -118,6 +118,10 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		checkParams.DataSourceID = metadata["datasource_id"]
 		checkParams.ExternalID = metadata["external_id"]
 	}
+	if metadata["upload_batch_id"] != "" {
+		checkParams.UploadBatchID = metadata["upload_batch_id"]
+		checkParams.FolderPath = folderPath
+	}
 	exists, existingKnowledge, err := s.checkKnowledgeForCreation(ctx, tenantID, kbID, replacement, checkParams)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to check knowledge existence: %v", err)
@@ -1214,7 +1218,9 @@ func (s *knowledgeService) markKnowledgeEnqueueFailed(ctx context.Context, knowl
 
 func usesSourceIdentityDuplicateCheck(channel string) bool {
 	switch channel {
-	case types.ConnectorTypeGitLab, types.ChannelConfluence, types.ChannelSeafile, types.ChannelNextcloud:
+	case types.ConnectorTypeGitLab,
+		types.ChannelConfluence, types.ChannelSeafile, types.ChannelNextcloud, types.ChannelFeishu,
+		types.ChannelFeishuDrive:
 		return true
 	default:
 		return false
@@ -1436,6 +1442,11 @@ func (s *knowledgeService) triggerManualProcessing(ctx context.Context,
 	// freshly resolved images may still carry provider:// URLs, so claim them
 	// from the resolver's own list as well.
 	s.bindStoredImages(ctx, knowledge, resolvedImages)
+	if s.assets != nil {
+		if err := s.assets.Refresh(ctx, knowledge); err != nil {
+			logger.Warnf(ctx, "Document asset reconciliation deferred: %v", err)
+		}
+	}
 
 	// Keep manually entered CRLF text aligned with the LF values sent by the
 	// chunking preview endpoint.

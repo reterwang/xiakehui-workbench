@@ -4251,6 +4251,11 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 	// the file proxies authorize images through resource bindings, and an
 	// unbound extracted image renders broken for org-shared KB viewers (#3342).
 	s.bindStoredImages(ctx, knowledge, storedImages)
+	if s.assets != nil {
+		if linkErr := s.assets.Refresh(ctx, knowledge); linkErr != nil {
+			logger.Warnf(ctx, "Document asset reconciliation deferred: %v", linkErr)
+		}
+	}
 
 	var sourceIndex *sourceloc.Index
 	if convertResult != nil {

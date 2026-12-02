@@ -447,6 +447,10 @@ func (r *knowledgeRepository) CheckKnowledgeExists(
 
 	switch params.Type {
 	case "file":
+		if params.UploadBatchID != "" {
+			query = query.Where("metadata->>'upload_batch_id' = ? AND folder_path = ? AND file_name = ?",
+				params.UploadBatchID, params.FolderPath, params.FileName)
+		}
 		if params.DataSourceID != "" && params.ExternalID != "" {
 			query = query.Where("metadata->>'datasource_id' = ? AND metadata->>'external_id' = ?",
 				params.DataSourceID, params.ExternalID)

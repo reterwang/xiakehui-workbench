@@ -176,6 +176,15 @@
           <p v-if="selectedToolCount === 0" class="form-desc form-desc--error">{{ $t('integrations.mcpserver.toolsRequired') }}</p>
         </section>
 
+        <section class="setting-drawer__section">
+          <h4 class="setting-drawer__section-title">{{ $t('documentAssets.formatLabel') }}</h4>
+          <t-select v-model="form.document_result_format" :options="[
+            {label:$t('documentAssets.legacy'),value:'legacy'},
+            {label:$t('documentAssets.documentFormat'),value:'document-assets.v1'}
+          ]" />
+          <p class="form-desc">{{ $t('documentAssets.formatHint') }}</p>
+        </section>
+
         <section v-if="askSelected" class="setting-drawer__section">
           <h4 class="setting-drawer__section-title">{{ $t('integrations.mcpserver.sectionAsk') }}</h4>
           <div class="form-item">
@@ -332,6 +341,7 @@ const form = reactive({
   enabled: true,
   knowledge_base_ids: [] as string[],
   default_agent_id: '',
+ document_result_format: 'legacy' as 'legacy' | 'document-assets.v1',
   rate_limit_per_minute: 60,
 })
 const toolSelections = reactive<Record<string, boolean>>({})
@@ -380,6 +390,7 @@ function resetForm(ep: McpEndpoint | null) {
   form.enabled = ep?.enabled ?? true
   form.knowledge_base_ids = [...(ep?.knowledge_base_ids ?? [])]
   form.default_agent_id = ep?.default_agent_id ?? ''
+ form.document_result_format = ep?.document_result_format || 'legacy'
   form.rate_limit_per_minute = ep?.rate_limit_per_minute || 60
   const selected = new Set(ep ? ep.tools : catalog.value.default_tools)
   for (const key of Object.keys(toolSelections)) delete toolSelections[key]
@@ -475,6 +486,7 @@ function buildPayload(): McpEndpointPayload {
     tools: [...selectedToolNames.value],
     default_agent_id: askSelected.value ? form.default_agent_id : '',
     rate_limit_per_minute: form.rate_limit_per_minute,
+ document_result_format:form.document_result_format,
   }
 }
 

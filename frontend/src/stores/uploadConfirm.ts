@@ -19,6 +19,7 @@ export interface UploadConfirmReparseSource {
 }
 
 export interface UploadConfirmResult {
+  cleanStructure?: boolean
   processConfig: KnowledgeProcessOverrides
   mode: UploadConfirmMode
   tagIds?: string[]

@@ -1,4 +1,5 @@
 export default {
+  documentAssets: { manage: 'Связи документов', formatLabel: 'Knowledge result format', legacy: 'Existing client format', documentFormat: 'Documents with images and attachments', formatHint: 'Groups results by main document and lists associated files. Confirm client compatibility before switching.' },
   processingTasks: {
     caption:'Caption',
     retryCount: 'Retried {current} of {max} times', autoRetry:'Waiting for automatic retry', manualRetry:'Automatic retry ended',

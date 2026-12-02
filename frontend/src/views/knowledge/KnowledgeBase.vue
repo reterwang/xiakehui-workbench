@@ -16,6 +16,8 @@ import { permissionCanEditKB, permissionCanManageKB } from '@/utils/kbPermission
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { useEditorResourcesStore } from '@/stores/editorResources';
 import KnowledgeBaseEditorModal from './KnowledgeBaseEditorModal.vue';
+import DocumentAssetsDialog from './components/DocumentAssetsDialog.vue';
+const assetDialogVisible = ref(false);
 const uiStore = useUIStore();
 const orgStore = useOrganizationStore();
 const authStore = useAuthStore();
@@ -1854,6 +1856,7 @@ const enqueueUploads = (
   files: File[],
   options: {
     processConfig?: KnowledgeProcessOverrides;
+    cleanStructure?: boolean;
     tagIds?: string[];
     /** Destination folder confirmed in the upload dialog; '' is the root. */
     targetFolder?: string;
@@ -1868,6 +1871,7 @@ const enqueueUploads = (
     targetFolder,
     tagIds: options.tagIds,
     processConfig: options.processConfig,
+    cleanStructure: options.cleanStructure,
     uploads: files.map(file => ({ file, fileName: buildUploadFileName(file, targetFolder) })),
   });
 };
@@ -1932,6 +1936,7 @@ const handleUploadConfirmResult = async (result: UploadConfirmResult) => {
       processConfig,
       tagIds,
       targetFolder: result.targetFolder || ROOT_FOLDER_PATH,
+      cleanStructure: result.cleanStructure,
     });
   }
 
@@ -2693,6 +2698,8 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                     </t-tooltip>
                   </div>
                   <div v-if="canEdit" class="doc-filter-actions">
+                    <t-button variant="outline" @click="assetDialogVisible = true">{{ t('documentAssets.manage') }}</t-button>
+                    <DocumentAssetsDialog v-model:visible="assetDialogVisible" :kb-id="kbId" />
                     <KbUploadSourceDropdown ref="uploadSourceRef" :accept-file-types="acceptFileTypes"
                       :supported-file-types="[...supportedFileTypes]" include-manual trigger-icon="add" :trigger-label="t('knowledgeBase.addDocument')"
                       trigger-class="content-bar-icon-btn" data-guide="kb-detail-add-doc"

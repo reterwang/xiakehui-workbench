@@ -162,6 +162,24 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 			}
 		}
 	}
+	if s.assets != nil && documentMode(ctx) {
+		scope := map[string][]string{}
+		for _, kbID := range kbIDs {
+			kb, scopeErr := s.kbService.GetKnowledgeBaseByIDOnly(ctx, kbID)
+			if scopeErr != nil || kb == nil {
+				return mcp.NewToolResultError("document scope unavailable"), nil
+			}
+			if _, scopeErr = s.scopedKBContext(ctx, kb, types.OrgRoleViewer); scopeErr != nil {
+				return mcp.NewToolResultError("document scope denied"), nil
+			}
+			ids, scopeErr := s.assets.SearchIDs(ctx, kb.TenantID, kb.ID, nil)
+			if scopeErr != nil {
+				return mcp.NewToolResultError("document asset scope unavailable"), nil
+			}
+			scope[kbID] = ids
+		}
+		ctx = types.WithDocumentAssetScope(ctx, scope)
+	}
 	answer, refs, err := s.runQA(ctx, session, agent, question, kbIDs, reportProgress)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to answer", err), nil

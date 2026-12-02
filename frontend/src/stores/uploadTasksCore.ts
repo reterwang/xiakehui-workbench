@@ -32,6 +32,7 @@ const LIST_REFRESH_INTERVAL_MS = 2000
 const LIST_REFRESH_COALESCE_MS = 150
 
 export interface EnqueueUploadsInput {
+  cleanStructure?: boolean
   kbId: string
   kbName: string
   targetFolder?: string
@@ -90,6 +91,7 @@ export function createUploadTasks(deps: UploadTasksDeps) {
       targetFolder: input.targetFolder || '',
       tagIds: input.tagIds && input.tagIds.length > 0 ? [...input.tagIds] : undefined,
       processConfig: input.processConfig,
+      cleanStructure: input.cleanStructure,
     }, input.uploads)
     visible.value = true
     collapsed.value = false

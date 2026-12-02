@@ -288,6 +288,7 @@ func (s *resourceCatalog) ListReferencesByOwner(
 	handles, err := s.repo.ListHandlesByOwner(ctx, ownerType, ids, []string{
 		types.ResourceRelationAttachment,
 		types.ResourceRelationExtractedImage,
+		"document_asset",
 	})
 	if err != nil {
 		return nil, err

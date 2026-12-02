@@ -20,9 +20,11 @@ func TestFeishuUserExportUsesNativeMarkdownAndDoesNotReadDeniedDocs(t *testing.T
 		allowed          bool
 		withMedia        bool
 		attachmentDenied bool
+		nativeTargets    bool
 	}{
 		{name: "no media", allowed: true},
 		{name: "with media", allowed: true, withMedia: true},
+		{name: "native token and HTML image", allowed: true, withMedia: true, nativeTargets: true},
 		{name: "attachment denied", allowed: true, withMedia: true, attachmentDenied: true},
 		{name: "export denied"},
 	} {
@@ -31,6 +33,10 @@ func TestFeishuUserExportUsesNativeMarkdownAndDoesNotReadDeniedDocs(t *testing.T
 			if testCase.withMedia {
 				markdown += "![Diagram](https://feishu.cn/file/image-1)\n" +
 					"[附件.pdf](https://feishu.cn/file/asset-1)\n<whiteboard token=\"board-1\"></whiteboard>\n"
+				if testCase.nativeTargets {
+					markdown = strings.ReplaceAll(markdown, "https://feishu.cn/file/image-1", "image-1")
+					markdown += `<img caption="Diagram" src="image-1"/>`
+				}
 			}
 			image := []byte("\x89PNG\r\n\x1a\nexample")
 			mux := http.NewServeMux()
@@ -120,6 +126,9 @@ func TestFeishuUserExportUsesNativeMarkdownAndDoesNotReadDeniedDocs(t *testing.T
 				require.Contains(t, items[3].Metadata["attachment_ids"], items[0].ExternalID)
 				require.Contains(t, string(items[3].Content), "![Diagram](data:image/png;base64,")
 				require.Contains(t, string(items[3].Content), "![画板](data:image/png;base64,")
+				if testCase.nativeTargets {
+					require.Contains(t, string(items[3].Content), `src="data:image/png;base64,`)
+				}
 				require.False(t, items[3].ReplacesSubtree)
 			} else {
 				require.Len(t, items, 1)

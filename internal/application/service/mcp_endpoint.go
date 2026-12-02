@@ -112,17 +112,25 @@ func (s *mcpEndpointService) Create(
 	if err != nil {
 		return nil, "", err
 	}
+	format := ep.DocumentResultFormat
+	if format == "" {
+		format = "legacy"
+	}
+	if format != "legacy" && format != "document-assets.v1" {
+		return nil, "", apperrors.NewBadRequestError("invalid document result format")
+	}
 	row := &types.MCPEndpoint{
-		TenantID:           tenantID,
-		Name:               name,
-		Description:        strings.TrimSpace(ep.Description),
-		Enabled:            ep.Enabled,
-		TokenHash:          HashMCPEndpointToken(token),
-		TokenHint:          mcpEndpointTokenHint(token),
-		KnowledgeBaseIDs:   types.StringArray(kbIDs),
-		Tools:              types.StringArray(tools),
-		DefaultAgentID:     agentID,
-		RateLimitPerMinute: rate,
+		DocumentResultFormat: format,
+		TenantID:             tenantID,
+		Name:                 name,
+		Description:          strings.TrimSpace(ep.Description),
+		Enabled:              ep.Enabled,
+		TokenHash:            HashMCPEndpointToken(token),
+		TokenHint:            mcpEndpointTokenHint(token),
+		KnowledgeBaseIDs:     types.StringArray(kbIDs),
+		Tools:                types.StringArray(tools),
+		DefaultAgentID:       agentID,
+		RateLimitPerMinute:   rate,
 	}
 	if err := requireKeyCoversEndpoint(ctx, row); err != nil {
 		return nil, "", err
@@ -147,6 +155,12 @@ func (s *mcpEndpointService) Update(
 	ep, err := s.getOwned(ctx, tenantID, id)
 	if err != nil {
 		return nil, err
+	}
+	if upd.DocumentResultFormat != nil {
+		if *upd.DocumentResultFormat != "legacy" && *upd.DocumentResultFormat != "document-assets.v1" {
+			return nil, apperrors.NewBadRequestError("invalid document result format")
+		}
+		ep.DocumentResultFormat = *upd.DocumentResultFormat
 	}
 	if upd.Name != nil {
 		name := strings.TrimSpace(*upd.Name)

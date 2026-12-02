@@ -25,7 +25,7 @@ export const useUploadTasksStore = defineStore('uploadTasks', () => {
         fileName: payload.fileName,
         tag_ids: batch.tagIds,
         process_config: batch.processConfig,
-        metadata: JSON.stringify({ upload_batch_id: batch.id }),
+        metadata: JSON.stringify({ upload_batch_id: batch.id, asset_clean_structure: batch.cleanStructure ? "true" : "false" }),
       },
       (event: { loaded?: number; total?: number; progress?: number }) => {
         onProgress(event.progress ?? (event.total ? (event.loaded ?? 0) / event.total : 0))

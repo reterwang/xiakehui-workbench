@@ -196,6 +196,22 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 func (s *Server) runSearchKnowledgeWithFilter(
 	ctx context.Context, targets types.SearchTargets, query, mode string, limit int, pattern *regexp.Regexp,
 ) (*mcp.CallToolResult, error) {
+	if s.assets != nil && documentMode(ctx) {
+		for _, target := range targets {
+			ids, err := s.assets.SearchIDs(ctx, target.TenantID, target.KnowledgeBaseID, target.KnowledgeIDs)
+			if err != nil {
+				return mcp.NewToolResultError("document asset scope unavailable"), nil
+			}
+			if len(ids) == 0 {
+				return mcp.NewToolResultStructured(map[string]any{
+					"schema_version": documentAssetsFormat,
+					"documents":      []any{},
+				}, "No primary documents available"), nil
+			}
+			target.Type = types.SearchTargetTypeKnowledge
+			target.KnowledgeIDs = ids
+		}
+	}
 	tool := tools.NewSearchKnowledgeTool(
 		s.kbService, s.knowledgeService, s.chunkService, targets, nil, s.cfg,
 	)
@@ -336,6 +352,22 @@ func (s *Server) handleListDocuments(ctx context.Context, req mcp.CallToolReques
 	if pageSize > maxListPageSize {
 		pageSize = maxListPageSize
 	}
+	if s.assets != nil && documentFormat(ep, req) != "legacy" {
+		keyword := strings.TrimSpace(req.GetString("keyword", ""))
+		docs, total, listErr := s.assets.Documents(ctx, kb.TenantID, kb.ID, keyword, page, pageSize)
+		if listErr != nil {
+			return mcp.NewToolResultError("document listing unavailable"), nil
+		}
+		rows := make([]documentSummary, 0, len(docs))
+		for i := range docs {
+			rows = append(rows, summarizeKnowledge(&docs[i]))
+		}
+		return jsonResult(map[string]any{
+			"knowledge_base_id": kb.ID,
+			"documents":         rows, "total": total, "page": page, "page_size": pageSize,
+			"schema_version": documentAssetsFormat,
+		})
+	}
 	result, err := s.knowledgeService.ListPagedKnowledgeByKnowledgeBaseID(
 		ctx, kb.ID,
 		&types.Pagination{Page: page, PageSize: pageSize},
@@ -409,7 +441,8 @@ func (s *Server) handleReadDocument(ctx context.Context, req mcp.CallToolRequest
 	res.Data["document"] = summarizeKnowledge(k)
 	res.Data["knowledge_base"] = map[string]any{"id": kb.ID, "name": kb.Name}
 	result := toolResultFromAgentTool(res, nil)
-	if req.GetBool("include_images", false) {
+	legacyImages := s.assets == nil || documentFormat(ep, req) == "legacy"
+	if req.GetBool("include_images", false) && legacyImages {
 		s.appendDocumentImages(ctx, ep, k, req.GetInt("image_page", 1), result)
 	}
 	return result, nil

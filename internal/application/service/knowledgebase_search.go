@@ -218,6 +218,30 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 	if len(searchKBIDs) == 0 {
 		searchKBIDs = []string{id}
 	}
+	if scope, bounded := types.DocumentAssetScope(ctx); bounded {
+		allowed := map[string]bool{}
+		for _, kbID := range searchKBIDs {
+			for _, knowledgeID := range scope[kbID] {
+				allowed[knowledgeID] = true
+			}
+		}
+		ids := make([]string, 0, len(allowed))
+		if len(params.KnowledgeIDs) > 0 {
+			for _, knowledgeID := range params.KnowledgeIDs {
+				if allowed[knowledgeID] {
+					ids = append(ids, knowledgeID)
+				}
+			}
+		} else {
+			for knowledgeID := range allowed {
+				ids = append(ids, knowledgeID)
+			}
+		}
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		params.KnowledgeIDs = ids
+	}
 
 	// QueryText is user-controlled; sanitize before logging to prevent
 	// CR/LF/tab log injection. Matches the handler-layer sanitization at

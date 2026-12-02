@@ -17,6 +17,7 @@ import {
  */
 
 export interface UploadBatch {
+  cleanStructure?: boolean
   id: string
   kbId: string
   kbName: string

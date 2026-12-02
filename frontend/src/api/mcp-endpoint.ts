@@ -3,6 +3,7 @@ import { get, post, put, del } from '@/utils/request'
 export type McpEndpointToolGroup = 'retrieve' | 'chat' | 'wiki' | 'ingest'
 
 export interface McpEndpoint {
+	 document_result_format?: 'legacy' | 'document-assets.v1'
   id: string
   tenant_id: number
   name: string
@@ -35,6 +36,7 @@ export interface McpEndpointToolCatalog {
 }
 
 export interface McpEndpointPayload {
+	 document_result_format?: 'legacy' | 'document-assets.v1'
   name?: string
   description?: string
   enabled?: boolean

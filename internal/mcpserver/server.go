@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/documentassets"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -42,6 +43,7 @@ var errNoEndpoint = errors.New("mcp endpoint missing from request context")
 // Server wires the tool catalog onto an mcp-go server and exposes it as an
 // http.Handler.
 type Server struct {
+	assets           *documentassets.Service
 	kbService        interfaces.KnowledgeBaseService
 	knowledgeService interfaces.KnowledgeService
 	chunkService     interfaces.ChunkService
@@ -102,6 +104,9 @@ func NewServer(
 		storageResolver:  storageResolver,
 		limiter:          ratelimit.New(redisClient, rateLimitKeyPrefix, time.Minute, ""),
 	}
+	if db != nil {
+		s.assets = documentassets.NewService(db, resourceCatalog, fileService, storageResolver)
+	}
 	// The local fallback map only grows without periodic eviction; the server
 	// lives for the whole process so the cleanup goroutine never stops.
 	go s.limiter.StartCleanup(make(chan struct{}))
@@ -114,7 +119,21 @@ func NewServer(
 		server.WithToolHandlerMiddleware(s.guardTool),
 		server.WithInstructions(serverInstructions),
 	)
-	s.mcp.AddTools(s.toolCatalog()...)
+	catalog := s.toolCatalog()
+	for i := range catalog {
+		switch catalog[i].Tool.Name {
+		case "search_knowledge", "grep_chunks", "read_document", "list_documents",
+			"ask", "wiki_read_page", "wiki_search":
+			mcp.WithString("output_format",
+				mcp.Description("document-assets.v1 (default): documents, image and attachments; "+
+					"legacy: previous payload"),
+				mcp.Enum("document-assets.v1", "legacy"))(&catalog[i].Tool)
+			mcp.WithNumber("asset_offset",
+				mcp.Description("0-based asset offset; 20 assets per document; "+
+					"continue with next_asset_offset"))(&catalog[i].Tool)
+		}
+	}
+	s.mcp.AddTools(catalog...)
 	s.handler = server.NewStreamableHTTPServer(
 		s.mcp,
 		server.WithStateLess(true),
@@ -173,15 +192,19 @@ func (s *Server) guardTool(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 		if !ep.HasTool(req.Params.Name) {
 			return mcp.NewToolResultErrorf("tool %q is not enabled on this endpoint", req.Params.Name), nil
 		}
+		if format := documentFormat(ep, req); format != "legacy" && format != documentAssetsFormat {
+			return mcp.NewToolResultError("output_format must be legacy or document-assets.v1"), nil
+		}
 		if !s.limiter.Allow(ctx, ep.ID, ep.RateLimitPerMinute) {
 			return mcp.NewToolResultError("rate limit exceeded for this endpoint, retry shortly"), nil
 		}
 		s.touchLastUsed(ctx, ep.ID)
+		ctx = context.WithValue(ctx, assetFormatKey{}, documentFormat(ep, req) == documentAssetsFormat)
 		result, err := next(ctx, req)
 		if err != nil {
 			return result, err
 		}
-		return s.rewriteResourceURLs(ctx, ep, result), nil
+		return s.rewriteResourceURLs(ctx, ep, s.documentAssetResult(ctx, ep, req, result)), nil
 	}
 }
 

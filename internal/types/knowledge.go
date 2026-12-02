@@ -559,6 +559,9 @@ type KnowledgeCheckParams struct {
 	// When both are set, file deduplication is scoped to this source item.
 	DataSourceID string
 	ExternalID   string
+	// Folder imports preserve distinct identities for identical bytes at different paths.
+	UploadBatchID string
+	FolderPath    string
 	// URL parameters
 	URL string
 	// Text passage parameters

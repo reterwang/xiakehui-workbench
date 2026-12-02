@@ -35,6 +35,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/container"
+	"github.com/Tencent/WeKnora/internal/documentassetops"
 	"github.com/Tencent/WeKnora/internal/envfile"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -50,6 +51,14 @@ func main() {
 	// never picks up Lite defaults. Process variables remain authoritative.
 	if err := envfile.Load(handler.Edition == "lite"); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "document-assets" {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		if err := documentassetops.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "document asset operation failed:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	// Dotenv loading happens after the logger package initialized, so
 	// re-apply file-based LOG_LEVEL / LOG_PATH (mirrors cmd/desktop).

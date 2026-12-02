@@ -75,6 +75,7 @@ import (
 	rssConnector "github.com/Tencent/WeKnora/internal/datasource/connector/rss"
 	seafileConnector "github.com/Tencent/WeKnora/internal/datasource/connector/seafile"
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
+	"github.com/Tencent/WeKnora/internal/documentassets"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
@@ -330,6 +331,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewResourceRepository))
 	must(container.Provide(repository.NewTemporaryDocumentRepository))
 	must(container.Provide(service.NewResourceCatalogWithStorage))
+	must(container.Provide(documentassets.NewService))
 	// TenantStoreOwnership adapter used by the retriever factory functions
 	// to verify that a resolved VectorStore belongs to the caller's tenant.
 	must(container.Provide(retriever.NewVectorStoreRepoOwnership))
@@ -704,7 +706,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(service.NewAdminAccessService))
-	must(container.Provide(func(cfg *config.Config, users interfaces.UserService, tenants interfaces.TenantService, settings interfaces.SystemSettingService, invites interfaces.TenantInvitationService, access *service.AdminAccessService) *handler.AuthHandler {
+	must(container.Provide(func(cfg *config.Config,
+		users interfaces.UserService,
+		tenants interfaces.TenantService,
+		settings interfaces.SystemSettingService,
+		invites interfaces.TenantInvitationService, access *service.AdminAccessService,
+	) *handler.AuthHandler {
 		h := handler.NewAuthHandler(cfg, users, tenants, settings, invites)
 		h.SetAdminAccess(access)
 		return h
