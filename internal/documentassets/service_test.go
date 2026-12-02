@@ -79,7 +79,9 @@ func BenchmarkDeriveLargeSourceDirectory(b *testing.B) {
 		token := fmt.Sprintf("imageToken%015d", i)
 		external := "main#image#" + token
 		child := types.Knowledge{ID: fmt.Sprint(i), TenantID: 1, KnowledgeBaseID: "kb", FileType: "png"}
-		setMeta(&child, map[string]string{"datasource_id": "source", "parent_doc_id": "main", "external_id": external, "attachment": "true"})
+		setMeta(&child, map[string]string{
+			"datasource_id": "source", "parent_doc_id": "main", "external_id": external, "attachment": "true",
+		})
 		all = append(all, child)
 		if i < 40 {
 			declared = append(declared, external)
@@ -88,7 +90,9 @@ func BenchmarkDeriveLargeSourceDirectory(b *testing.B) {
 		}
 	}
 	list, _ := json.Marshal(declared)
-	setMeta(&parent, map[string]string{"datasource_id": "source", "external_id": "main", "attachment_ids": string(list)})
+	setMeta(&parent, map[string]string{
+		"datasource_id": "source", "external_id": "main", "attachment_ids": string(list),
+	})
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		links, _ := derive(&parent, all, resources, body, false)

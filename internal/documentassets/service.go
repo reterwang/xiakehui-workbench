@@ -586,8 +586,9 @@ func exactReference(parent, child *types.Knowledge, pm, cm map[string]string, re
 	if resolved == ".." || strings.HasPrefix(resolved, "../") {
 		return false
 	}
-	return resolved == path.Join(child.FolderPath,
-		child.FileName) && pm["datasource_id"] == "" && cm["datasource_id"] == "" && pm["upload_batch_id"] == cm["upload_batch_id"]
+	sameBatch := pm["upload_batch_id"] == cm["upload_batch_id"]
+	return resolved == path.Join(child.FolderPath, child.FileName) &&
+		pm["datasource_id"] == "" && cm["datasource_id"] == "" && sameBatch
 }
 
 // Apply rechecks the preview and atomically replaces derived links. It never
