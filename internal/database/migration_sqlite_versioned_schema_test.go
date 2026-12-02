@@ -56,19 +56,20 @@ var versionedSQLiteTables = []string{
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
-	"data_sources":          {"feishu_user_id"},
-	"workspace_root_copies": {"transfer_owner"},
-	"custom_agents":         {"platform_provided"},
-	"models":                {"account_visibility"},
-	"automations":           {"model_id"},                                                  // 000049
-	"automation_runs":       {"execution_duration_ms"},                                     // 000048
-	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"}, // 000031
-	"memory_subjects":       {"extraction_state"},                                          // 000094
-	"memory_items":          {"replaces_id"},                                               // 000094
-	"tenants":               {"api_principal_config"},                                      // 000064
-	"users":                 {"is_system_admin"},                                           // 000053
-	"knowledges":            {"pending_subtasks_count", "profile"},                         // 000056, 000101
-	"knowledge_bases":       {"profile_config", "generated_profile"},                       // 000101
+	"feishu_wiki_oauth_grants": {"granted_scopes"},
+	"data_sources":             {"feishu_user_id"},
+	"workspace_root_copies":    {"transfer_owner"},
+	"custom_agents":            {"platform_provided"},
+	"models":                   {"account_visibility"},
+	"automations":              {"model_id"},                                                  // 000049
+	"automation_runs":          {"execution_duration_ms"},                                     // 000048
+	"model_catalog_configs":    {"version", "overlay", "history", "updated_by", "updated_at"}, // 000031
+	"memory_subjects":          {"extraction_state"},                                          // 000094
+	"memory_items":             {"replaces_id"},                                               // 000094
+	"tenants":                  {"api_principal_config"},                                      // 000064
+	"users":                    {"is_system_admin"},                                           // 000053
+	"knowledges":               {"pending_subtasks_count", "profile"},                         // 000056, 000101
+	"knowledge_bases":          {"profile_config", "generated_profile"},                       // 000101
 	// 000034/085/097/105/119
 	"messages": {"attachments", "usage", "sandbox_checkpoint", "context_checkpoint", "run_state"},
 	"sessions": {
@@ -98,7 +99,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 74
+const expectedSQLiteMigrationVersion = 75
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

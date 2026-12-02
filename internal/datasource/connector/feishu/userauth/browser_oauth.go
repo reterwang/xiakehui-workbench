@@ -94,6 +94,13 @@ func browserChallengeFor(verifier string) string {
 func (s *Service) StartBrowser(
 	ctx context.Context, tenantID uint64, userID, origin string,
 ) (BrowserChallenge, string, error) {
+	return s.StartBrowserWithScopes(ctx, tenantID, userID, origin, strings.Fields(scopes))
+}
+
+// StartBrowserWithScopes shares the existing browser binding and callback with data source consent.
+func (s *Service) StartBrowserWithScopes(
+	ctx context.Context, tenantID uint64, userID, origin string, requested []string,
+) (BrowserChallenge, string, error) {
 	app, ok := s.PlatformApp()
 	if !ok {
 		return BrowserChallenge{}, "", datasource.ErrFeishuOAuthUnavailable
@@ -102,6 +109,10 @@ func (s *Service) StartBrowser(
 		return BrowserChallenge{}, "", errors.New("请使用管理员配置的侠客汇地址进行飞书授权")
 	}
 	if err := s.checkMember(ctx, tenantID, userID); err != nil {
+		return BrowserChallenge{}, "", err
+	}
+	requested, err := s.consentScopes(ctx, tenantID, userID, app, requested)
+	if err != nil {
 		return BrowserChallenge{}, "", err
 	}
 	owner := attemptOwner{tenantID, userID}
@@ -119,7 +130,7 @@ func (s *Service) StartBrowser(
 	if err != nil {
 		return BrowserChallenge{}, "", err
 	}
-	attempt := &deviceAttempt{id: challenge, app: app, expires: time.Now().Add(BrowserOAuthTTL)}
+	attempt := &deviceAttempt{id: challenge, app: app, scopes: requested, expires: time.Now().Add(BrowserOAuthTTL)}
 	forget, err := s.reserveAttempt(owner, attempt)
 	if err != nil {
 		return BrowserChallenge{}, "", err
@@ -127,7 +138,7 @@ func (s *Service) StartBrowser(
 	time.AfterFunc(time.Until(attempt.expires), forget)
 	query := url.Values{
 		"client_id": {app.ID}, "redirect_uri": {s.browser.redirectURI}, "response_type": {"code"},
-		"scope": {scopes}, "state": {state}, "prompt": {"consent"},
+		"scope": {strings.Join(requested, " ")}, "state": {state}, "prompt": {"consent"},
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
 	}
 	return BrowserChallenge{
@@ -177,11 +188,12 @@ func (s *Service) completeBrowserGrant(
 	tokens, status, err := s.exchange(ctx, attempt.app, url.Values{
 		"grant_type": {"authorization_code"}, "code": {code},
 		"code_verifier": {verifier}, "redirect_uri": {s.browser.redirectURI},
+		"scope": {strings.Join(attempt.scopes, " ")},
 	})
 	if err != nil || status != http.StatusOK || tokens.Error != "" || tokens.Code != 0 {
 		return providerFailure(tokens.providerError, "完成飞书浏览器授权")
 	}
-	if err := validateTokens(tokens, false); err != nil {
+	if err := validateTokensFor(tokens, false, attempt.scopes); err != nil {
 		return err
 	}
 	name, err := s.complete(ctx, owner, attempt, tokens)

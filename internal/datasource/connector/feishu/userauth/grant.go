@@ -24,6 +24,7 @@ type grant struct {
 	TenantKey         string
 	OpenID            string
 	AccountName       string
+	GrantedScopes     string `gorm:"not null;default:''"`
 	AccessToken       string `json:"-"`
 	RefreshToken      string `json:"-"`
 	AccessExpiresAt   time.Time
@@ -34,9 +35,10 @@ func (grant) TableName() string { return "feishu_wiki_oauth_grants" }
 
 // Status describes whether the selected app has a usable grant for the workspace member.
 type Status struct {
-	Enabled     bool   `json:"enabled"`
-	Authorized  bool   `json:"authorized"`
-	AccountName string `json:"account_name,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	Authorized  bool     `json:"authorized"`
+	AccountName string   `json:"account_name,omitempty"`
+	Scopes      []string `json:"scopes,omitempty"`
 }
 
 func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) error {
@@ -51,7 +53,7 @@ func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) 
 		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "user_id"}, {Name: "client_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"client_fingerprint", "account_name", "access_token", "refresh_token",
-			"access_expires_at", "refresh_expires_at",
+			"access_expires_at", "refresh_expires_at", "granted_scopes",
 		}),
 		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr(
 			"feishu_wiki_oauth_grants.open_id = excluded.open_id AND " +
@@ -85,6 +87,9 @@ func (row *grant) setTokens(tokens oauthTokens) error {
 	now := time.Now().UTC()
 	row.AccessExpiresAt = now.Add(time.Duration(tokens.ExpiresIn) * time.Second)
 	row.RefreshExpiresAt = now.Add(time.Duration(tokens.RefreshExpiresIn) * time.Second)
+	if tokens.Scope != "" {
+		row.GrantedScopes = tokens.Scope
+	}
 	return nil
 }
 
@@ -102,6 +107,7 @@ func (s *Service) Status(ctx context.Context, tenantID uint64, userID string, ap
 		return status, err
 	}
 	status.AccountName = row.AccountName
+	status.Scopes = strings.Fields(row.GrantedScopes)
 	status.Authorized = time.Now().Before(row.RefreshExpiresAt)
 	return status, nil
 }
@@ -157,7 +163,8 @@ func (s *Service) AccessToken(
 		}
 		if tokens.Error == "invalid_grant" || tokens.Error == "invalid_client" || tokens.Error == "access_denied" ||
 			slices.Contains([]int{20008, 20009, 20010, 20026, 20037, 20064, 20066, 20068, 20069, 20073}, tokens.Code) ||
-			(status == http.StatusOK && tokens.Code == 0 && tokens.Error == "" && validateTokens(tokens, true) != nil) {
+			(status == http.StatusOK && tokens.Code == 0 && tokens.Error == "" &&
+				validateTokensFor(tokens, true, strings.Fields(row.GrantedScopes)) != nil) {
 			authorizationErr = datasource.ErrFeishuUserReauthorization
 			now := time.Now().UTC()
 			return tx.Model(&row).Updates(map[string]any{"refresh_expires_at": now, "access_expires_at": now}).Error

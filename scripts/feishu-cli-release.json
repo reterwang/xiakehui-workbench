@@ -1,0 +1,8 @@
+{
+  "version": "1.0.98",
+  "repository": "larksuite/cli",
+  "archives": {
+    "amd64": "4a12dcb7a0aab25986d8bcd046cb45b08278531a9aac3a12b53cf3d94738fe80",
+    "arm64": "f798b26ce4b369d70411945e7f66bbe4382c411bc47d81950a662de7b69b41ed"
+  }
+}

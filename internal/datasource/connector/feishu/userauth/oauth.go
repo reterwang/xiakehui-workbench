@@ -75,6 +75,7 @@ type deviceAttempt struct {
 	mu         sync.Mutex
 	id         string
 	app        App
+	scopes     []string
 	deviceCode string
 	expires    time.Time
 	interval   time.Duration
@@ -140,6 +141,13 @@ type oauthTokens struct {
 
 // Start requests device consent for the active workspace member.
 func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app App) (DeviceChallenge, error) {
+	return s.StartWithScopes(ctx, tenantID, userID, app, strings.Fields(scopes))
+}
+
+// StartWithScopes uses the same personal grant as data sources, with explicit business permissions.
+func (s *Service) StartWithScopes(
+	ctx context.Context, tenantID uint64, userID string, app App, requested []string,
+) (DeviceChallenge, error) {
 	if !s.Enabled() || !app.valid() {
 		return DeviceChallenge{}, datasource.ErrFeishuOAuthUnavailable
 	}
@@ -147,7 +155,11 @@ func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app
 		return DeviceChallenge{}, err
 	}
 	owner := attemptOwner{tenantID, userID}
-	attempt := &deviceAttempt{id: rand.Text(), app: app}
+	requested, err := s.consentScopes(ctx, tenantID, userID, app, requested)
+	if err != nil {
+		return DeviceChallenge{}, err
+	}
+	attempt := &deviceAttempt{id: rand.Text(), app: app, scopes: requested}
 	attempt.mu.Lock()
 	defer attempt.mu.Unlock()
 	forget, err := s.reserveAttempt(owner, attempt)
@@ -168,7 +180,7 @@ func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app
 		ExpiresIn   int64  `json:"expires_in"`
 		Interval    int64  `json:"interval"`
 	}
-	params := url.Values{"client_id": {app.ID}, "scope": {scopes}}
+	params := url.Values{"client_id": {app.ID}, "scope": {strings.Join(requested, " ")}}
 	status, err := s.request(ctx, http.MethodPost, deviceURL, params, app, "", &response)
 	if err != nil {
 		return DeviceChallenge{}, errors.New("飞书授权服务暂时不可用，请重试")
@@ -269,7 +281,7 @@ func (s *Service) Poll(ctx context.Context, tenantID uint64, userID, id string) 
 	case status != http.StatusOK || tokens.Error != "" || tokens.Code != 0:
 		return attempt.finish("failed", "", providerFailure(tokens.providerError, "完成飞书扫码授权").Error())
 	default:
-		if err := validateTokens(tokens, false); err != nil {
+		if err := validateTokensFor(tokens, false, attempt.scopes); err != nil {
 			return attempt.finish("failed", "", err.Error())
 		}
 		name, err := s.complete(ctx, owner, attempt, tokens)
@@ -337,7 +349,6 @@ func (s *Service) exchange(ctx context.Context, app App, params url.Values) (oau
 	params.Set("client_secret", app.Secret)
 	var tokens oauthTokens
 	if app.browser {
-		params.Set("scope", scopes)
 		fields := make(map[string]string, len(params))
 		for name := range params {
 			fields[name] = params.Get(name)
@@ -355,6 +366,10 @@ func (s *Service) exchange(ctx context.Context, app App, params url.Values) (oau
 }
 
 func validateTokens(tokens oauthTokens, refreshing bool) error {
+	return validateTokensFor(tokens, refreshing, strings.Fields(scopes))
+}
+
+func validateTokensFor(tokens oauthTokens, refreshing bool, required []string) error {
 	if tokens.AccessToken == "" || tokens.RefreshToken == "" || tokens.ExpiresIn <= 0 || tokens.RefreshExpiresIn <= 0 ||
 		tokens.ExpiresIn > int64((24*time.Hour).Seconds()) ||
 		tokens.RefreshExpiresIn > int64((365*24*time.Hour).Seconds()) {
@@ -364,7 +379,7 @@ func validateTokens(tokens oauthTokens, refreshing bool) error {
 		return nil
 	}
 	granted := strings.Fields(tokens.Scope)
-	for _, scope := range strings.Fields(scopes) {
+	for _, scope := range required {
 		if scope == "offline_access" {
 			continue
 		}
@@ -407,5 +422,5 @@ func (s *Service) requestBody(
 		return 0, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	return response.StatusCode, json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(dest)
+	return response.StatusCode, json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(dest)
 }

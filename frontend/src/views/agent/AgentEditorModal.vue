@@ -1213,6 +1213,9 @@
               <router-link v-if="zloopAvailability === 'unbound'" to="/platform/toolbox/zloop">
                 {{ $t('zloopConnection.connect') }}
               </router-link>
+              <router-link v-if="feishuAvailability === 'unbound'" to="/platform/toolbox/feishu">
+                {{ $t('feishuConnection.connect') }}
+              </router-link>
             </div>
           </div>
 
@@ -1875,6 +1878,7 @@
 import { useAssistantDataChange } from '@/utils/assistantDataChange';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { getZloopStatus } from '@/api/zloop';
+import { getFeishuConnection } from '@/api/feishu';
 import { useRouter } from 'vue-router';
 import AgentCreateContextualGuide from '@/components/AgentCreateContextualGuide.vue';
 import {
@@ -2524,6 +2528,7 @@ const storedToolNames = ref<string[]>([]);
 // 列表未被修改则保存时原样发送 null。
 const keepAllowedToolsUnset = ref(false);
 const zloopAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'ready'>('checking');
+const feishuAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'ready'>('checking');
 const toolTexts = computed<Record<string, ToolText>>(() => ({
   thinking: { label: t('agentEditor.tools.thinking'), description: t('agentEditor.tools.thinkingDesc') },
   todo_write: { label: t('agentEditor.tools.todoWrite'), description: t('agentEditor.tools.todoWriteDesc') },
@@ -2546,6 +2551,7 @@ const toolTexts = computed<Record<string, ToolText>>(() => ({
   data_analysis: { label: t('agentEditor.tools.dataAnalysis'), description: t('agentEditor.tools.dataAnalysisDesc') },
   data_schema: { label: t('agentEditor.tools.dataSchema'), description: t('agentEditor.tools.dataSchemaDesc') },
   zloop: { label: 'Zloop', description: t('zloopConnection.agentTool') },
+  feishu_cli: { label: t('feishuConnection.label'), description: t('feishuConnection.agentTool') },
   create_personal_skill: { label: t('personalSkillCreate.label'), description: t('personalSkillCreate.description') },
 }));
 
@@ -2558,6 +2564,7 @@ const toolGroups = computed(() => [
   { key: 'wiki_issue', label: t('agentEditor.tools.groupWikiIssue') },
   { key: 'data', label: t('agentEditor.tools.groupData') },
   { key: 'zloop', label: 'Zloop' },
+  { key: 'feishu_cli', label: t('feishuConnection.group') },
   { key: 'skill_create', label: t('personalSkillCreate.group') },
 ]);
 
@@ -2664,6 +2671,10 @@ const availableTools = computed(() => {
     (name) => toolTexts.value[name],
   );
   return options.map(tool => {
+    if (tool.value === 'feishu_cli' && feishuAvailability.value !== 'ready') {
+      const reasons = { checking: 'feishuConnection.checking', unavailable: 'feishuConnection.offline', unbound: 'feishuConnection.unbound' } as const;
+      return { ...tool, unmet: true, disabled: false, disabledReason: t(reasons[feishuAvailability.value]) };
+    }
     if (tool.value === 'zloop' && zloopAvailability.value !== 'ready') {
       const reasons = {
         checking: 'zloopConnection.checking',
@@ -3627,6 +3638,20 @@ const needsRerankModel = computed(() => {
 });
 
 let editorInitializationGeneration = 0;
+
+watch([() => props.visible, currentSection, () => authStore.user?.id, () => authStore.effectiveTenantId], async ([visible, section], _, onCleanup) => {
+  if (!visible || section !== 'tools') return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  feishuAvailability.value = 'checking';
+  try {
+    const status = await getFeishuConnection(controller.signal);
+    if (controller.signal.aborted) return;
+    feishuAvailability.value = !status.enabled || !status.cli_ready ? 'unavailable' : status.authorized ? 'ready' : 'unbound';
+  } catch {
+    if (!controller.signal.aborted) feishuAvailability.value = 'unavailable';
+  }
+}, { immediate: true });
 
 watch([() => props.visible, currentSection], async ([visible, section], _, onCleanup) => {
   if (!visible || section !== 'tools') return;

@@ -97,6 +97,7 @@ type RouterParams struct {
 	DataSourceHandler            *handler.DataSourceHandler
 	DataSourceCredentialsHandler *handler.DataSourceCredentialsHandler
 	FeishuWikiOAuthHandler       *handler.FeishuWikiOAuthHandler
+	FeishuConnectionHandler      *handler.FeishuConnectionHandler
 	WeKnoraCloudHandler          *handler.WeKnoraCloudHandler
 	WikiPageHandler              *handler.WikiPageHandler
 	MemoryHandler                *handler.MemoryHandler
@@ -327,6 +328,13 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterSystemAdminRoutes(v1, params.SystemHandler, params.AuditLogHandler, rbacGuards)
 		RegisterMCPServiceRoutes(v1, params.MCPServiceHandler, params.MCPCredentialsHandler, params.MCPOAuthHandler, rbacGuards)
 		handler.RegisterZloopRoutes(v1, params.DB, params.AuthHandler, params.SkillHandler)
+		if connection := params.FeishuConnectionHandler; connection != nil {
+			v1.GET("/me/feishu", connection.Status)
+			v1.POST("/me/feishu/start", connection.Start)
+			v1.POST("/me/feishu/poll", connection.Poll)
+			v1.DELETE("/me/feishu", connection.Disconnect)
+			v1.GET("/me/feishu/files", connection.Files)
+		}
 		RegisterWebSearchRoutes(v1, params.WebSearchHandler, rbacGuards)
 		RegisterWebSearchProviderRoutes(v1, params.WebSearchProviderHandler, params.WebSearchCredentialsHandler, rbacGuards)
 		RegisterVectorStoreRoutes(v1, params.VectorStoreHandler, rbacGuards)

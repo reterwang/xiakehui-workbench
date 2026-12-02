@@ -48,6 +48,7 @@
           <McpSettings v-else-if="selectedItem.key === 'mcp'" ref="panel" @count="counts.mcp = $event" />
           <BrowserConnectionSettings v-else-if="selectedItem.key === 'browserconnection'" />
           <ZloopConnection v-else-if="selectedItem.key === 'zloop'" :key="zloopScope" />
+          <FeishuConnection v-else-if="selectedItem.key === 'feishu'" :key="zloopScope" />
         </div>
       </section>
     </template>
@@ -79,6 +80,7 @@ import SkillSettings from '@/views/settings/SkillSettings.vue'
 import McpSettings from '@/views/settings/McpSettings.vue'
 import BrowserConnectionSettings from '@/views/settings/BrowserConnectionSettings.vue'
 import ZloopConnection from './ZloopConnection.vue'
+import FeishuConnection from './FeishuConnection.vue'
 
 const route = useRoute()
 const router = useRouter()
