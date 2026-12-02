@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/contentrefs"
 	"github.com/Tencent/WeKnora/internal/documentassets"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -323,7 +325,7 @@ func (s *Server) documentAssets(ctx, scoped context.Context, ep *types.MCPEndpoi
 			item["name"] = resource.OriginalName
 			item["mime_type"] = resource.MimeType
 			ref := types.BuildResourcePath(resource.Handle)
-			if file := resolver.ResolveFileService(ref); file != nil {
+			if file := s.documentAssetFile(ctx, resolver, k, resource); file != nil {
 				stream, openErr := file.GetFile(scoped, ref)
 				if openErr != nil {
 					if link.Kind == "image" {
@@ -360,6 +362,34 @@ func (s *Server) documentAssets(ctx, scoped context.Context, ep *types.MCPEndpoi
 		}
 	}
 	return images, attachments, end < len(links), nil
+}
+
+// documentAssetFile permits an explicitly associated source attachment as well
+// as exports. Generic text URL rewriting keeps its stricter exports-only rule.
+func (s *Server) documentAssetFile(ctx context.Context, resolver *resourceURLResolver,
+	k *types.Knowledge, r *types.StoredResource,
+) interfaces.FileService {
+	if r.TenantID != k.TenantID {
+		return nil
+	}
+	scope := resolver.knowledgeBaseScope(k.KnowledgeBaseID)
+	if scope.grant == nil || scope.grant.EffectiveTenantID != k.TenantID {
+		return nil
+	}
+	if secutils.ValidateStoragePathTenant(r.PhysicalPath, k.TenantID) != nil {
+		return nil
+	}
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&types.ResourceBinding{}).Where(
+		"tenant_id = ? AND owner_type = ? AND owner_id = ? AND resource_id = ? AND relation IN ?",
+		k.TenantID, "knowledge", k.ID, r.ID, []string{"document_asset", "extracted_image", "attachment"},
+	).Count(&count).Error; err != nil || count == 0 {
+		return nil
+	}
+	return resolver.fileService(scope.ctx, access.FileAccess{
+		Path:          r.PhysicalPath,
+		OwnerTenantID: r.TenantID, StorageBackendID: r.StorageBackendID, Filename: r.OriginalName,
+	})
 }
 
 // documentContentText gives one stable string shape to paged chunk and passage results.

@@ -133,6 +133,27 @@ func TestSourceRelationshipReturnsImagesWithoutOCRAndRejectsStalePreview(t *test
 	require.Empty(t, parents)
 }
 
+func TestHistoricalSourceAndExtractedCopiesReturnOneImagePerExplicitChild(t *testing.T) {
+	s, ctx, p, c := fixture(t)
+	r := types.StoredResource{
+		ID: "extracted", Handle: "1234567890123456789012", TenantID: 1,
+		State: "active", MimeType: "image/png", LocationHash: "extracted-location",
+	}
+	require.NoError(t, s.db.Create(&r).Error)
+	for _, owner := range []string{p.ID, c.ID} {
+		require.NoError(t, s.db.Create(&types.ResourceBinding{
+			ResourceID: r.ID, TenantID: 1, OwnerType: "knowledge", OwnerID: owner, Relation: "extracted_image",
+		}).Error)
+	}
+	preview, err := s.Preview(ctx, 1, "kb", Request{DocumentIDs: []string{p.ID}})
+	require.NoError(t, err)
+	require.Len(t, preview.Links, 1)
+	require.Equal(t, c.ID, preview.Links[0].ChildKnowledgeID)
+	require.Contains(t, string(preview.Links[0].References), "resource://")
+	_, err = s.Apply(ctx, 1, "kb", Request{DocumentIDs: []string{p.ID}}, preview.Token)
+	require.NoError(t, err)
+}
+
 func TestCleanPackageRequiresExplicitContractAndSingleMain(t *testing.T) {
 	s, ctx, p, c := fixture(t)
 	setMeta(p, map[string]string{"upload_batch_id": "batch"})

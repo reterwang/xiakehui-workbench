@@ -525,6 +525,57 @@ func derive(parent *types.Knowledge, all []types.Knowledge, resources map[string
 			}
 		}
 	}
+	// Historical imports can store one image twice: its source item and the
+	// copy extracted from the main Markdown. Both resolve to the same explicit
+	// child identity. Keep one serving resource and merge its exact references.
+	imageChildren := map[string]bool{}
+	for i := range all {
+		if IsImage(&all[i]) {
+			imageChildren[all[i].ID] = true
+		}
+	}
+	keys := make([]string, 0, len(links))
+	for id := range links {
+		keys = append(keys, id)
+	}
+	sort.Strings(keys)
+	byChild := map[string]string{}
+	for _, id := range keys {
+		link := links[id]
+		childID := link.ChildKnowledgeID
+		if childID == "" || !imageChildren[childID] {
+			continue
+		}
+		previousID, exists := byChild[childID]
+		if !exists {
+			byChild[childID] = id
+			continue
+		}
+		previous := links[previousID]
+		keep, drop := previous, link
+		extracted := link.Basis == "embedded" || link.Basis == "attachment_embedded"
+		previousExtracted := previous.Basis == "embedded" || previous.Basis == "attachment_embedded"
+		if extracted && !previousExtracted {
+			keep, drop = link, previous
+			byChild[childID] = id
+		}
+		var refs, additional []string
+		_ = json.Unmarshal(keep.References, &refs)
+		_ = json.Unmarshal(drop.References, &additional)
+		seen := map[string]bool{}
+		for _, ref := range refs {
+			seen[ref] = true
+		}
+		for _, ref := range additional {
+			if !seen[ref] {
+				refs = append(refs, ref)
+				seen[ref] = true
+			}
+		}
+		keep.References, _ = json.Marshal(refs)
+		links[keep.ResourceID] = keep
+		delete(links, drop.ResourceID)
+	}
 	// Explicit storage handles in the body may only name already owned resources.
 	for _, ref := range refs {
 		matched := false
