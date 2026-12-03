@@ -74,10 +74,11 @@ func (s *Service) SecureBrowserCookie() bool { return !s.browser.localHTTP }
 
 // BrowserChallenge identifies a pending consent attempt and the URL to open.
 type BrowserChallenge struct {
-	AuthorizationURL string `json:"authorization_url"`
-	Attempt          string `json:"attempt"`
-	ExpiresIn        int64  `json:"expires_in"`
-	PollAfter        int64  `json:"poll_after"`
+	AuthorizationURL string   `json:"authorization_url"`
+	Attempt          string   `json:"attempt"`
+	ExpiresIn        int64    `json:"expires_in"`
+	PollAfter        int64    `json:"poll_after"`
+	RemainingScopes  []string `json:"remaining_scopes,omitempty"`
 }
 
 type browserState struct {
@@ -214,11 +215,14 @@ func (s *Service) completeBrowserGrant(
 	if err := s.checkMember(ctx, owner.TenantID, owner.UserID); err != nil {
 		return err
 	}
-	tokens, status, err := s.exchange(ctx, attempt.app, url.Values{
+	params := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code},
 		"code_verifier": {verifier}, "redirect_uri": {s.browser.redirectURI},
-		"scope": {strings.Join(attempt.scopes, " ")},
-	})
+	}
+	if attempt.mode != consentPersonalAll && attempt.mode != consentPersonalSelected {
+		params.Set("scope", strings.Join(attempt.scopes, " "))
+	}
+	tokens, status, err := s.exchange(ctx, attempt.app, params)
 	if err != nil || status != http.StatusOK || tokens.Error != "" || tokens.Code != 0 {
 		return providerFailure(tokens.providerError, "完成飞书浏览器授权")
 	}

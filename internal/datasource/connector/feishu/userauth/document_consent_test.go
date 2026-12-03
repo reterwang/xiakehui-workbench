@@ -16,6 +16,7 @@ import (
 
 func TestOneConsentRequestsEveryDocumentScopeWithoutUnrelatedBusinessScopes(t *testing.T) {
 	s := newTestOAuth(t)
+	s.sharedConfigured, s.sharedApp = true, testApp
 	ctx := context.Background()
 	enabled, err := normalizeConsentScopes(append(strings.Fields(scopes), documentScopes()...))
 	require.NoError(t, err)
@@ -56,7 +57,7 @@ func TestOneConsentRequestsEveryDocumentScopeWithoutUnrelatedBusinessScopes(t *t
 			return oauthJSONResponse(200, `{"device_code":"fixture-device","user_code":"TEST",
 				"verification_uri":"https://accounts.feishu.cn/device","expires_in":600,"interval":1}`)
 		case r.URL.String() == tokenURL:
-			granted := slices.Clone(requested)
+			granted := append(slices.Clone(requested), "im:message:read", "calendar:calendar:read")
 			if dropScope {
 				granted = slices.DeleteFunc(granted, func(scope string) bool { return scope == "docx:document:create" })
 			}
@@ -90,13 +91,13 @@ func TestOneConsentRequestsEveryDocumentScopeWithoutUnrelatedBusinessScopes(t *t
 	require.NotContains(t, status.AvailableUserScopes, "offline_access")
 	require.NoError(t, s.db.Model(&row).Update("granted_scopes", "im:message:read calendar:calendar:read").Error)
 	startAndPoll := func() PollResult {
-		challenge, err := s.StartDocuments(ctx, 7, "alice", testApp)
+		challenge, err := s.StartPersonalConsent(ctx, 7, "alice", "", "", nil)
 		require.NoError(t, err)
 		attempt := s.pending[attemptOwner{7, "alice"}]
 		attempt.mu.Lock()
 		attempt.nextPoll = time.Now().Add(-time.Second)
 		attempt.mu.Unlock()
-		return s.Poll(ctx, 7, "alice", challenge.Attempt)
+		return s.Poll(ctx, 7, "alice", challenge.Device.Attempt)
 	}
 	dropScope = true
 	require.Equal(t, "failed", startAndPoll().State, "a partial grant must not replace the existing grant")
@@ -157,9 +158,9 @@ func TestDocumentCatalogAndBrowserConsentExcludeOtherBusinessDomains(t *testing.
 			{"scope":"docx:document","token_types":["tenant"]}
 		]}}}`)
 	})
-	challenge, _, err := s.StartBrowserDocuments(context.Background(), 7, "alice", "http://localhost:5173")
+	challenge, err := s.StartPersonalConsent(context.Background(), 7, "alice", "http://localhost:5173", "", nil)
 	require.NoError(t, err)
-	parsed, err := url.Parse(challenge.AuthorizationURL)
+	parsed, err := url.Parse(challenge.Browser.AuthorizationURL)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"offline_access", "docx:document:create", "drive:file:read"},
 		strings.Fields(parsed.Query().Get("scope")))

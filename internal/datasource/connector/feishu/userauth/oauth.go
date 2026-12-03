@@ -74,9 +74,10 @@ type attemptOwner struct {
 type consentMode uint8
 
 const (
-	consentExact consentMode = iota
-	consentDataSource
+	consentDataSource consentMode = iota
 	consentDocumentExpansion
+	consentPersonalAll
+	consentPersonalSelected
 )
 
 type deviceAttempt struct {
@@ -358,9 +359,12 @@ func (s *Service) complete(
 		ClientID: attempt.app.ID, ClientFingerprint: attempt.app.fingerprint(),
 		TenantKey: profile.Data.TenantKey, OpenID: profile.Data.OpenID, AccountName: profile.Data.Name,
 	}
-	if attempt.mode == consentDocumentExpansion {
+	switch attempt.mode {
+	case consentDocumentExpansion:
 		err = s.saveExpandedGrant(ctx, row, attempt.app, tokens)
-	} else {
+	case consentPersonalAll, consentPersonalSelected:
+		err = s.savePersonalGrant(ctx, row, tokens, attempt.mode == consentPersonalAll)
+	default:
 		err = s.saveGrant(ctx, row, tokens)
 	}
 	return profile.Data.Name, err

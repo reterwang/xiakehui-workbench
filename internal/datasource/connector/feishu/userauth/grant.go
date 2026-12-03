@@ -93,6 +93,50 @@ func (s *Service) saveExpandedGrant(ctx context.Context, row grant, app App, tok
 	})
 }
 
+func (s *Service) savePersonalGrant(ctx context.Context, row grant, tokens oauthTokens, allowUnverified bool) error {
+	if err := row.setTokens(tokens); err != nil {
+		return err
+	}
+	if s.db.Name() == "sqlite" {
+		s.sqliteWrite.Lock()
+		defer s.sqliteWrite.Unlock()
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var previous grant
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			"tenant_id = ? AND user_id = ? AND client_id = ?", row.TenantID, row.UserID, row.ClientID,
+		).Take(&previous).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+			if result.Error != nil || result.RowsAffected != 1 {
+				return errors.New("无法保存飞书授权，请刷新连接后重试")
+			}
+			return nil
+		}
+		if err != nil {
+			return errors.New("无法核验原飞书授权，请联系管理员")
+		}
+		if previous.OpenID != row.OpenID || previous.TenantKey != row.TenantKey {
+			return errors.New("请使用此前绑定的飞书账号重新授权")
+		}
+		if previous.ClientFingerprint == row.ClientFingerprint && time.Now().Before(previous.RefreshExpiresAt) {
+			previousScopes := strings.Fields(previous.GrantedScopes)
+			if !allowUnverified && !hasVerifiedScopes(previousScopes) {
+				return errUnverifiedPersonalGrant
+			}
+			if validateTokensFor(tokens, false, previousScopes) != nil {
+				return errors.New("飞书返回的授权未保留原有权限，原连接未更改")
+			}
+		}
+		result := tx.Model(&previous).Select("client_fingerprint", "account_name", "granted_scopes", "access_token",
+			"refresh_token", "access_expires_at", "refresh_expires_at").Updates(row)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return errors.New("无法保存飞书授权，请刷新连接后重试")
+		}
+		return nil
+	})
+}
+
 func (row *grant) setTokens(tokens oauthTokens) error {
 	key := utils.GetAESKey()
 	if key == nil || strings.HasPrefix(tokens.AccessToken, utils.EncPrefix) ||

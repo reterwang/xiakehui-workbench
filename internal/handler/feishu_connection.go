@@ -60,27 +60,31 @@ func (h *FeishuConnectionHandler) Start(c *gin.Context) {
 	if !ok {
 		return
 	}
-	app, configured := h.service.OAuth.DefaultApp()
-	if !configured {
-		c.JSON(400, gin.H{"error": "统一飞书应用尚未配置"})
+	var body struct {
+		Mode   string   `json:"mode" binding:"omitempty,oneof=all selected"`
+		Scopes []string `json:"scopes" binding:"max=4096,dive,max=180"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
+	if c.ShouldBindJSON(&body) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的飞书授权请求"})
 		return
 	}
-	if app.UsesBrowserConsent() {
-		challenge, verifier, err := h.service.OAuth.StartBrowserDocuments(
-			c.Request.Context(), actor.TenantID, actor.UserID, c.GetHeader("Origin"))
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		h.writeBrowserChallenge(c, challenge, verifier)
-		return
-	}
-	challenge, err := h.service.OAuth.StartDocuments(c.Request.Context(), actor.TenantID, actor.UserID, app)
+	challenge, err := h.service.OAuth.StartPersonalConsent(
+		c.Request.Context(), actor.TenantID, actor.UserID, c.GetHeader("Origin"), body.Mode, body.Scopes,
+	)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, challenge)
+	h.writeConsentChallenge(c, challenge)
+}
+
+func (h *FeishuConnectionHandler) writeConsentChallenge(c *gin.Context, challenge userauth.ConsentChallenge) {
+	if challenge.Browser != nil {
+		h.writeBrowserChallenge(c, *challenge.Browser, challenge.Verifier)
+		return
+	}
+	c.JSON(http.StatusOK, challenge.Device)
 }
 
 func (h *FeishuConnectionHandler) writeBrowserChallenge(
@@ -119,11 +123,7 @@ func (h *FeishuConnectionHandler) StartDocumentRequest(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if challenge.Browser != nil {
-		h.writeBrowserChallenge(c, *challenge.Browser, challenge.Verifier)
-		return
-	}
-	c.JSON(http.StatusOK, challenge.Device)
+	h.writeConsentChallenge(c, challenge)
 }
 
 // Permissions downloads the document user permission template without changing the app configuration.

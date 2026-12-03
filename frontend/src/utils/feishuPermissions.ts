@@ -74,6 +74,8 @@ export function feishuPermissionGroups(status: FeishuConnectionStatus | null) {
   const grouped = new Map<string, { key: string; granted: number; entries: { scope: string; state: PermissionState }[] }>()
   if (!status) return []
   const actual = new Set(status.authorized ? status.scopes : [])
+  actual.delete('offline_access')
+  const verified = !status.authorized || actual.size > 0
   const available = new Set(status.available_user_scopes)
   const appMissing = new Set(status.application_missing_scopes)
   const personalMissing = new Set(status.missing_scopes)
@@ -82,7 +84,7 @@ export function feishuPermissionGroups(status: FeishuConnectionStatus | null) {
     const domain = scope.split(':')[0] ?? ''
     const key = documentPermissionGroup(scope) ?? (Object.hasOwn(businessGroups, domain) ? businessGroups[domain] : 'other')
     const state = appMissing.has(scope) ? 'application' : actual.has(scope) ? 'granted'
-      : available.has(scope) || personalMissing.has(scope) ? 'personal' : 'unverified'
+      : verified && (available.has(scope) || personalMissing.has(scope)) ? 'personal' : 'unverified'
     const group = grouped.get(key) ?? { key, granted: 0, entries: [] }
     if (state === 'granted') group.granted++
     group.entries.push({ scope, state })

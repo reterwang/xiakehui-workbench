@@ -53,32 +53,6 @@ func (s *Service) documentConsentScopes(ctx context.Context, app App) ([]string,
 	return normalizeConsentScopes(requested)
 }
 
-// StartDocuments requests every currently enabled document user scope in a single device consent.
-func (s *Service) StartDocuments(
-	ctx context.Context, tenantID uint64, userID string, app App,
-) (DeviceChallenge, error) {
-	requested, err := s.documentConsentScopes(ctx, app)
-	if err != nil {
-		return DeviceChallenge{}, err
-	}
-	return s.startWithScopes(ctx, tenantID, userID, app, requested, consentExact)
-}
-
-// StartBrowserDocuments is the same document-only policy for deployments using browser consent.
-func (s *Service) StartBrowserDocuments(
-	ctx context.Context, tenantID uint64, userID, origin string,
-) (BrowserChallenge, string, error) {
-	app, ok := s.PlatformApp()
-	if !ok {
-		return BrowserChallenge{}, "", errors.New("统一飞书应用尚未配置")
-	}
-	requested, err := s.documentConsentScopes(ctx, app)
-	if err != nil {
-		return BrowserChallenge{}, "", err
-	}
-	return s.startBrowserWithScopes(ctx, tenantID, userID, origin, requested, consentExact)
-}
-
 // DocumentStatus distinguishes account binding, enabled scopes and complete document consent.
 // Data source status keeps its original meaning so existing read-only grants remain usable.
 type DocumentStatus struct {

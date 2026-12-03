@@ -29,13 +29,6 @@ type documentConsentEntry struct {
 	appFingerprint string
 }
 
-// DocumentConsentChallenge carries the device or browser consent flow selected by the app.
-type DocumentConsentChallenge struct {
-	Device   *DeviceChallenge
-	Browser  *BrowserChallenge
-	Verifier string
-}
-
 // NewDocumentRequest issues a short-lived link without initiating OAuth.
 func (s *Service) NewDocumentRequest(
 	ctx context.Context, tenantID uint64, userID string, app App, scope string,
@@ -93,38 +86,31 @@ func (s *Service) DocumentRequest(tenantID uint64, userID, id string) (DocumentC
 // StartDocumentRequest consumes the link and initiates consent for the requested scope.
 func (s *Service) StartDocumentRequest(
 	ctx context.Context, tenantID uint64, userID, id, origin string,
-) (DocumentConsentChallenge, error) {
+) (ConsentChallenge, error) {
 	app, ok := s.DefaultApp()
 	if !ok {
-		return DocumentConsentChallenge{}, errDocumentRequestExpired
+		return ConsentChallenge{}, errDocumentRequestExpired
 	}
 	owner := attemptOwner{tenantID, userID}
 	request, err := s.documentRequest(owner, id, app, false)
 	if err != nil {
-		return DocumentConsentChallenge{}, err
+		return ConsentChallenge{}, err
 	}
 	if err := s.checkDocumentExpansion(ctx, tenantID, userID, app, request.Scope); err != nil {
-		return DocumentConsentChallenge{}, err
+		return ConsentChallenge{}, err
 	}
 	available, err := s.AvailableUserScopes(ctx, app)
 	if err != nil {
-		return DocumentConsentChallenge{}, err
+		return ConsentChallenge{}, err
 	}
 	if !slices.Contains(available, request.Scope) {
-		return DocumentConsentChallenge{}, errors.New("飞书应用未开通这项权限，请联系应用管理员")
+		return ConsentChallenge{}, errors.New("飞书应用未开通这项权限，请联系应用管理员")
 	}
 	if _, err := s.documentRequest(owner, id, app, true); err != nil {
-		return DocumentConsentChallenge{}, err
+		return ConsentChallenge{}, err
 	}
 	requested := []string{"offline_access", request.Scope}
-	if app.browser {
-		challenge, verifier, err := s.startBrowserWithScopes(
-			ctx, tenantID, userID, origin, requested, consentDocumentExpansion,
-		)
-		return DocumentConsentChallenge{Browser: &challenge, Verifier: verifier}, err
-	}
-	challenge, err := s.startWithScopes(ctx, tenantID, userID, app, requested, consentDocumentExpansion)
-	return DocumentConsentChallenge{Device: &challenge}, err
+	return s.startConsent(ctx, tenantID, userID, app, origin, requested, consentDocumentExpansion)
 }
 
 func (s *Service) documentRequest(

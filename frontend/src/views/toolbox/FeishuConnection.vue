@@ -36,8 +36,8 @@
           </p>
           <p v-if="requestState === 'complete'" class="feishu-success">{{ t('feishuConnection.requestComplete') }}</p>
           <p v-if="requestError" class="feishu-error">{{ requestError }}</p>
-          <t-button v-if="requestState === 'ready' && consentRequest" size="small" :loading="starting"
-            :disabled="busy || !status?.enabled" @click="connect(consentRequest.id)">
+          <t-button v-if="requestState === 'ready' && consentRequest" size="small" :loading="starting === 'request'"
+            :disabled="busy || !status?.enabled" @click="connect({ requestID: consentRequest.id })">
             {{ t('feishuConnection.requestAuthorize') }}
           </t-button>
         </template>
@@ -53,17 +53,23 @@
       <p v-else-if="pending" role="status">{{ t('feishuConnection.browserPending') }}</p>
       <p v-if="permissionError" class="feishu-error" role="alert">{{ permissionError }}</p>
       <p v-if="status?.scope_check_error" class="feishu-warning" role="status">{{ status.scope_check_error }}</p>
-      <div v-if="canStartAll || status?.application_missing_scopes?.length" class="feishu-actions feishu-permission-actions">
-        <t-button v-if="canStartAll" size="small" :loading="starting" :disabled="busy" @click="connect()">
-          {{ t(status?.authorization_complete ? 'feishuConnection.renewAll' : 'feishuConnection.authorizeAll') }}
+      <div v-if="canUsePermissionActions || status?.application_missing_scopes?.length" class="feishu-actions feishu-permission-actions">
+        <t-button v-if="canUsePermissionActions" size="small" :loading="starting === 'all'"
+          :disabled="busy || !!starting"
+          @click="connect({ mode: 'all' })">
+          {{ t('feishuConnection.authorizeAll') }}
         </t-button>
-        <t-button v-if="status?.application_missing_scopes?.length" size="small" variant="outline" @click="downloadPermissions">
-          {{ t('feishuConnection.downloadPermissions') }}
+        <t-button v-if="canUsePermissionActions" size="small" variant="outline" :loading="starting === 'selected'"
+          :disabled="busy || !!starting || !selectedScopes.length" @click="authorizeSelected">
+          {{ t('feishuConnection.authorizeSelected') }}
         </t-button>
         <span v-if="status?.application_missing_scopes?.length" class="feishu-warning">
           {{ t('feishuConnection.appMissing', { count: status.application_missing_scopes.length }) }}
         </span>
       </div>
+      <p v-if="continueMode && !pending" role="status">{{ t('feishuConnection.browserContinue', {
+        action: t(continueMode === 'all' ? 'feishuConnection.authorizeAll' : 'feishuConnection.authorizeSelected'),
+      }) }}</p>
       <div v-if="permissionGroups.length" class="feishu-permissions">
         <details v-for="group in permissionGroups" :key="group.key" class="feishu-group">
           <summary>
@@ -74,7 +80,12 @@
           <ul>
             <li v-for="entry in group.entries" :key="entry.scope">
               <span :title="entry.scope">{{ feishuScopeLabel(entry.scope, t) }}</span>
-              <span :class="`feishu-state-${entry.state}`">{{ t(`feishuConnection.scope.states.${entry.state}`) }}</span>
+              <label v-if="selectableScopes.has(entry.scope)" class="feishu-select feishu-state-personal">
+                {{ t('feishuConnection.scope.states.personal') }}
+                <input v-model="selectedScopes" type="checkbox" :value="entry.scope"
+                  :aria-label="feishuScopeLabel(entry.scope, t)" :disabled="busy || !!starting || !canUsePermissionActions">
+              </label>
+              <span v-else :class="`feishu-state-${entry.state}`">{{ t(`feishuConnection.scope.states.${entry.state}`) }}</span>
             </li>
           </ul>
         </details>
@@ -107,16 +118,16 @@ import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { disconnectFeishuConnection, downloadFeishuFile, getFeishuConnection, listFeishuFiles,
-  getFeishuPermissionTemplate, pollFeishuConnection, startFeishuConnection, getFeishuConsentRequest, startFeishuConsentRequest,
+  pollFeishuConnection, startFeishuConnection, getFeishuConsentRequest, startFeishuConsentRequest,
+  type FeishuConnectionChallenge, type FeishuConsentSelection,
   type FeishuConnectionStatus, type FeishuConsentRequest, type FeishuWorkspaceFile } from '@/api/feishu'
-import type { FeishuWikiBrowserChallenge, FeishuWikiDeviceChallenge } from '@/api/datasource'
 import { feishuConsentID, feishuPermissionGroups, feishuScopeLabel } from '@/utils/feishuPermissions'
 
 const { t } = useI18n()
 const route = useRoute()
 const status = ref<FeishuConnectionStatus | null>(null)
 const files = ref<FeishuWorkspaceFile[]>([])
-const challenge = ref<FeishuWikiDeviceChallenge | FeishuWikiBrowserChallenge | null>(null)
+const challenge = ref<FeishuConnectionChallenge | null>(null)
 const consentRequest = ref<FeishuConsentRequest | null>(null)
 const requestState = ref<'' | 'loading' | 'ready' | 'started' | 'complete' | 'error'>('')
 const requestError = ref('')
@@ -125,13 +136,20 @@ const permissionError = ref('')
 const fileError = ref('')
 const busy = ref(false)
 const filesBusy = ref(false)
-const starting = ref(false)
+const starting = ref<'' | 'all' | 'selected' | 'request'>('')
+const continueMode = ref<'' | FeishuConsentSelection['mode']>('')
+const selectedScopes = ref<string[]>([])
 const disconnectOpen = ref(false)
 const pending = computed(() => challenge.value !== null)
 const permissionGroups = computed(() => feishuPermissionGroups(status.value))
 const confirmedScopeCount = computed(() => permissionGroups.value.reduce((sum, group) => sum + group.granted, 0))
 const scopeCount = computed(() => permissionGroups.value.reduce((sum, group) => sum + group.entries.length, 0))
-const canStartAll = computed(() => status.value?.enabled && !pending.value &&
+const selectableScopes = computed(() => {
+  const available = new Set(status.value?.available_user_scopes)
+  return new Set(permissionGroups.value.flatMap(group => group.entries)
+    .filter(entry => entry.state === 'personal' && available.has(entry.scope)).map(entry => entry.scope))
+})
+const canUsePermissionActions = computed(() => status.value?.enabled && !!status.value.available_user_scopes?.length && !pending.value &&
   (requestState.value === '' || requestState.value === 'complete' || requestState.value === 'error'))
 const accountOptions = computed(() => [
   { content: t('feishuConnection.refresh'), value: 'refresh' },
@@ -149,7 +167,7 @@ function errorMessage(value: unknown) {
 }
 function cancelPending() {
   generation++
-  starting.value = false
+  starting.value = ''
   if (timer) clearTimeout(timer)
   challenge.value = null
   popup?.close()
@@ -168,6 +186,8 @@ async function refresh() {
   error.value = ''
   try {
     status.value = await getFeishuConnection(controller.signal)
+    selectedScopes.value = selectedScopes.value.filter(scope => selectableScopes.value.has(scope))
+    if ((continueMode.value === 'selected' && !selectedScopes.value.length) || !selectableScopes.value.size) continueMode.value = ''
     if (status.value.cli_ready) void refreshFiles()
   } catch (value) { if (!controller.signal.aborted) error.value = errorMessage(value) }
   finally { if (!controller.signal.aborted) busy.value = false }
@@ -182,32 +202,38 @@ function trustedURL(value: string) {
     !(url.hostname === 'feishu.cn' || url.hostname.endsWith('.feishu.cn'))) throw new Error(t('feishuConnection.failed'))
   return value
 }
-async function connect(requestID?: string) {
+function authorizeSelected() {
+  const scopes = selectedScopes.value.filter(scope => selectableScopes.value.has(scope))
+  if (scopes.length) return connect({ mode: 'selected', scopes })
+}
+async function connect(selection: FeishuConsentSelection | { requestID: string }) {
   if (starting.value || pending.value) return
+  const request = 'requestID' in selection ? selection : null
+  if (request ? !status.value?.enabled : !canUsePermissionActions.value) return
   cancelPending()
   const current = generation
   const fail = (message: string) => {
     cancelPending()
-    if (requestID) {
+    if (request) {
       requestState.value = 'error'
       requestError.value = message
     } else permissionError.value = message
   }
   permissionError.value = ''
-  if (requestID) requestError.value = ''
+  if (request) requestError.value = ''
   if (status.value?.browser) {
     popup = window.open('', '_blank')
     if (!popup) {
-      if (requestID) requestError.value = t('feishuConnection.popupBlocked')
+      if (request) requestError.value = t('feishuConnection.popupBlocked')
       else permissionError.value = t('feishuConnection.popupBlocked')
       return
     }
     popup.opener = null
   }
-  starting.value = true
+  starting.value = 'requestID' in selection ? 'request' : selection.mode
   try {
-    const next = await (requestID ? startFeishuConsentRequest(requestID, controller.signal)
-      : startFeishuConnection(controller.signal))
+    const next = await ('requestID' in selection ? startFeishuConsentRequest(selection.requestID, controller.signal)
+      : startFeishuConnection(selection, controller.signal))
     if (controller.signal.aborted || generation !== current) return
     const target = trustedURL('verification_url' in next ? next.verification_url : next.authorization_url)
     if ('authorization_url' in next) {
@@ -215,7 +241,7 @@ async function connect(requestID?: string) {
       popup.location.href = target
     }
     challenge.value = next
-    if (requestID) requestState.value = 'started'
+    if (request) requestState.value = 'started'
     const expiresAt = Date.now() + next.expires_in * 1000
     const poll = async () => {
       if (controller.signal.aborted || generation !== current) return
@@ -225,7 +251,12 @@ async function connect(requestID?: string) {
         if (controller.signal.aborted || generation !== current) return
         if (result.state === 'authorized') {
           cancelPending()
-          if (requestID) requestState.value = 'complete'
+          if ('requestID' in selection) requestState.value = 'complete'
+          else {
+            const remaining = 'authorization_url' in next ? next.remaining_scopes : undefined
+            continueMode.value = remaining?.length ? selection.mode : ''
+            selectedScopes.value = selection.mode === 'selected' ? remaining ?? [] : []
+          }
           await refresh()
           return
         }
@@ -238,11 +269,13 @@ async function connect(requestID?: string) {
     }
     timer = setTimeout(poll, Math.max(next.poll_after, 1) * 1000)
   } catch (value) { if (!controller.signal.aborted && generation === current) fail(errorMessage(value)) }
-  finally { if (!controller.signal.aborted && generation === current) starting.value = false }
+  finally { if (!controller.signal.aborted && generation === current) starting.value = '' }
 }
 async function disconnect() {
   disconnectOpen.value = false
   cancelPending()
+  selectedScopes.value = []
+  continueMode.value = ''
   if (requestState.value === 'ready' || requestState.value === 'started') {
     requestState.value = 'error'
     requestError.value = t('feishuConnection.requestInvalid')
@@ -261,18 +294,10 @@ async function download(path: string) {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch (value) { if (!controller.signal.aborted) fileError.value = errorMessage(value) }
 }
-async function downloadPermissions() {
-  try {
-    const template = await getFeishuPermissionTemplate(controller.signal)
-    if (controller.signal.aborted) return
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ scopes: template.scopes }, null, 2)], { type: 'application/json' }))
-    const link = document.createElement('a')
-    link.href = url; link.download = 'feishu-document-user-scopes.json'; link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch (value) { if (!controller.signal.aborted) permissionError.value = errorMessage(value) }
-}
 watch(() => route.query.authorization, async (id, _previous, onCleanup) => {
   cancelPending()
+  selectedScopes.value = []
+  continueMode.value = ''
   consentRequest.value = null
   requestError.value = ''
   requestState.value = ''
@@ -332,5 +357,7 @@ p { margin: var(--app-space-3) 0 0; color: var(--td-text-color-secondary); line-
 .feishu-group li, .feishu-files li { display: flex; align-items: center; justify-content: space-between; gap: var(--app-space-3); padding: var(--app-space-2) 0; }
 .feishu-group li > :last-child { flex: none; font-size: var(--app-text-sm); }
 .feishu-group li > :first-child, .feishu-files li > span { overflow-wrap: anywhere; }
+.feishu-select { display: inline-flex; align-items: center; gap: var(--app-space-2); cursor: pointer; }
+.feishu-select input { margin: 0; accent-color: var(--td-brand-color); }
 small { margin-inline-start: var(--app-space-1); white-space: nowrap; }
 </style>

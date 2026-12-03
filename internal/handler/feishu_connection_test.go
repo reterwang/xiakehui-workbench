@@ -63,6 +63,11 @@ func TestMyFeishuConnectionRequiresActiveWebMemberAndDoesNotExposeCredentials(t 
 	}
 	w = invoke(ctx, http.MethodPost, "/api/v1/me/feishu/start", "", h.Start)
 	require.Equal(t, http.StatusBadRequest, w.Code)
+	for _, body := range []string{`{"mode":"everything"}`, `{"mode":"selected","scopes":"im:message:read"}`} {
+		w = invoke(ctx, http.MethodPost, "/api/v1/me/feishu/start", body, h.Start)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Contains(t, w.Body.String(), "无效的飞书授权请求")
+	}
 	w = invoke(ctx, http.MethodGet, "/api/v1/me/feishu/authorization/not-found", "", h.DocumentRequest)
 	require.Equal(t, http.StatusNotFound, w.Code)
 	w = invoke(ctx, http.MethodPost, "/api/v1/me/feishu/authorization/not-found", "", h.StartDocumentRequest)
