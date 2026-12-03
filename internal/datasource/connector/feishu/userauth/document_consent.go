@@ -83,6 +83,7 @@ func (s *Service) StartBrowserDocuments(
 // Data source status keeps its original meaning so existing read-only grants remain usable.
 type DocumentStatus struct {
 	Status
+	AvailableUserScopes      []string `json:"available_user_scopes,omitempty"`
 	RequiredScopes           []string `json:"required_scopes"`
 	MissingScopes            []string `json:"missing_scopes"`
 	ApplicationMissingScopes []string `json:"application_missing_scopes"`
@@ -108,6 +109,8 @@ func (s *Service) DocumentStatus(
 		result.ScopeCheckError = err.Error()
 		return result, nil
 	}
+	available = slices.DeleteFunc(available, func(scope string) bool { return scope == "offline_access" })
+	result.AvailableUserScopes = available
 	for _, scope := range available {
 		// A valid renewable grant already establishes offline consent; providers may omit it in token.scope.
 		if !IsDocumentScope(scope) || slices.Contains(result.RequiredScopes, scope) {

@@ -79,6 +79,13 @@ func TestOneConsentRequestsEveryDocumentScopeWithoutUnrelatedBusinessScopes(t *t
 	require.False(t, status.AuthorizationComplete, "unknown legacy scope coverage is never called complete")
 	require.Contains(t, status.MissingScopes, "docx:document:create")
 	require.Empty(t, status.ApplicationMissingScopes)
+	for _, scope := range []string{"im:message:read", "calendar:calendar:read", "approval:instance:read", "mail:user_mailbox:read"} {
+		require.Contains(t, status.AvailableUserScopes, scope)
+		require.NotContains(t, status.RequiredScopes, scope)
+		require.NotContains(t, status.MissingScopes, scope)
+	}
+	require.NotContains(t, status.AvailableUserScopes, "tenant:admin")
+	require.NotContains(t, status.AvailableUserScopes, "offline_access")
 	require.NoError(t, s.db.Model(&row).Update("granted_scopes", "im:message:read calendar:calendar:read").Error)
 	startAndPoll := func() PollResult {
 		challenge, err := s.StartDocuments(ctx, 7, "alice", testApp)
@@ -124,6 +131,7 @@ func TestOneConsentRequestsEveryDocumentScopeWithoutUnrelatedBusinessScopes(t *t
 	require.True(t, status.Authorized)
 	require.False(t, status.AuthorizationComplete)
 	require.NotEmpty(t, status.ScopeCheckError)
+	require.Empty(t, status.AvailableUserScopes)
 }
 
 func TestDocumentCatalogAndBrowserConsentExcludeOtherBusinessDomains(t *testing.T) {

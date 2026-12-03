@@ -23,7 +23,7 @@
     </section>
     <section class="feishu-card">
       <div class="feishu-heading">
-        <h3>{{ t('feishuConnection.documentPermissions') }}</h3>
+        <h3>{{ t('feishuConnection.allPermissions') }}</h3>
         <span v-if="permissionGroups.length" class="feishu-count">
           {{ t('feishuConnection.coverage', { granted: confirmedScopeCount, total: scopeCount }) }}
         </span>

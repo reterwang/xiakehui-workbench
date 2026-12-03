@@ -6,6 +6,7 @@ export interface FeishuConnectionStatus {
   authorized: boolean
   account_name?: string
   scopes?: string[]
+  available_user_scopes?: string[]
   required_scopes: string[]
   missing_scopes: string[]
   application_missing_scopes: string[]
