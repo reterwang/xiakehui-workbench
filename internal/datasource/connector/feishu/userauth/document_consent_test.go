@@ -79,7 +79,9 @@ func TestOneConsentRequestsEveryDocumentScopeWithoutUnrelatedBusinessScopes(t *t
 	require.False(t, status.AuthorizationComplete, "unknown legacy scope coverage is never called complete")
 	require.Contains(t, status.MissingScopes, "docx:document:create")
 	require.Empty(t, status.ApplicationMissingScopes)
-	for _, scope := range []string{"im:message:read", "calendar:calendar:read", "approval:instance:read", "mail:user_mailbox:read"} {
+	for _, scope := range []string{
+		"im:message:read", "calendar:calendar:read", "approval:instance:read", "mail:user_mailbox:read",
+	} {
 		require.Contains(t, status.AvailableUserScopes, scope)
 		require.NotContains(t, status.RequiredScopes, scope)
 		require.NotContains(t, status.MissingScopes, scope)
