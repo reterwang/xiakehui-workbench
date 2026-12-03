@@ -27,12 +27,13 @@ func documentScopes() []string {
 	return template.Scopes.User
 }
 
-func isDocumentScope(scope string) bool {
+// IsDocumentScope reports whether the scope belongs to a document capability.
+func IsDocumentScope(scope string) bool {
 	prefix, _, _ := strings.Cut(scope, ":")
-	return scope == "search:docs:read" || slices.Contains([]string{
+	return consentScopePattern.MatchString(scope) && (scope == "search:docs:read" || slices.Contains([]string{
 		"docx", "docs", "drive", "wiki", "board", "sheets", "base", "bitable", "slides", "space",
 		"markdown", "mindnote", "mindnotes",
-	}, prefix)
+	}, prefix))
 }
 
 func (s *Service) documentConsentScopes(ctx context.Context, app App) ([]string, error) {
@@ -42,7 +43,7 @@ func (s *Service) documentConsentScopes(ctx context.Context, app App) ([]string,
 	}
 	requested := []string{"offline_access"}
 	for _, scope := range available {
-		if isDocumentScope(scope) {
+		if IsDocumentScope(scope) {
 			requested = append(requested, scope)
 		}
 	}
@@ -60,7 +61,7 @@ func (s *Service) StartDocuments(
 	if err != nil {
 		return DeviceChallenge{}, err
 	}
-	return s.startWithScopes(ctx, tenantID, userID, app, requested, false)
+	return s.startWithScopes(ctx, tenantID, userID, app, requested, consentExact)
 }
 
 // StartBrowserDocuments is the same document-only policy for deployments using browser consent.
@@ -75,7 +76,7 @@ func (s *Service) StartBrowserDocuments(
 	if err != nil {
 		return BrowserChallenge{}, "", err
 	}
-	return s.startBrowserWithScopes(ctx, tenantID, userID, origin, requested, false)
+	return s.startBrowserWithScopes(ctx, tenantID, userID, origin, requested, consentExact)
 }
 
 // DocumentStatus distinguishes account binding, enabled scopes and complete document consent.
@@ -109,7 +110,7 @@ func (s *Service) DocumentStatus(
 	}
 	for _, scope := range available {
 		// A valid renewable grant already establishes offline consent; providers may omit it in token.scope.
-		if !isDocumentScope(scope) || slices.Contains(result.RequiredScopes, scope) {
+		if !IsDocumentScope(scope) || slices.Contains(result.RequiredScopes, scope) {
 			continue
 		}
 		result.RequiredScopes = append(result.RequiredScopes, scope)

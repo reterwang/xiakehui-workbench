@@ -12,7 +12,7 @@
           {{ t(selectedItem.action) }}
         </t-button>
       </div>
-      <p class="toolbox-subtitle" style="--wails-draggable: drag">
+      <p v-if="selectedItem?.key !== 'feishu'" class="toolbox-subtitle" style="--wails-draggable: drag">
         {{ t(selectedItem?.description ?? 'toolbox.description') }}
         <t-tooltip v-if="selectedItem && 'help' in selectedItem" :content="t(selectedItem.help)" placement="bottom"
           overlay-class-name="skill-settings__help-tooltip">

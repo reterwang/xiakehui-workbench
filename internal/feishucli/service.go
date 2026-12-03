@@ -67,9 +67,11 @@ func (s *Service) Run(ctx context.Context, actor Actor, request Request) (Result
 	if err != nil || current != actor {
 		return Result{}, errors.New("飞书调用身份已变化，请重新连接")
 	}
-	var appID, token string
+	var app userauth.App
+	var token string
 	if request.Mode == "call" {
-		app, ok := s.OAuth.DefaultApp()
+		var ok bool
+		app, ok = s.OAuth.DefaultApp()
 		if !ok {
 			return Result{}, errors.New("统一飞书应用尚未配置")
 		}
@@ -77,11 +79,14 @@ func (s *Service) Run(ctx context.Context, actor Actor, request Request) (Result
 		if err != nil {
 			return Result{}, errors.New("飞书授权已失效，请到工具箱 → 我的飞书连接重新授权")
 		}
-		appID = app.ID
 	}
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-	return s.client.Run(ctx, actor, appID, token, request)
+	runCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	result, err := s.client.Run(runCtx, actor, app.ID, token, request)
+	cancel()
+	if err == nil && request.Mode == "call" {
+		result.Permission = s.documentPermissionAction(ctx, actor, app, request, result)
+	}
+	return result, err
 }
 
 // Help reads metadata only after rechecking the current member identity.

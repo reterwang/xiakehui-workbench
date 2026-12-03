@@ -335,6 +335,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 			v1.DELETE("/me/feishu", connection.Disconnect)
 			v1.GET("/me/feishu/files", connection.Files)
 			v1.GET("/me/feishu/permissions", connection.Permissions)
+			v1.GET("/me/feishu/authorization/:requestID", connection.DocumentRequest)
+			v1.POST("/me/feishu/authorization/:requestID", connection.StartDocumentRequest)
 		}
 		RegisterWebSearchRoutes(v1, params.WebSearchHandler, rbacGuards)
 		RegisterWebSearchProviderRoutes(v1, params.WebSearchProviderHandler, params.WebSearchCredentialsHandler, rbacGuards)

@@ -155,14 +155,15 @@ func (h *FeishuWikiOAuthHandler) Callback(c *gin.Context) {
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(feishuWikiVerifierCookie, "", -1, userauth.CallbackPath, "", h.oauth.SecureBrowserCookie(), true)
 	if c.Query("error") != "" {
-		c.String(http.StatusBadRequest, "飞书授权已取消或未通过。请关闭此窗口，返回数据源重试。")
+		_ = h.oauth.DenyBrowser(c.Request.Context(), c.Query("state"), verifier)
+		c.String(http.StatusBadRequest, "飞书授权已取消或未通过。请关闭此窗口，返回发起授权的页面。")
 		return
 	}
 	if err := h.oauth.CompleteBrowser(c.Request.Context(), c.Query("state"), verifier, c.Query("code")); err != nil {
 		c.String(http.StatusBadRequest, "%s", err.Error())
 		return
 	}
-	c.String(http.StatusOK, "已授权飞书账号。请关闭此窗口，返回数据源配置并测试连接。")
+	c.String(http.StatusOK, "已授权飞书账号。请关闭此窗口，返回发起授权的页面。")
 }
 
 // Poll returns the progress of the current member's authorization attempt.

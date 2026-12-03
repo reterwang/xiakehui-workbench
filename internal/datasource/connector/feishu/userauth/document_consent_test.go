@@ -130,7 +130,7 @@ func TestDocumentCatalogAndBrowserConsentExcludeOtherBusinessDomains(t *testing.
 	require.NotEmpty(t, documentScopes())
 	for _, scope := range documentScopes() {
 		require.True(t, consentScopePattern.MatchString(scope))
-		require.True(t, isDocumentScope(scope), scope)
+		require.True(t, IsDocumentScope(scope), scope)
 	}
 	t.Setenv("FEISHU_WIKI_OAUTH_REDIRECT_URI", "http://localhost:5173"+CallbackPath)
 	s := NewConfiguredService(newTestOAuth(t).db, &config.Config{FeishuAuth: &config.FeishuAuthConfig{

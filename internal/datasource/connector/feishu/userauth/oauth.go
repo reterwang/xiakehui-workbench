@@ -71,11 +71,20 @@ type attemptOwner struct {
 	UserID   string
 }
 
+type consentMode uint8
+
+const (
+	consentExact consentMode = iota
+	consentDataSource
+	consentDocumentExpansion
+)
+
 type deviceAttempt struct {
 	mu         sync.Mutex
 	id         string
 	app        App
 	scopes     []string
+	mode       consentMode
 	deviceCode string
 	expires    time.Time
 	interval   time.Duration
@@ -89,6 +98,7 @@ type Service struct {
 	client           *http.Client
 	pendingMu        sync.Mutex
 	pending          map[attemptOwner]*deviceAttempt
+	documentRequests map[string]documentConsentEntry
 	sqliteWrite      sync.Mutex
 	browser          browserOAuthConfig
 	sharedApp        App
@@ -97,10 +107,13 @@ type Service struct {
 
 // NewService constructs a grant service backed by the workspace database.
 func NewService(db *gorm.DB) *Service {
-	return &Service{db: db, pending: make(map[attemptOwner]*deviceAttempt), client: &http.Client{
-		Timeout:       12 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &Service{
+		db: db, pending: make(map[attemptOwner]*deviceAttempt),
+		documentRequests: make(map[string]documentConsentEntry), client: &http.Client{
+			Timeout:       12 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
 }
 
 // Enabled reports whether the service can store encrypted user grants.
@@ -148,11 +161,11 @@ func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app
 func (s *Service) StartWithScopes(
 	ctx context.Context, tenantID uint64, userID string, app App, requested []string,
 ) (DeviceChallenge, error) {
-	return s.startWithScopes(ctx, tenantID, userID, app, requested, true)
+	return s.startWithScopes(ctx, tenantID, userID, app, requested, consentDataSource)
 }
 
 func (s *Service) startWithScopes(
-	ctx context.Context, tenantID uint64, userID string, app App, requested []string, retainExisting bool,
+	ctx context.Context, tenantID uint64, userID string, app App, requested []string, mode consentMode,
 ) (DeviceChallenge, error) {
 	if !s.Enabled() || !app.valid() {
 		return DeviceChallenge{}, datasource.ErrFeishuOAuthUnavailable
@@ -162,7 +175,7 @@ func (s *Service) startWithScopes(
 	}
 	owner := attemptOwner{tenantID, userID}
 	var err error
-	if retainExisting {
+	if mode == consentDataSource {
 		requested, err = s.consentScopes(ctx, tenantID, userID, app, requested)
 	} else {
 		requested, err = normalizeConsentScopes(requested)
@@ -170,7 +183,7 @@ func (s *Service) startWithScopes(
 	if err != nil {
 		return DeviceChallenge{}, err
 	}
-	attempt := &deviceAttempt{id: rand.Text(), app: app, scopes: requested}
+	attempt := &deviceAttempt{id: rand.Text(), app: app, scopes: requested, mode: mode}
 	attempt.mu.Lock()
 	defer attempt.mu.Unlock()
 	forget, err := s.reserveAttempt(owner, attempt)
@@ -340,11 +353,16 @@ func (s *Service) complete(
 	if s.pending[owner] != attempt || !time.Now().Before(attempt.expires) {
 		return "", errors.New("本次飞书授权已失效，请重新扫码")
 	}
-	err = s.saveGrant(ctx, grant{
+	row := grant{
 		TenantID: owner.TenantID, UserID: owner.UserID,
 		ClientID: attempt.app.ID, ClientFingerprint: attempt.app.fingerprint(),
 		TenantKey: profile.Data.TenantKey, OpenID: profile.Data.OpenID, AccountName: profile.Data.Name,
-	}, tokens)
+	}
+	if attempt.mode == consentDocumentExpansion {
+		err = s.saveExpandedGrant(ctx, row, attempt.app, tokens)
+	} else {
+		err = s.saveGrant(ctx, row, tokens)
+	}
 	return profile.Data.Name, err
 }
 

@@ -101,11 +101,11 @@ func (s *Service) StartBrowser(
 func (s *Service) StartBrowserWithScopes(
 	ctx context.Context, tenantID uint64, userID, origin string, requested []string,
 ) (BrowserChallenge, string, error) {
-	return s.startBrowserWithScopes(ctx, tenantID, userID, origin, requested, true)
+	return s.startBrowserWithScopes(ctx, tenantID, userID, origin, requested, consentDataSource)
 }
 
 func (s *Service) startBrowserWithScopes(
-	ctx context.Context, tenantID uint64, userID, origin string, requested []string, retainExisting bool,
+	ctx context.Context, tenantID uint64, userID, origin string, requested []string, mode consentMode,
 ) (BrowserChallenge, string, error) {
 	app, ok := s.PlatformApp()
 	if !ok {
@@ -118,7 +118,7 @@ func (s *Service) startBrowserWithScopes(
 		return BrowserChallenge{}, "", err
 	}
 	var err error
-	if retainExisting {
+	if mode == consentDataSource {
 		requested, err = s.consentScopes(ctx, tenantID, userID, app, requested)
 	} else {
 		requested, err = normalizeConsentScopes(requested)
@@ -141,7 +141,9 @@ func (s *Service) startBrowserWithScopes(
 	if err != nil {
 		return BrowserChallenge{}, "", err
 	}
-	attempt := &deviceAttempt{id: challenge, app: app, scopes: requested, expires: time.Now().Add(BrowserOAuthTTL)}
+	attempt := &deviceAttempt{
+		id: challenge, app: app, scopes: requested, mode: mode, expires: time.Now().Add(BrowserOAuthTTL),
+	}
 	forget, err := s.reserveAttempt(owner, attempt)
 	if err != nil {
 		return BrowserChallenge{}, "", err
@@ -162,26 +164,42 @@ func (s *Service) startBrowserWithScopes(
 
 // CompleteBrowser verifies the browser callback and completes the pending grant.
 func (s *Service) CompleteBrowser(ctx context.Context, state, verifier, code string) error {
+	if code == "" {
+		return errors.New("飞书授权请求无效或已取消，请重新发起授权")
+	}
+	return s.resolveBrowser(ctx, state, verifier, code)
+}
+
+// DenyBrowser verifies a cancellation callback without changing the stored grant.
+func (s *Service) DenyBrowser(ctx context.Context, state, verifier string) error {
+	return s.resolveBrowser(ctx, state, verifier, "")
+}
+
+func (s *Service) resolveBrowser(ctx context.Context, state, verifier, code string) error {
 	if _, ok := s.PlatformApp(); !ok || len(verifier) != base64.RawURLEncoding.EncodedLen(32) ||
-		code == "" || len(state) > 4096 || !strings.HasPrefix(state, utils.EncPrefix) {
-		return errors.New("飞书授权请求无效或已取消，请返回数据源重新授权")
+		len(state) > 4096 || !strings.HasPrefix(state, utils.EncPrefix) {
+		return errors.New("飞书授权请求无效或已取消，请重新发起授权")
 	}
 	plain, err := utils.DecryptStoredSecret(state)
 	var pending browserState
 	if err != nil || json.Unmarshal([]byte(plain), &pending) != nil ||
 		subtle.ConstantTimeCompare([]byte(pending.Challenge), []byte(browserChallengeFor(verifier))) != 1 {
-		return errors.New("飞书授权请求无效，请返回数据源重新授权")
+		return errors.New("飞书授权请求无效，请重新发起授权")
 	}
 	s.pendingMu.Lock()
 	attempt := s.pending[pending.Owner]
 	s.pendingMu.Unlock()
 	if attempt == nil || attempt.id != pending.Challenge {
-		return errors.New("飞书授权请求已过期，请返回数据源重新授权")
+		return errors.New("飞书授权请求已过期，请重新发起授权")
 	}
 	attempt.mu.Lock()
 	defer attempt.mu.Unlock()
 	if !attempt.app.browser || !time.Now().Before(attempt.expires) || attempt.result.State != "" {
-		return errors.New("飞书授权请求已结束，请返回数据源")
+		return errors.New("飞书授权请求已结束，请返回发起授权的页面")
+	}
+	if code == "" {
+		attempt.finish("denied", "", "")
+		return nil
 	}
 	if err := s.completeBrowserGrant(ctx, pending.Owner, attempt, verifier, code); err != nil {
 		attempt.finish("failed", "", err.Error())

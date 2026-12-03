@@ -72,10 +72,7 @@ func (h *FeishuConnectionHandler) Start(c *gin.Context) {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		c.SetSameSite(http.SameSiteLaxMode)
-		c.SetCookie(feishuWikiVerifierCookie, verifier, int(userauth.BrowserOAuthTTL.Seconds()),
-			userauth.CallbackPath, "", h.service.OAuth.SecureBrowserCookie(), true)
-		c.JSON(200, challenge)
+		h.writeBrowserChallenge(c, challenge, verifier)
 		return
 	}
 	challenge, err := h.service.OAuth.StartDocuments(c.Request.Context(), actor.TenantID, actor.UserID, app)
@@ -84,6 +81,49 @@ func (h *FeishuConnectionHandler) Start(c *gin.Context) {
 		return
 	}
 	c.JSON(200, challenge)
+}
+
+func (h *FeishuConnectionHandler) writeBrowserChallenge(
+	c *gin.Context, challenge userauth.BrowserChallenge, verifier string,
+) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(feishuWikiVerifierCookie, verifier, int(userauth.BrowserOAuthTTL.Seconds()),
+		userauth.CallbackPath, "", h.service.OAuth.SecureBrowserCookie(), true)
+	c.JSON(http.StatusOK, challenge)
+}
+
+// DocumentRequest returns the authenticated caller's pending scope request.
+func (h *FeishuConnectionHandler) DocumentRequest(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	request, err := h.service.OAuth.DocumentRequest(actor.TenantID, actor.UserID, c.Param("requestID"))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, request)
+}
+
+// StartDocumentRequest starts OAuth after the caller confirms the preview.
+func (h *FeishuConnectionHandler) StartDocumentRequest(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	challenge, err := h.service.OAuth.StartDocumentRequest(
+		c.Request.Context(), actor.TenantID, actor.UserID, c.Param("requestID"), c.GetHeader("Origin"),
+	)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if challenge.Browser != nil {
+		h.writeBrowserChallenge(c, *challenge.Browser, challenge.Verifier)
+		return
+	}
+	c.JSON(http.StatusOK, challenge.Device)
 }
 
 // Permissions downloads the document user permission template without changing the app configuration.

@@ -69,6 +69,30 @@ func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) 
 	return nil
 }
 
+func (s *Service) saveExpandedGrant(ctx context.Context, row grant, app App, tokens oauthTokens) error {
+	if s.db.Name() == "sqlite" {
+		s.sqliteWrite.Lock()
+		defer s.sqliteWrite.Unlock()
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		previous, err := s.load(tx.Clauses(clause.Locking{Strength: "UPDATE"}), row.TenantID, row.UserID, app)
+		if err != nil || !time.Now().Before(previous.RefreshExpiresAt) || previous.GrantedScopes == "" {
+			return errors.New("原飞书授权已失效或未核验，请在连接页更新授权")
+		}
+		if previous.OpenID != row.OpenID || previous.TenantKey != row.TenantKey {
+			return errors.New("请使用此前绑定的飞书账号重新授权")
+		}
+		if validateTokensFor(tokens, false, strings.Fields(previous.GrantedScopes)) != nil {
+			return errors.New("飞书返回的授权未保留原有权限，原连接未更改")
+		}
+		previous.AccountName = row.AccountName
+		if err := previous.setTokens(tokens); err != nil {
+			return err
+		}
+		return tx.Save(&previous).Error
+	})
+}
+
 func (row *grant) setTokens(tokens oauthTokens) error {
 	key := utils.GetAESKey()
 	if key == nil || strings.HasPrefix(tokens.AccessToken, utils.EncPrefix) ||

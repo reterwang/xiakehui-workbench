@@ -54,12 +54,18 @@ func TestMyFeishuConnectionRequiresActiveWebMemberAndDoesNotExposeCredentials(t 
 		types.WithPrincipalAuthSource(ctx, "api_key"),
 		types.WithCaller(ctx, types.Caller{TenantID: 8, UserID: "member"}),
 	} {
-		for _, handle := range []gin.HandlerFunc{h.Status, h.Start, h.Poll, h.Disconnect, h.Files, h.Permissions} {
+		for _, handle := range []gin.HandlerFunc{
+			h.Status, h.Start, h.Poll, h.Disconnect, h.Files, h.Permissions, h.DocumentRequest, h.StartDocumentRequest,
+		} {
 			w = invoke(invalid, http.MethodPost, "/api/v1/me/feishu", `{}`, handle)
 			require.Equal(t, http.StatusForbidden, w.Code)
 		}
 	}
 	w = invoke(ctx, http.MethodPost, "/api/v1/me/feishu/start", "", h.Start)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = invoke(ctx, http.MethodGet, "/api/v1/me/feishu/authorization/not-found", "", h.DocumentRequest)
+	require.Equal(t, http.StatusNotFound, w.Code)
+	w = invoke(ctx, http.MethodPost, "/api/v1/me/feishu/authorization/not-found", "", h.StartDocumentRequest)
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = invoke(ctx, http.MethodPost, "/api/v1/me/feishu/poll", `{}`, h.Poll)
 	require.Equal(t, http.StatusBadRequest, w.Code)

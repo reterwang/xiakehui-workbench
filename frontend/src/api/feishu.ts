@@ -16,10 +16,16 @@ export interface FeishuConnectionStatus {
   cli_version: string
 }
 export interface FeishuWorkspaceFile { path: string; size: number }
+export interface FeishuConsentRequest { id: string; scope: string; expires_at: string }
 export const getFeishuConnection = (signal?: AbortSignal) =>
   get<FeishuConnectionStatus>('/api/v1/me/feishu', { signal })
 export const startFeishuConnection = (signal?: AbortSignal) =>
   post<FeishuWikiDeviceChallenge | FeishuWikiBrowserChallenge>('/api/v1/me/feishu/start', {}, { signal, timeout: 45_000 })
+const consentPath = (id: string) => `/api/v1/me/feishu/authorization/${encodeURIComponent(id)}`
+export const getFeishuConsentRequest = (id: string, signal?: AbortSignal) =>
+  get<FeishuConsentRequest>(consentPath(id), { signal })
+export const startFeishuConsentRequest = (id: string, signal?: AbortSignal) =>
+  post<FeishuWikiDeviceChallenge | FeishuWikiBrowserChallenge>(consentPath(id), {}, { signal, timeout: 45_000 })
 export const pollFeishuConnection = (attempt: string, signal?: AbortSignal) =>
   post<{ state: string; account_name?: string; poll_after?: number; message?: string }>(
     '/api/v1/me/feishu/poll', { attempt }, { signal })

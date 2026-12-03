@@ -102,7 +102,13 @@ func (s *Service) Disconnect(ctx context.Context, tenantID uint64, userID string
 		return err
 	}
 	s.pendingMu.Lock()
-	delete(s.pending, attemptOwner{tenantID, userID})
+	owner := attemptOwner{tenantID, userID}
+	delete(s.pending, owner)
+	for id, request := range s.documentRequests {
+		if request.owner == owner {
+			delete(s.documentRequests, id)
+		}
+	}
 	s.pendingMu.Unlock()
 	if s.db.Name() == "sqlite" {
 		s.sqliteWrite.Lock()

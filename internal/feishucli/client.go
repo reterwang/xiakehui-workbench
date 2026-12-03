@@ -53,14 +53,15 @@ type Request struct {
 
 // Result contains bounded CLI output and optional workspace artifacts.
 type Result struct {
-	ExitCode  int    `json:"exit_code"`
-	Stdout    string `json:"stdout"`
-	Stderr    string `json:"stderr"`
-	Error     string `json:"error,omitempty"`
-	Truncated bool   `json:"truncated"`
-	TimedOut  bool   `json:"timed_out"`
-	Files     []File `json:"files,omitempty"`
-	File      string `json:"file,omitempty"`
+	ExitCode   int               `json:"exit_code"`
+	Stdout     string            `json:"stdout"`
+	Stderr     string            `json:"stderr"`
+	Permission *PermissionAction `json:"-"`
+	Error      string            `json:"error,omitempty"`
+	Truncated  bool              `json:"truncated"`
+	TimedOut   bool              `json:"timed_out"`
+	Files      []File            `json:"files,omitempty"`
+	File       string            `json:"file,omitempty"`
 }
 
 // Client creates and cleans up invocation containers through the local Docker daemon.

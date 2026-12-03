@@ -74,7 +74,8 @@ func RegisterFeishuCLI(
 			"workspace_files copies session sandbox sources to Feishu-relative destinations before the command; "+
 			"never generate base64. Generated files can be downloaded in Toolbox > My Feishu connection. "+
 			"Feishu enforces the caller's resource permissions. The connection page requests document scopes only. "+
-			"For missing document scopes, open the connection page and distinguish app scopes from user consent. "+
+			"When the result includes feishu_permission, explain the displayed action and stop. "+
+			"Never generate or relay authorization URLs yourself, or retry before the user returns. "+
 			"For other domains do not promise that scanning this page grants them. "+
 			"missing_scopes from a single API are alternatives (one of them), not an AND requirement. "+
 			"Do not retry uncertain writes without checking the result.",
@@ -190,6 +191,9 @@ func (t *feishuCLIInvocation) Execute(ctx context.Context, raw json.RawMessage) 
 	if result.Error != "" {
 		return feishuCLIFailure(errors.New(result.Error)), nil
 	}
+	if result.Permission != nil {
+		return feishuPermissionResult(result.Permission), nil
+	}
 	output := result.Stdout
 	if result.ExitCode != 0 {
 		output = result.Stderr
@@ -251,4 +255,17 @@ func feishuCLIFailure(err error) *types.ToolResult {
 	return &types.ToolResult{Success: false, Error: err.Error(), Data: map[string]any{
 		"connection_action": map[string]string{"type": "open_connection_card", "path": feishucli.ConnectionPath},
 	}}
+}
+
+func feishuPermissionResult(action *feishucli.PermissionAction) *types.ToolResult {
+	var message string
+	switch action.Kind {
+	case "user_scope":
+		message = "本次操作需补充飞书权限：" + action.Scope + "。请用户在对话中的授权卡片确认，确认后再继续。"
+	case "app_scope":
+		message = "飞书企业应用尚未开通所需权限。请应用管理员处理，个人补授权无法解决。"
+	default:
+		message = "飞书拒绝了目标资源的访问，请核对本人对该文档或文件夹的访问权限。"
+	}
+	return &types.ToolResult{Error: message, Data: map[string]any{"feishu_permission": action}}
 }
