@@ -37,17 +37,17 @@ func (h *FeishuConnectionHandler) Status(c *gin.Context) {
 		return
 	}
 	app, configured := h.service.OAuth.DefaultApp()
-	var status userauth.Status
+	var status userauth.DocumentStatus
 	if configured {
 		var err error
-		status, err = h.service.OAuth.Status(c.Request.Context(), actor.TenantID, actor.UserID, app)
+		status, err = h.service.OAuth.DocumentStatus(c.Request.Context(), actor.TenantID, actor.UserID, app)
 		if err != nil {
 			c.JSON(500, gin.H{"error": "无法查询飞书连接状态"})
 			return
 		}
 	}
 	c.JSON(200, struct {
-		userauth.Status
+		userauth.DocumentStatus
 		CLIReady   bool   `json:"cli_ready"`
 		CLIVersion string `json:"cli_version"`
 		Browser    bool   `json:"browser"`
@@ -65,14 +65,9 @@ func (h *FeishuConnectionHandler) Start(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "统一飞书应用尚未配置"})
 		return
 	}
-	scopes, err := h.service.OAuth.AvailableUserScopes(c.Request.Context(), app)
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
 	if app.UsesBrowserConsent() {
-		challenge, verifier, err := h.service.OAuth.StartBrowserWithScopes(
-			c.Request.Context(), actor.TenantID, actor.UserID, c.GetHeader("Origin"), scopes)
+		challenge, verifier, err := h.service.OAuth.StartBrowserDocuments(
+			c.Request.Context(), actor.TenantID, actor.UserID, c.GetHeader("Origin"))
 		if err != nil {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
@@ -83,12 +78,21 @@ func (h *FeishuConnectionHandler) Start(c *gin.Context) {
 		c.JSON(200, challenge)
 		return
 	}
-	challenge, err := h.service.OAuth.StartWithScopes(c.Request.Context(), actor.TenantID, actor.UserID, app, scopes)
+	challenge, err := h.service.OAuth.StartDocuments(c.Request.Context(), actor.TenantID, actor.UserID, app)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(200, challenge)
+}
+
+// Permissions downloads the document user permission template without changing the app configuration.
+func (h *FeishuConnectionHandler) Permissions(c *gin.Context) {
+	if _, ok := h.actor(c); !ok {
+		return
+	}
+	c.Header("Content-Disposition", "attachment; filename=feishu-document-user-scopes.json")
+	c.Data(http.StatusOK, "application/json; charset=utf-8", userauth.DocumentPermissionTemplate())
 }
 
 // Poll advances only the current member's matching authorization attempt.

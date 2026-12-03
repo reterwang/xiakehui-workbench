@@ -3,8 +3,8 @@
     <section class="feishu-card">
       <div class="feishu-heading">
         <h3>{{ t('feishuConnection.personal') }}</h3>
-        <t-tag :theme="status?.authorized ? 'success' : 'default'" variant="light">
-          {{ t(status?.authorized ? 'feishuConnection.connected' : 'feishuConnection.unbound') }}
+        <t-tag :theme="connectionTheme" variant="light">
+          {{ t(connectionLabel) }}
         </t-tag>
       </div>
       <p>{{ t('feishuConnection.hint') }}</p>
@@ -12,12 +12,23 @@
         <div v-if="status.account_name"><dt>{{ t('feishuConnection.account') }}</dt><dd>{{ status.account_name }}</dd></div>
         <div><dt>{{ t('feishuConnection.cli') }}</dt><dd>{{ t(status.cli_ready ? 'feishuConnection.ready' : 'feishuConnection.offline') }}</dd></div>
       </dl>
-      <p v-if="status?.authorized && status.scopes?.length">{{ t('feishuConnection.permissions', { count: status.scopes.length }) }}</p>
+      <p>{{ t('feishuConnection.allAuthorization') }}</p>
+      <p v-if="status?.required_scopes?.length && !status.scope_check_error">{{ t('feishuConnection.coverage', {
+        granted: confirmedScopeCount, total: status.required_scopes.length,
+      }) }}</p>
+      <p v-if="status?.authorized && !status.authorization_complete" class="feishu-warning" role="status">
+        {{ t('feishuConnection.fullRequired') }}
+      </p>
+      <p v-if="status?.scope_check_error" class="feishu-warning" role="status">{{ status.scope_check_error }}</p>
+      <div v-if="status?.application_missing_scopes?.length" class="feishu-warning" role="status">
+        <p>{{ t('feishuConnection.appMissing', { count: status.application_missing_scopes.length }) }}</p>
+        <t-button variant="outline" @click="downloadPermissions">{{ t('feishuConnection.downloadPermissions') }}</t-button>
+      </div>
       <p>{{ t('feishuConnection.reuse') }}</p>
       <p v-if="status && !status.enabled" role="status">{{ t('feishuConnection.unavailable') }}</p>
       <div class="feishu-actions">
         <t-button :loading="starting" :disabled="busy || !status?.enabled" @click="connect">
-          {{ t(status?.authorized ? 'feishuConnection.authorize' : 'feishuConnection.connect') }}
+          {{ t(status?.authorization_complete ? 'feishuConnection.renewAll' : 'feishuConnection.authorizeAll') }}
         </t-button>
         <t-button variant="outline" :disabled="busy" @click="refresh">{{ t('feishuConnection.refresh') }}</t-button>
         <t-popconfirm v-if="status?.authorized || pending" theme="warning" :content="t('feishuConnection.disconnectConfirm')" @confirm="disconnect">
@@ -39,6 +50,7 @@
       <h3>{{ t('feishuConnection.capabilities') }}</h3>
       <p>{{ t('feishuConnection.domains') }}</p>
       <p>{{ t('feishuConnection.agentTool') }}</p>
+      <p>{{ t('feishuConnection.permissionBoundary') }}</p>
     </section>
     <section v-if="status?.cli_ready" class="feishu-card">
       <div class="feishu-heading"><h3>{{ t('feishuConnection.files') }}</h3>
@@ -57,7 +69,8 @@
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { disconnectFeishuConnection, downloadFeishuFile, getFeishuConnection, listFeishuFiles,
-  pollFeishuConnection, startFeishuConnection, type FeishuConnectionStatus, type FeishuWorkspaceFile } from '@/api/feishu'
+  getFeishuPermissionTemplate, pollFeishuConnection, startFeishuConnection,
+  type FeishuConnectionStatus, type FeishuWorkspaceFile } from '@/api/feishu'
 import type { FeishuWikiBrowserChallenge, FeishuWikiDeviceChallenge } from '@/api/datasource'
 
 const { t } = useI18n()
@@ -68,6 +81,14 @@ const error = ref('')
 const busy = ref(false)
 const starting = ref(false)
 const pending = computed(() => challenge.value !== null)
+const connectionTheme = computed(() => !status.value?.authorized ? 'default'
+  : status.value.authorization_complete ? 'success' : 'warning')
+const connectionLabel = computed(() => !status.value?.authorized ? 'feishuConnection.unbound'
+  : status.value.application_missing_scopes?.length ? 'feishuConnection.appLimited'
+  : status.value.authorization_complete ? 'feishuConnection.fullConnected' : 'feishuConnection.partialConnected')
+const confirmedScopeCount = computed(() => status.value?.authorized
+  ? Math.max(0, (status.value.required_scopes?.length ?? 0) - (status.value.missing_scopes?.length ?? 0)
+    - (status.value.application_missing_scopes?.length ?? 0)) : 0)
 const controller = new AbortController()
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -158,6 +179,16 @@ async function download(path: string) {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch (value) { showError(value) }
 }
+async function downloadPermissions() {
+  try {
+    const template = await getFeishuPermissionTemplate(controller.signal)
+    if (controller.signal.aborted) return
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ scopes: template.scopes }, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url; link.download = 'feishu-document-user-scopes.json'; link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (value) { if (!controller.signal.aborted) showError(value) }
+}
 onMounted(refresh)
 onScopeDispose(() => { controller.abort(); cancelPending() })
 </script>
@@ -172,5 +203,6 @@ p { color: var(--td-text-color-secondary); line-height: 1.7; }
 .feishu-actions, .feishu-qr { display: flex; align-items: center; gap: var(--app-space-4); flex-wrap: wrap; }
 .feishu-qr { margin-top: var(--app-space-6); }
 .feishu-error { color: var(--td-error-color); }
+.feishu-warning { color: var(--td-warning-color); }
 .feishu-files { margin: 0; padding: 0; list-style: none; li { display: flex; align-items: center; justify-content: space-between; gap: var(--app-space-3); } span { overflow-wrap: anywhere; } }
 </style>

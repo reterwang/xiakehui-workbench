@@ -18,27 +18,32 @@ const compiled = ts.transpileModule(source, { compilerOptions: {
 } }).outputText
 const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
 
-async function fixture(url = 'https://accounts.feishu.cn/device?user_code=fixture') {
+async function fixture(url = 'https://accounts.feishu.cn/device?user_code=fixture', legacy = false, appMissing = false) {
   const calls: string[] = []
   const timers = new Map<number, () => Promise<void>>()
-  let authorized = false
+  let authorized = legacy
+  let complete = false
   let timer = 0
   let disconnected = false
   let lastSignal: AbortSignal | undefined
   const api = {
     async getFeishuConnection(signal: AbortSignal) {
       lastSignal = signal; calls.push('status')
-      return { enabled: true, authorized, account_name: authorized ? '测试账号' : undefined, cli_ready: true, browser: false, scopes: [] }
+      return { enabled: true, authorized, authorization_complete: complete && !appMissing,
+        required_scopes: ['docx:document:create', 'drive:file:read', ...(appMissing ? ['drive:file:upload'] : [])],
+        missing_scopes: complete ? [] : ['docx:document:create', 'drive:file:read'],
+        application_missing_scopes: appMissing ? ['drive:file:upload'] : [],
+        account_name: authorized ? '测试账号' : undefined, cli_ready: true, browser: false, scopes: [] }
     },
     async startFeishuConnection() {
       calls.push('start')
       return { attempt: 'fixture-attempt', verification_url: url, user_code: 'AB-CD', expires_in: 60, poll_after: 1 }
     },
     async pollFeishuConnection(attempt: string) {
-      assert.equal(attempt, 'fixture-attempt'); calls.push('poll'); authorized = true
+      assert.equal(attempt, 'fixture-attempt'); calls.push('poll'); authorized = true; complete = true
       return { state: 'authorized' }
     },
-    async disconnectFeishuConnection() { authorized = false; disconnected = true },
+    async disconnectFeishuConnection() { authorized = false; complete = false; disconnected = true },
     async listFeishuFiles() { return { files: [] } },
   }
   const module = { exports: {} as any }
@@ -71,12 +76,38 @@ test('personal connection completes QR consent and refreshes the shared grant', 
   assert.equal(f.vm.challenge.user_code, 'AB-CD')
   await [...f.timers.values()][0]()
   assert.equal(f.vm.status.authorized, true)
+  assert.equal(f.vm.status.authorization_complete, true)
+  assert.equal(f.vm.confirmedScopeCount, 2)
   assert.equal(f.vm.status.account_name, '测试账号')
   assert.equal(f.vm.challenge, null)
   assert.deepEqual(f.calls, ['status', 'start', 'poll', 'status'])
   await f.vm.disconnect()
   assert.equal(f.disconnected, true)
   assert.equal(f.vm.status.authorized, false)
+  f.unmount()
+})
+
+test('a legacy connected grant is not presented as full document consent', async () => {
+  const f = await fixture(undefined, true)
+  assert.equal(f.vm.status.authorized, true)
+  assert.equal(f.vm.connectionTheme, 'warning')
+  assert.equal(f.vm.connectionLabel, 'feishuConnection.partialConnected')
+  assert.equal(f.vm.confirmedScopeCount, 0)
+  await f.vm.connect()
+  await [...f.timers.values()][0]()
+  assert.equal(f.vm.connectionTheme, 'success')
+  assert.equal(f.vm.connectionLabel, 'feishuConnection.fullConnected')
+  f.unmount()
+})
+
+test('personal consent cannot mark missing application document scopes as complete', async () => {
+  const f = await fixture(undefined, true, true)
+  assert.equal(f.vm.connectionLabel, 'feishuConnection.appLimited')
+  await f.vm.connect()
+  await [...f.timers.values()][0]()
+  assert.equal(f.vm.connectionTheme, 'warning')
+  assert.equal(f.vm.connectionLabel, 'feishuConnection.appLimited')
+  assert.equal(f.vm.confirmedScopeCount, 2)
   f.unmount()
 })
 

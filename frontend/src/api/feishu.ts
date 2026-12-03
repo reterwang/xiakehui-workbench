@@ -6,6 +6,11 @@ export interface FeishuConnectionStatus {
   authorized: boolean
   account_name?: string
   scopes?: string[]
+  required_scopes: string[]
+  missing_scopes: string[]
+  application_missing_scopes: string[]
+  authorization_complete: boolean
+  scope_check_error?: string
   browser: boolean
   cli_ready: boolean
   cli_version: string
@@ -23,3 +28,5 @@ export const listFeishuFiles = (signal?: AbortSignal) =>
   get<{ files: FeishuWorkspaceFile[] }>('/api/v1/me/feishu/files', { signal, timeout: 45_000 })
 export const downloadFeishuFile = (path: string) =>
   getDown(`/api/v1/me/feishu/files?path=${encodeURIComponent(path)}`)
+export const getFeishuPermissionTemplate = (signal?: AbortSignal) =>
+  get<{ scopes: { user: string[] } }>('/api/v1/me/feishu/permissions', { signal })

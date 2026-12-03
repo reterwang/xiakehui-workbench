@@ -1213,8 +1213,8 @@
               <router-link v-if="zloopAvailability === 'unbound'" to="/platform/toolbox/zloop">
                 {{ $t('zloopConnection.connect') }}
               </router-link>
-              <router-link v-if="feishuAvailability === 'unbound'" to="/platform/toolbox/feishu">
-                {{ $t('feishuConnection.connect') }}
+              <router-link v-if="['unbound', 'incomplete', 'app_limited'].includes(feishuAvailability)" to="/platform/toolbox/feishu">
+                {{ $t('feishuConnection.authorizeAll') }}
               </router-link>
             </div>
           </div>
@@ -2528,7 +2528,7 @@ const storedToolNames = ref<string[]>([]);
 // 列表未被修改则保存时原样发送 null。
 const keepAllowedToolsUnset = ref(false);
 const zloopAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'ready'>('checking');
-const feishuAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'ready'>('checking');
+const feishuAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'incomplete' | 'app_limited' | 'ready'>('checking');
 const toolTexts = computed<Record<string, ToolText>>(() => ({
   thinking: { label: t('agentEditor.tools.thinking'), description: t('agentEditor.tools.thinkingDesc') },
   todo_write: { label: t('agentEditor.tools.todoWrite'), description: t('agentEditor.tools.todoWriteDesc') },
@@ -2672,7 +2672,7 @@ const availableTools = computed(() => {
   );
   return options.map(tool => {
     if (tool.value === 'feishu_cli' && feishuAvailability.value !== 'ready') {
-      const reasons = { checking: 'feishuConnection.checking', unavailable: 'feishuConnection.offline', unbound: 'feishuConnection.unbound' } as const;
+      const reasons = { checking: 'feishuConnection.checking', unavailable: 'feishuConnection.offline', unbound: 'feishuConnection.unbound', incomplete: 'feishuConnection.partialConnected', app_limited: 'feishuConnection.appLimited' } as const;
       return { ...tool, unmet: true, disabled: false, disabledReason: t(reasons[feishuAvailability.value]) };
     }
     if (tool.value === 'zloop' && zloopAvailability.value !== 'ready') {
@@ -3647,7 +3647,9 @@ watch([() => props.visible, currentSection, () => authStore.user?.id, () => auth
   try {
     const status = await getFeishuConnection(controller.signal);
     if (controller.signal.aborted) return;
-    feishuAvailability.value = !status.enabled || !status.cli_ready ? 'unavailable' : status.authorized ? 'ready' : 'unbound';
+    feishuAvailability.value = !status.enabled || !status.cli_ready ? 'unavailable'
+      : !status.authorized ? 'unbound' : status.application_missing_scopes?.length ? 'app_limited'
+      : status.authorization_complete ? 'ready' : 'incomplete';
   } catch {
     if (!controller.signal.aborted) feishuAvailability.value = 'unavailable';
   }

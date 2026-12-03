@@ -148,6 +148,12 @@ func (s *Service) Start(ctx context.Context, tenantID uint64, userID string, app
 func (s *Service) StartWithScopes(
 	ctx context.Context, tenantID uint64, userID string, app App, requested []string,
 ) (DeviceChallenge, error) {
+	return s.startWithScopes(ctx, tenantID, userID, app, requested, true)
+}
+
+func (s *Service) startWithScopes(
+	ctx context.Context, tenantID uint64, userID string, app App, requested []string, retainExisting bool,
+) (DeviceChallenge, error) {
 	if !s.Enabled() || !app.valid() {
 		return DeviceChallenge{}, datasource.ErrFeishuOAuthUnavailable
 	}
@@ -155,7 +161,12 @@ func (s *Service) StartWithScopes(
 		return DeviceChallenge{}, err
 	}
 	owner := attemptOwner{tenantID, userID}
-	requested, err := s.consentScopes(ctx, tenantID, userID, app, requested)
+	var err error
+	if retainExisting {
+		requested, err = s.consentScopes(ctx, tenantID, userID, app, requested)
+	} else {
+		requested, err = normalizeConsentScopes(requested)
+	}
 	if err != nil {
 		return DeviceChallenge{}, err
 	}

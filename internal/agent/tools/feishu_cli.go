@@ -53,7 +53,8 @@ func RegisterFeishuCLI(
 	discover := &feishuCLITool{service: service, sessionID: sessionID, access: access, gate: gate}
 	discover.BaseTool = NewBaseTool(discoverFeishuCLI,
 		"Discover official Feishu/Lark CLI business capabilities using this caller's personal authorization. "+
-			"Read docs, edit documents, search messages, manage calendars, sheets, Base, tasks, approvals and more. "+
+			"This connection requests document scopes: Docs, Drive, Wiki, Sheets, Base, Slides and document media. "+
+			"Other domains need separate existing consent; this connection page does not request their permissions. "+
 			"With no command, list domains. Pass command segments to read exact help, "+
 			"e.g. [\"docs\",\"+fetch\"] or [\"docs\",\"+update\"]. "+
 			"Read version-matched skills with [\"skills\",\"read\",\"lark-doc\"] "+
@@ -72,7 +73,10 @@ func RegisterFeishuCLI(
 			"Files persist in a private Feishu workspace per user and workspace; use relative paths. "+
 			"workspace_files copies session sandbox sources to Feishu-relative destinations before the command; "+
 			"never generate base64. Generated files can be downloaded in Toolbox > My Feishu connection. "+
-			"Read/write permissions are enforced by Feishu; request missing scopes via that connection page. "+
+			"Feishu enforces the caller's resource permissions. The connection page requests document scopes only. "+
+			"For missing document scopes, open the connection page and distinguish app scopes from user consent. "+
+			"For other domains do not promise that scanning this page grants them. "+
+			"missing_scopes from a single API are alternatives (one of them), not an AND requirement. "+
 			"Do not retry uncertain writes without checking the result.",
 		json.RawMessage(`{"type":"object","properties":{
 			"command":{"type":"array","minItems":2,"maxItems":5,"items":{"type":"string"}},

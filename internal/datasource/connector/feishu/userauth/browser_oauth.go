@@ -101,6 +101,12 @@ func (s *Service) StartBrowser(
 func (s *Service) StartBrowserWithScopes(
 	ctx context.Context, tenantID uint64, userID, origin string, requested []string,
 ) (BrowserChallenge, string, error) {
+	return s.startBrowserWithScopes(ctx, tenantID, userID, origin, requested, true)
+}
+
+func (s *Service) startBrowserWithScopes(
+	ctx context.Context, tenantID uint64, userID, origin string, requested []string, retainExisting bool,
+) (BrowserChallenge, string, error) {
 	app, ok := s.PlatformApp()
 	if !ok {
 		return BrowserChallenge{}, "", datasource.ErrFeishuOAuthUnavailable
@@ -111,7 +117,12 @@ func (s *Service) StartBrowserWithScopes(
 	if err := s.checkMember(ctx, tenantID, userID); err != nil {
 		return BrowserChallenge{}, "", err
 	}
-	requested, err := s.consentScopes(ctx, tenantID, userID, app, requested)
+	var err error
+	if retainExisting {
+		requested, err = s.consentScopes(ctx, tenantID, userID, app, requested)
+	} else {
+		requested, err = normalizeConsentScopes(requested)
+	}
 	if err != nil {
 		return BrowserChallenge{}, "", err
 	}

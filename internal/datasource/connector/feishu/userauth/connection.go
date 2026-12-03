@@ -26,6 +26,10 @@ func (s *Service) consentScopes(
 	} else if !errors.Is(err, datasource.ErrFeishuUserReauthorization) {
 		return nil, err
 	}
+	return normalizeConsentScopes(all)
+}
+
+func normalizeConsentScopes(all []string) ([]string, error) {
 	if len(all) > 4096 {
 		return nil, errors.New("飞书授权范围过多，请联系应用管理员")
 	}
