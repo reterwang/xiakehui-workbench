@@ -65,7 +65,9 @@ test('leaves running, paused, stopped, intermediate and artifact-only turns alon
   for (const overrides of [
     { is_completed: false }, { run_state: 'awaiting_input' }, { run_state: 'stopped' },
     { agentEventStream: [{ type: 'stop' }] }, { steerForked: true }, { isRagMode: true },
-    { artifacts: [{ name: 'answer.png' }] }, { persistence_error: 'write failed' },
+    { artifacts: [{ name: 'answer.png' }] },
+    { run_state: 'answer_failed', artifacts: [{ name: 'answer.png' }] },
+    { persistence_error: 'write failed' },
   ]) {
     assert.equal(isAgentAnswerUnavailable({ ...message, ...overrides }), false)
   }
