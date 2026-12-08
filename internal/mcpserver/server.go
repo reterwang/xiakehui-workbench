@@ -125,7 +125,16 @@ func NewServer(
 // Handler returns the http.Handler to mount under /mcp/:endpoint_id. The
 // caller must run MCPEndpointAuth first; the handler trusts the context.
 func (s *Server) Handler() http.Handler {
-	return s.handler
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.Body != nil {
+			if r.ContentLength > maxMCPRequestBodyBytes {
+				http.Error(w, "MCP request body is too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxMCPRequestBodyBytes)
+		}
+		s.handler.ServeHTTP(w, r)
+	})
 }
 
 const serverInstructions = "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope, " +

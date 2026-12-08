@@ -3,8 +3,58 @@ package chatpipeline
 import (
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/chatimage"
+	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/stretchr/testify/require"
 )
+
+func TestRequiredImageUnderstandingNeverFallsBackToText(t *testing.T) {
+	image := "data:image/png;base64,fixture"
+	for _, tc := range []struct {
+		name      string
+		vision    bool
+		replies   []string
+		wantError bool
+		wantCalls int
+	}{
+		{name: "no vision model", wantError: true},
+		{name: "model failed", vision: true, wantError: true, wantCalls: 1},
+		{name: "empty description", vision: true, replies: []string{`{"rewrite_query":"text only"}`}, wantError: true, wantCalls: 1},
+		{name: "uses image", vision: true, replies: []string{`{"rewrite_query":"red item", "image_description":"red item"}`}, wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &scriptedChat{replies: tc.replies}
+			plugin := &PluginQueryUnderstand{
+				config:       &config.Config{Conversation: &config.ConversationConfig{}},
+				modelService: &stubModelService{model: model},
+			}
+			cm := &types.ChatManage{
+				PipelineRequest: types.PipelineRequest{
+					Images: []string{image}, ChatModelSupportsVision: tc.vision, RequireImageUnderstanding: true,
+				},
+				PipelineState: types.PipelineState{HistoryLoaded: true},
+			}
+			nextCalled := false
+			err := plugin.OnEvent(t.Context(), types.QUERY_UNDERSTAND, cm, func() *PluginError {
+				nextCalled = true
+				return nil
+			})
+			if tc.wantError {
+				require.NotNil(t, err)
+				require.ErrorIs(t, err.Err, chatimage.ErrUnderstanding)
+			} else {
+				require.Nil(t, err)
+				require.Equal(t, "red item", cm.ImageDescription)
+			}
+			require.Equal(t, !tc.wantError, nextCalled)
+			require.Len(t, model.calls, tc.wantCalls)
+			if tc.wantCalls > 0 {
+				require.Equal(t, []string{image}, model.calls[0][1].Images)
+			}
+		})
+	}
+}
 
 func TestApplyIntentPromptOverride_AgentOverrideWins(t *testing.T) {
 	cm := &types.ChatManage{

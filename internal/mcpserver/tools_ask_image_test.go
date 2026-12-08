@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -43,7 +44,11 @@ func TestSummarizeReferencesPreservesImagesOutsideExcerpt(t *testing.T) {
 
 type imageAskSessionService struct {
 	interfaces.SessionService
-	refs []*types.SearchResult
+	refs    []*types.SearchResult
+	answer  string
+	state   string
+	request *types.QARequest
+	agentic bool
 }
 
 func (s *imageAskSessionService) CreateSession(_ context.Context, session *types.Session) (*types.Session, error) {
@@ -55,7 +60,8 @@ func (s *imageAskSessionService) SetSessionOwnerID(context.Context, uint64, stri
 	return nil
 }
 
-func (s *imageAskSessionService) KnowledgeQA(ctx context.Context, _ *types.QARequest, bus *event.EventBus) error {
+func (s *imageAskSessionService) KnowledgeQA(ctx context.Context, req *types.QARequest, bus *event.EventBus) error {
+	s.request = req
 	if err := bus.EmitAndWait(ctx, event.Event{
 		Type: event.EventAgentReferences, Data: event.AgentReferencesData{References: s.refs},
 	}); err != nil {
@@ -63,14 +69,35 @@ func (s *imageAskSessionService) KnowledgeQA(ctx context.Context, _ *types.QAReq
 	}
 	return bus.EmitAndWait(ctx, event.Event{
 		Type: event.EventAgentFinalAnswer,
-		Data: event.AgentFinalAnswerData{Content: "A textual answer without a Markdown image.", Done: true},
+		Data: event.AgentFinalAnswerData{Content: s.answer, Done: true},
 	})
 }
 
-type imageAskMessageService struct{ interfaces.MessageService }
+func (s *imageAskSessionService) AgentQA(ctx context.Context, req *types.QARequest, bus *event.EventBus) error {
+	s.request = req
+	s.agentic = true
+	if err := bus.EmitAndWait(ctx, event.Event{
+		Type: event.EventAgentFinalAnswer,
+		Data: event.AgentFinalAnswerData{Content: "I will check the source.", Done: true},
+	}); err != nil {
+		return err
+	}
+	return bus.EmitAndWait(ctx, event.Event{
+		Type: event.EventAgentComplete,
+		Data: event.AgentCompleteData{FinalAnswer: s.answer, RunState: s.state},
+	})
+}
+
+type imageAskMessageService struct {
+	interfaces.MessageService
+	user *types.Message
+}
 
 func (s *imageAskMessageService) CreateMessage(_ context.Context, message *types.Message) (*types.Message, error) {
 	message.ID = "message-" + message.Role
+	if message.Role == "user" {
+		s.user = message
+	}
 	return message, nil
 }
 
@@ -83,9 +110,18 @@ func TestAskExposesImageHandlesToTextAndStructuredClients(t *testing.T) {
 		URL: f.ref, Caption: "chart", OCRText: "values", OriginalURL: "private-parser-locator",
 	}, {URL: publicURL}})
 	require.NoError(t, err)
-	f.srv.sessionService = &imageAskSessionService{refs: []*types.SearchResult{{
-		ID: "chunk", KnowledgeID: "doc-1", Content: strings.Repeat("long text ", 100), ImageInfo: string(info),
-	}}}
+	body := strings.Repeat("long text ", 100) + "Exact evidence after the excerpt."
+	f.srv.chunkService = askEvidenceChunkService{repo: repository.NewChunkRepository(f.db)}
+	f.srv.knowledgeService = &stubKnowledgeService{docs: map[string]*types.Knowledge{
+		"doc-1": {ID: "doc-1", TenantID: 2, Title: "Real source", KnowledgeBaseID: "kb-1"},
+	}}
+	require.NoError(t, f.db.Create(&types.Chunk{
+		ID: "chunk", TenantID: 2, KnowledgeID: "doc-1", KnowledgeBaseID: "kb-1", IsEnabled: true,
+		ChunkType: types.ChunkTypeText, SeqID: 1, Content: body, ImageInfo: string(info),
+	}).Error)
+	f.srv.sessionService = &imageAskSessionService{
+		answer: `A textual answer without a Markdown image. <kb doc="Real source" chunk_id="chunk" kb_id="kb-1" />`,
+	}
 	f.srv.messageService = &imageAskMessageService{}
 	f.srv.agentService = &stubAgentService{agents: map[string]*types.CustomAgent{
 		types.BuiltinQuickAnswerID: {ID: types.BuiltinQuickAnswerID, IsBuiltin: true},
@@ -105,6 +141,8 @@ func TestAskExposesImageHandlesToTextAndStructuredClients(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &parsed))
 	require.Len(t, parsed.References, 1)
+	require.Equal(t, body, parsed.References[0].Content)
+	require.NotContains(t, parsed.References[0].Excerpt, "Exact evidence")
 	require.Len(t, parsed.References[0].Images, 2)
 	require.Equal(t, publicURL, parsed.References[0].Images[1].URL)
 	img := parsed.References[0].Images[0]

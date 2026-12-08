@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -12,6 +13,17 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
+
+type requiredImageInputKey struct{}
+
+func WithRequiredImageInput(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requiredImageInputKey{}, true)
+}
+
+func ShouldRetryWithoutImages(ctx context.Context, err error) bool {
+	required, _ := ctx.Value(requiredImageInputKey{}).(bool)
+	return !required && IsMultimodalNotSupportedError(err)
+}
 
 // ResolveImageURLForLLM converts stored image paths to a format that LLM APIs can consume.
 // - data: URIs and http(s):// URLs are returned as-is.
