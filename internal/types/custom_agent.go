@@ -208,8 +208,9 @@ type CustomAgentConfig struct {
 	// Timeout for a single LLM call in seconds (0 = use global default)
 	LLMCallTimeout int `yaml:"llm_call_timeout" json:"llm_call_timeout,omitempty"`
 	// Allowed tools (only for agent type)
-	AllowedTools        []string `yaml:"allowed_tools" json:"allowed_tools" extensions:"x-agent,x-agent-detail"`
-	DisableDefaultZloop bool     `yaml:"-" json:"disable_default_zloop,omitempty"`
+	AllowedTools            []string `yaml:"allowed_tools" json:"allowed_tools" extensions:"x-agent,x-agent-detail"`
+	DisableDefaultZloop     bool     `yaml:"-" json:"disable_default_zloop,omitempty"`
+	DisableDefaultFeishuCLI bool     `yaml:"-" json:"disable_default_feishu_cli,omitempty"`
 	// MCP service selection mode: "all" = all enabled MCP services, "selected" = specific services, "none" = no MCP
 	MCPSelectionMode string `yaml:"mcp_selection_mode" json:"mcp_selection_mode" extensions:"x-agent,x-agent-detail"`
 	// Selected MCP service IDs (only used when MCPSelectionMode is "selected")
@@ -695,6 +696,10 @@ func (a *CustomAgent) IsPlatformAgentDisabled() bool {
 
 func (a *CustomAgent) DefaultsToZloop() bool {
 	return a.IsPlatformAgent() && a.ID != BuiltinQuickAnswerID && a.IsAgentMode()
+}
+
+func (a *CustomAgent) DefaultsToFeishuCLI() bool {
+	return a != nil && (a.IsBuiltin || a.IsPlatformAgent()) && a.ID != BuiltinQuickAnswerID && a.IsAgentMode()
 }
 
 // SuggestedQuestion 推荐问题

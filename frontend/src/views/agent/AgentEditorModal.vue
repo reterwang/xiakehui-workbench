@@ -2555,6 +2555,8 @@ const toolTexts = computed<Record<string, ToolText>>(() => ({
   create_personal_skill: { label: t('personalSkillCreate.label'), description: t('personalSkillCreate.description') },
 }));
 
+const platformDefaultToolNames = ['zloop', 'feishu_cli'];
+
 // 工具分组元信息
 const toolGroups = computed(() => [
   { key: 'base', label: t('agentEditor.tools.groupBase') },
@@ -3513,8 +3515,8 @@ const applyAgentTypePreset = (preset: AgentTypePreset | null) => {
   if (typeof c.temperature === 'number') target.temperature = c.temperature;
   if (typeof c.max_iterations === 'number') target.max_iterations = c.max_iterations;
   if (Array.isArray(c.allowed_tools)) target.allowed_tools = normalizeLegacyToolNames(c.allowed_tools);
-  if (props.mode === 'create' && authStore.isSystemAdmin && !target.allowed_tools.includes('zloop')) {
-    target.allowed_tools.push('zloop');
+  if (props.mode === 'create' && authStore.isSystemAdmin) {
+    target.allowed_tools = [...new Set([...target.allowed_tools, ...platformDefaultToolNames])];
   }
   if (typeof c.retain_retrieval_history === 'boolean') target.retain_retrieval_history = c.retain_retrieval_history;
   if (typeof c.faq_priority_enabled === 'boolean') target.faq_priority_enabled = c.faq_priority_enabled;
@@ -3830,8 +3832,10 @@ watch(() => props.visible, async (val) => {
       if (newFormData.config.agent_mode === 'smart-reasoning') {
         const defaultTypeId = newFormData.config.agent_type as AgentType;
         const preset = agentTypePresets.value.find(p => p.id === defaultTypeId) || null;
-        if (defaultTypeId && defaultTypeId !== 'custom') {
+        if (preset && defaultTypeId !== 'custom') {
           applyAgentTypePreset(preset);
+        } else if (authStore.isSystemAdmin) {
+          formData.value.config.allowed_tools.push(...platformDefaultToolNames);
         }
         // 给新建表单补上"我的 XXX"默认名 + 预设描述，让用户可直接保存；
         // 用户输入过的值不会被覆盖（此处是新建场景，字段必定为空）。
@@ -4051,7 +4055,7 @@ watch(agentMode, (val, _oldVal) => {
     if (!isInitializing.value) keepAllowedToolsUnset.value = false;
     if (!isInitializing.value && formData.value.config.allowed_tools.length === 0) {
       const tools: string[] = ['ask_user'];
-      if (props.mode === 'create' && authStore.isSystemAdmin) tools.push('zloop');
+      if (props.mode === 'create' && authStore.isSystemAdmin) tools.push(...platformDefaultToolNames);
       if (hasRagKnowledgeBase.value) {
         tools.push(...knowledgeBaseTools);
       }

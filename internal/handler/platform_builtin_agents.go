@@ -28,9 +28,7 @@ func (h *PlatformManagementHandler) BuiltinAgents(c *gin.Context) {
 			return
 		}
 		agent.EnsureDefaults()
-		if agent.DefaultsToZloop() && !agent.Config.DisableDefaultZloop {
-			agent.Config.AllowedTools = tools.AgentAllowedTools(agent)
-		}
+		tools.ApplyAgentToolDefaults(agent)
 		types.ApplyBuiltinAgentLocalization(ctx, agent)
 		agents = append(agents, agent)
 	}
