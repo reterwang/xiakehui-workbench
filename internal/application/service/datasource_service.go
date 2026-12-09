@@ -1494,7 +1494,7 @@ func (s *DataSourceService) ValidateFeishuWikiParent(
 
 // ValidateFeishuWikiParents checks a data source's proposed Wiki scope using the current user's grant.
 func (s *DataSourceService) ValidateFeishuWikiParents(
-	ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
+	ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{}, modes ...string,
 ) ([]types.Resource, error) {
 	tenantID, _ := types.TenantIDFromContext(ctx)
 	userID, err := feishuWikiWebUser(ctx, tenantID)
@@ -1525,7 +1525,7 @@ func (s *DataSourceService) ValidateFeishuWikiParents(
 	if _, err := s.feishuWikiApp(config.Credentials); err != nil {
 		return nil, err
 	}
-	return resolver.ResolveParentResources(s.feishuUserContext(ctx, tenantID, userID, config), config, links)
+	return resolver.ResolveParentResources(s.feishuUserContext(ctx, tenantID, userID, config), config, links, modes...)
 }
 
 // Helper functions

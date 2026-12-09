@@ -55,7 +55,7 @@ type DataSourceService interface {
 		ctx context.Context, link string, source *types.DataSource, credentials map[string]interface{},
 	) (types.Resource, error)
 	ValidateFeishuWikiParents(
-		ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
+		ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{}, modes ...string,
 	) ([]types.Resource, error)
 
 	// ListAvailableResources lists resources available for sync in the external system.

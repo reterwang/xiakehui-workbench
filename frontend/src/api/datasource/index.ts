@@ -132,9 +132,14 @@ export function validateFeishuWikiParent(
   }, { timeout: 120000 })
 }
 
-export function validateFeishuWikiParents(parentUrls: string[], authorization: FeishuWikiAppInput) {
+export type FeishuWikiLinkMode = 'children' | 'single_page'
+
+export function validateFeishuWikiParents(
+  parentUrls: string[], authorization: FeishuWikiAppInput, linkModes?: FeishuWikiLinkMode[],
+) {
   return post<{ data: Resource[] }>('/api/v1/datasource/validate-feishu-wiki-parent', {
     parent_urls: parentUrls,
+    link_modes: linkModes,
     ...authorization,
   }, { timeout: 120000 })
 }

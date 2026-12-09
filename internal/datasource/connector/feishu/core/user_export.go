@@ -14,11 +14,12 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-var errUserExportPermission = errors.New(
+var ErrUserExportPermission = errors.New(
 	"the authorized Feishu account does not have export permission for this document",
 )
 
-func (c *Client) checkExportPermission(ctx context.Context, token, objType string) error {
+// CheckExportPermission verifies that the user can export the native document.
+func (c *Client) CheckExportPermission(ctx context.Context, token, objType string) error {
 	query := url.Values{"type": {objType}, "action": {"export"}}
 	path := "/open-apis/drive/v1/permissions/" + url.PathEscape(token) + "/members/auth?" + query.Encode()
 	var response struct {
@@ -34,7 +35,7 @@ func (c *Client) checkExportPermission(ctx context.Context, token, objType strin
 		return fmt.Errorf("check export permission: code=%d msg=%s", response.Code, response.Msg)
 	}
 	if !response.Data.Allowed {
-		return errUserExportPermission
+		return ErrUserExportPermission
 	}
 	return nil
 }
@@ -43,7 +44,7 @@ func (c *Client) checkExportPermission(ctx context.Context, token, objType strin
 func ExportDocxWithAttachments(
 	ctx context.Context, client *Client, input DocxFetchInput,
 ) ([]*types.FetchedItem, error) {
-	if err := client.checkExportPermission(ctx, input.ObjToken, "docx"); err != nil {
+	if err := client.CheckExportPermission(ctx, input.ObjToken, "docx"); err != nil {
 		return nil, err
 	}
 	markdown, err := client.fetchUserDocxMarkdown(ctx, input.ObjToken)

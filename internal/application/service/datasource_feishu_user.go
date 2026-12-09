@@ -96,6 +96,10 @@ func (s *DataSourceService) prepareFeishuUserSource(
 	if err != nil || len(parents) == 0 {
 		return errors.New("请在数据源第二步授权并验证飞书父文档链接")
 	}
+	modes, err := cfg.FeishuWikiLinkModes(len(parents))
+	if err != nil {
+		return err
+	}
 	app, err := s.feishuWikiApp(cfg.Credentials)
 	if err != nil {
 		return err
@@ -109,14 +113,17 @@ func (s *DataSourceService) prepareFeishuUserSource(
 		ds.Status, ds.ErrorMessage = existing.Status, existing.ErrorMessage
 		ds.LastSyncAt, ds.LastSyncCursor, ds.LastSyncResult = nil, nil, nil
 		var oldParents []string
+		var oldModes []string
 		var oldAppID string
 		if oldCfg != nil {
 			oldParents, _ = oldCfg.FeishuWikiParentURLs()
+			oldModes, _ = oldCfg.FeishuWikiLinkModes(len(oldParents))
 			if oldApp, err := s.feishuWikiApp(oldCfg.Credentials); err == nil {
 				oldAppID = oldApp.ID
 			}
 		}
-		if existing.FeishuUserID == "" || !slices.Equal(parents, oldParents) || app.ID != oldAppID {
+		if existing.FeishuUserID == "" || !slices.Equal(parents, oldParents) ||
+			!slices.Equal(modes, oldModes) || app.ID != oldAppID {
 			cfg.Settings[feishuSettingResyncRequired] = true
 		}
 	}
