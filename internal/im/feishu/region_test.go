@@ -130,10 +130,15 @@ func TestValidateAPIBaseURL(t *testing.T) {
 	}
 }
 
-// The streaming card placeholder follows the region so Lark users are not shown
-// Chinese copy.
-func TestBuildStreamingCardJSON_PlaceholderFollowsRegion(t *testing.T) {
-	for _, region := range []Region{RegionFeishu, RegionLark} {
+func TestBuildStreamingCardJSON_CopyFollowsRegion(t *testing.T) {
+	for _, test := range []struct {
+		region Region
+		title  string
+	}{
+		{RegionFeishu, "侠客汇知识平台"},
+		{RegionLark, "WeKnora"},
+	} {
+		region := test.region
 		raw := buildStreamingCardJSON(region)
 
 		var card struct {
@@ -143,6 +148,11 @@ func TestBuildStreamingCardJSON_PlaceholderFollowsRegion(t *testing.T) {
 					Content string `json:"content"`
 				} `json:"summary"`
 			} `json:"config"`
+			Header struct {
+				Title struct {
+					Content string `json:"content"`
+				} `json:"title"`
+			} `json:"header"`
 			Body struct {
 				Elements []struct {
 					Content   string `json:"content"`
@@ -156,6 +166,9 @@ func TestBuildStreamingCardJSON_PlaceholderFollowsRegion(t *testing.T) {
 
 		if !card.Config.StreamingMode {
 			t.Errorf("%s card has streaming_mode disabled", region.Label)
+		}
+		if card.Header.Title.Content != test.title {
+			t.Errorf("%s title = %q, want %q", region.Label, card.Header.Title.Content, test.title)
 		}
 		if card.Config.Summary.Content != region.ThinkingText {
 			t.Errorf("%s summary = %q, want %q", region.Label, card.Config.Summary.Content, region.ThinkingText)

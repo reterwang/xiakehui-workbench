@@ -934,9 +934,12 @@ func cardSummaryPreview(content string) string {
 }
 
 // buildStreamingCardJSON builds a Card JSON 2.0 with streaming_mode enabled.
-// The placeholder text follows the region so Lark users see English rather than
-// the Chinese wording Feishu users expect.
+// The card title and placeholder follow the channel's region.
 func buildStreamingCardJSON(region Region) string {
+	title := "WeKnora"
+	if region.Platform == im.PlatformFeishu {
+		title = "侠客汇知识平台"
+	}
 	card := map[string]interface{}{
 		"schema": "2.0",
 		"config": map[string]interface{}{
@@ -945,7 +948,7 @@ func buildStreamingCardJSON(region Region) string {
 		},
 		"header": map[string]interface{}{
 			"template": "blue",
-			"title":    map[string]string{"tag": "plain_text", "content": "WeKnora"},
+			"title":    map[string]string{"tag": "plain_text", "content": title},
 		},
 		"body": map[string]interface{}{
 			"elements": []map[string]interface{}{
