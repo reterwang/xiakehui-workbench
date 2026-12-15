@@ -133,6 +133,28 @@ class SkillImportTests(unittest.TestCase):
         self.bind("alice")
         self.assertEqual(self.post("archive", {"handle": fresh}).json()["error"]["code"], "INVALID_HANDLE")
 
+    def test_archive_bounds_uncompressed_size_and_file_count(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest_size = (root / "SKILL.md").write_bytes(b"Fixture instructions")
+        asset = root / "asset.bin"
+        with asset.open("wb") as stream:
+            stream.truncate((32 << 20) - manifest_size)
+        with zipfile.ZipFile(BytesIO(package_archive(root))) as archive:
+            self.assertEqual(sum(info.file_size for info in archive.infolist()), 32 << 20)
+        with asset.open("ab") as stream:
+            stream.write(b"x")
+        with self.assertRaisesRegex(ValueError, "exceeds the import limits"):
+            package_archive(root)
+
+        asset.unlink()
+        for index in range(1023):
+            (root / f"file-{index}").touch()
+        with zipfile.ZipFile(BytesIO(package_archive(root))) as archive:
+            self.assertEqual(len(archive.infolist()), 1024)
+        asset.touch()
+        with self.assertRaisesRegex(ValueError, "exceeds the import limits"):
+            package_archive(root)
+
     def test_archive_rejects_secrets_links_and_missing_skill_file(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with self.assertRaises(ValueError):

@@ -11,6 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBoundedZloopSkillArchive(t *testing.T) {
+	const maxFiles = 1024
+	const maxBytes = 32 << 20
+	require.True(t, boundedZloopSkillArchive(zipBundleWithNFiles(t, maxFiles-1)))
+	require.False(t, boundedZloopSkillArchive(zipBundleWithNFiles(t, maxFiles)))
+
+	// The archive size check includes the manifest as well as the declared asset size.
+	const assetSize = maxBytes - uint64(len(validSkillMD))
+	require.True(t, boundedZloopSkillArchive(zipBundleWithDeclaredSize(t, "assets/logo.bin", assetSize)))
+	require.False(t, boundedZloopSkillArchive(zipBundleWithDeclaredSize(t, "assets/logo.bin", assetSize+1)))
+}
+
 func TestZloopSkillUsesNativePersonalCatalogAndVersion(t *testing.T) {
 	svc, db, ctx := revisionFixture(t)
 	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)

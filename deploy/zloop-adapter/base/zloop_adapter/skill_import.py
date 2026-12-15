@@ -17,8 +17,10 @@ SKILL_ROUTES = {
 }
 PAGE_SIZE = 10
 MAX_PAGE = 100
-MAX_BUNDLE_BYTES = 8 << 20
-MAX_BUNDLE_FILES = 512
+MAX_BUNDLE_BYTES = 32 << 20
+MAX_BUNDLE_FILES = 1024
+# Keep in sync with the Go importer and allow for ZIP headers and paths.
+MAX_ARCHIVE_BYTES = 37 << 20
 _PUBLIC_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z", re.IGNORECASE | re.ASCII)
 _VERSION_ID = re.compile(r"(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z",
                          re.IGNORECASE | re.ASCII)
@@ -113,13 +115,15 @@ def package_archive(directory):
                 if files > MAX_BUNDLE_FILES or metadata.st_size > remaining:
                     raise ValueError("Skill package exceeds the import limits")
                 with file.open("rb") as stream:
-                    content = stream.read(remaining + 1)
-                if len(content) != metadata.st_size or len(content) > remaining:
+                    content = stream.read(metadata.st_size + 1)
+                if len(content) != metadata.st_size:
                     raise ValueError("Skill package exceeds the import limits")
                 remaining -= len(content)
                 archive.writestr(name, content)
     if "SKILL.md" not in archive.namelist():
         raise ValueError("Skill package is missing SKILL.md")
+    if output.tell() > MAX_ARCHIVE_BYTES:
+        raise ValueError("Skill package exceeds the import limits")
     return output.getvalue()
 
 

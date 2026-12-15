@@ -37,14 +37,14 @@ func (s *TenantSkillService) ImportZloopSkill(
 }
 
 func boundedZloopSkillArchive(archive []byte) bool {
-	if len(archive) > 9<<20 {
+	if len(archive) > zloop.MaxSkillArchiveBytes {
 		return false
 	}
 	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-	if err != nil || len(reader.File) > 512 {
+	if err != nil || len(reader.File) > zloop.MaxSkillBundleFiles {
 		return false
 	}
-	remaining := uint64(8 << 20)
+	remaining := uint64(zloop.MaxSkillBundleBytes)
 	for _, file := range reader.File {
 		if file.UncompressedSize64 > remaining {
 			return false

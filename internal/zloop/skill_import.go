@@ -9,8 +9,14 @@ import (
 
 const (
 	skillArchivePath  = "/v1/skills/archive"
-	maxSkillArchive   = 9 << 20
 	maxCandidatesPage = 10
+)
+
+// Skill import limits must match deploy/zloop-adapter/base/zloop_adapter/skill_import.py.
+const (
+	MaxSkillBundleBytes  = 32 << 20
+	MaxSkillBundleFiles  = 1024
+	MaxSkillArchiveBytes = 37 << 20 // Includes ZIP headers and paths.
 )
 
 // MaxSkillPage bounds the upstream search for a personal Skill.
@@ -71,7 +77,7 @@ func (client *Client) ReadSkillArchive(ctx context.Context, actor Actor, handle 
 	}
 	err := client.importRequest(ctx, actor, skillArchivePath, "skill_archive",
 		map[string]string{"handle": handle}, &bundle)
-	if err == nil && (len(bundle.Archive) == 0 || len(bundle.Archive) > maxSkillArchive) {
+	if err == nil && (len(bundle.Archive) == 0 || len(bundle.Archive) > MaxSkillArchiveBytes) {
 		err = &Failure{Code: "INVALID_ADAPTER_RESPONSE"}
 	}
 	return bundle.Archive, err
