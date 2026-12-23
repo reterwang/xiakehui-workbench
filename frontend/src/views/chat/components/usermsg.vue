@@ -33,19 +33,14 @@
         <div class="user_msg">
             {{ content }}
         </div>
-        <div v-if="timestamp || content || canFork" class="user_msg_meta">
+        <div v-if="timestamp || content" class="user_msg_meta">
             <time v-if="timestamp" class="user_msg_time" :datetime="timestamp.datetime" :title="fullTimestamp">
                 {{ timestamp.kind === 'today' ? timestamp.time : fullTimestamp }}
             </time>
-            <div v-if="content || canFork" class="user_msg_actions">
-                <t-tooltip v-if="content" :content="t('agent.copy')">
+            <div v-if="content" class="user_msg_actions">
+                <t-tooltip :content="t('agent.copy')">
                     <button type="button" class="user_msg_action" :aria-label="t('agent.copy')" @click="handleCopy">
                         <ChatActionIcon name="copy" />
-                    </button>
-                </t-tooltip>
-                <t-tooltip v-if="canFork" :content="forkTooltip">
-                    <button type="button" class="user_msg_action" :aria-label="forkTooltip" @click="emit('fork', messageId)">
-                        <ChatActionIcon name="git-branch" />
                     </button>
                 </t-tooltip>
             </div>
@@ -70,7 +65,7 @@ import { isPreviewableAttachment, resolveAttachmentFileType } from '@/utils/atta
 import { SKILL_ICON } from '@/types/mention';
 import { copyWithToast } from '@/utils/clipboard';
 import { formatMessageTimestamp, getConversationTimestampModel } from '@/utils/messageTimestamp';
-const emit = defineEmits(['retry-steer', 'remove-steer', 'fork']);
+const emit = defineEmits(['retry-steer', 'remove-steer']);
 
 const { t } = useI18n();
 
@@ -127,15 +122,9 @@ const props = defineProps({
     createdAt: {
         type: String,
         default: ''
-    },
-    canFork: {
-        type: Boolean,
-        default: false
     }
 });
 
-const canFork = computed(() => props.canFork === true && !props.embeddedMode);
-const forkTooltip = '从这里分叉出新会话';
 const timestamp = computed(() => getConversationTimestampModel(props.createdAt));
 const fullTimestamp = computed(() => formatMessageTimestamp(props.createdAt));
 const handleCopy = () => copyWithToast(props.content, 'common.copySuccess', 'common.copyFailed');

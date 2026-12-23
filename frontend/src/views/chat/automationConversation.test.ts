@@ -56,19 +56,8 @@ test('normal and embedded conversations keep their composer, while unknown sessi
   assert.ok(!render(null).some(node => node.type === 'InputField'))
 })
 
-test('automation history does not offer a fork action that leads back to a composer', () => {
-  const fork = source.slice(source.indexOf('function forkAffordanceOf('), source.indexOf('const FORK_PREFILL_KEY'))
-  for (const automation of [true, false]) {
-    const actions = runInNewContext(`${fork}\n({ forkAffordanceOf })`, {
-      isAutomationSession: { value: automation }, messagesList: [],
-      resolveForkAffordance: () => ({ canFork: true }),
-    })
-    assert.equal(actions.forkAffordanceOf('message').canFork, !automation)
-  }
-})
-
-test('the web chat and its message controls do not expose destructive rewind', () => {
+test('the web chat and its message controls do not expose per-message fork or rewind', () => {
   for (const filename of ['./index.vue', './components/usermsg.vue', './components/botmsg.vue', './components/AgentStreamDisplay.vue']) {
-    assert.doesNotMatch(readFileSync(new URL(filename, import.meta.url), 'utf8'), /rewind/i)
+    assert.doesNotMatch(readFileSync(new URL(filename, import.meta.url), 'utf8'), /rewind|can-?fork|@fork/i)
   }
 })

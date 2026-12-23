@@ -19176,7 +19176,7 @@
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "从指定的用户或助手消息处分叉出一个新会话。用户消息：复制其之前的历史并预填该问题；助手消息：复制含该回答在内的历史，从该轮沙箱状态继续。",
+                "description": "指定 message_id 从该消息分叉，或设置 inherit_history 继承截至最近一轮完整问答的对话记录。两种参数互斥。",
                 "consumes": [
                     "application/json"
                 ],
@@ -19226,7 +19226,7 @@
                         }
                     },
                     "409": {
-                        "description": "源会话正在生成中",
+                        "description": "源会话正在生成中 / 没有完整问答",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -44146,10 +44146,11 @@
         },
         "internal_handler_session.ForkSessionRequest": {
             "type": "object",
-            "required": [
-                "message_id"
-            ],
             "properties": {
+                "inherit_history": {
+                    "description": "InheritHistory selects the latest completed question and answer. It is mutually exclusive with MessageID.",
+                    "type": "boolean"
+                },
                 "message_id": {
                     "description": "MessageID is the message to branch at. A user message copies history\nstrictly before it (the client prefills that question). An assistant\nmessage copies history through that answer so the branch continues after it.",
                     "type": "string"
