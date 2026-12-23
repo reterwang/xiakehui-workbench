@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { onBeforeRouteUpdate } from 'vue-router';
 import { MessagePlugin } from "tdesign-vue-next";
 import type { SendMessageOptions } from '@/utils/questionOrigin';
+import { newDraftRevision, readChatDraft, writeChatDraft, type ChatDraft } from '@/stores/chatDrafts';
 import { useSettingsStore } from '@/stores/settings';
 import { useBrowserConnectionStore } from '@/stores/browserConnection';
 import { useUIStore } from '@/stores/ui';
@@ -108,7 +109,7 @@ const isImageFile = (file: File) => {
 };
 
 const handleDroppedFiles = (files: File[]) => {
-  if (!files.length) return;
+  if (!files.length || draftLoading.value) return;
 
   const imageFiles = files.filter(isImageFile);
   const attachmentFiles = files.filter(file => !isImageFile(file));
@@ -141,7 +142,7 @@ const handleImageSelect = (event: Event) => {
 };
 
 const addImageFiles = (files: File[]) => {
-  if (!isImageUploadEnabledByAgent.value) return;
+  if (draftLoading.value || !isImageUploadEnabledByAgent.value) return;
   const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
   const maxSize = 10 * 1024 * 1024;
   for (const file of files) {
@@ -657,6 +658,7 @@ const props = defineProps({
     type: String,
     required: false
   },
+  draftKey: String,
   assistantMessageId: {
     type: String,
     required: false
@@ -854,11 +856,95 @@ const allSelectedItems = computed(() => {
     isAgentConfigured: false,
   }));
 
-  return [...agentConfiguredKbs, ...userSelectedKbs, ...files, ...tags, ...selectedMCPItems.value, ...skillMentionItems.value];
+  const selected = [...agentConfiguredKbs, ...userSelectedKbs, ...files, ...tags, ...selectedMCPItems.value, ...skillMentionItems.value];
+  return [...selected, ...draftMentions.value.filter(saved => !selected.some(item => sameMention(saved, item)))];
 });
+
+const draftMentions = ref<MentionItem[]>([]);
+const sameMention = (a: MentionItem, b: MentionItem) =>
+  a.type === b.type && a.id === b.id && (a.type !== 'tag' || a.kbId === b.kbId);
+
+const draftKey = props.draftKey;
+const draftLoading = ref(Boolean(draftKey));
+let currentDraft: ChatDraft | undefined;
+let applyingDraft = false;
+let disposedDraft = false;
+let warnedAboutDraft = false;
+let acceptedDraftRevision: string | undefined;
+let sendingDraftRevision: string | undefined;
+
+function reportDraftStorageError() {
+  if (warnedAboutDraft || disposedDraft) return;
+  warnedAboutDraft = true;
+  MessagePlugin.warning(t('chatDraft.storageUnavailable'));
+}
+
+function applyDraft(draft?: ChatDraft) {
+  applyingDraft = true;
+  for (const image of uploadedImages.value) URL.revokeObjectURL(image.preview);
+  uploadedImages.value = (draft?.images ?? []).map(file => ({ file, preview: URL.createObjectURL(file) }));
+  attachmentUploadRef.value?.restoreDraftFiles(draft?.attachments ?? []);
+  draftMentions.value = draft?.mentions ?? [];
+  query.value = draft?.text ?? '';
+  currentDraft = draft;
+  applyingDraft = false;
+}
+
+onMounted(async () => {
+  if (!draftKey) return;
+  try {
+    const draft = await readChatDraft(draftKey);
+    if (!disposedDraft) {
+      const prefill = query.value;
+      if (draft?.revision !== acceptedDraftRevision) applyDraft(draft);
+      draftLoading.value = false;
+      if (prefill) query.value = prefill;
+    }
+  } catch {
+    reportDraftStorageError();
+  } finally {
+    draftLoading.value = false;
+    if (!disposedDraft && props.autoFocus) void focusInput();
+  }
+});
+
+watch([query, uploadedImages, uploadedAttachments, draftMentions], () => {
+  if (!draftKey || draftLoading.value || applyingDraft || disposedDraft) return;
+  const text = query.value;
+  const images = uploadedImages.value.map(item => item.file);
+  const attachments = uploadedAttachments.value.map(item => item.file);
+  const mentions = draftMentions.value.map(item => ({ ...item }));
+  currentDraft = text || images.length || attachments.length || mentions.length
+    ? { revision: newDraftRevision(), text, images, attachments, mentions }
+    : undefined;
+  void writeChatDraft(draftKey, currentDraft).catch(reportDraftStorageError);
+}, { deep: true, flush: 'sync' });
+
+function acceptDraft(revision: string) {
+  if (!draftKey) return;
+  acceptedDraftRevision = revision;
+  if (sendingDraftRevision === revision) sendingDraftRevision = undefined;
+  if (!disposedDraft && currentDraft?.revision === revision) {
+    applyingDraft = true;
+    draftMentions.value = [];
+    applyDraft();
+  }
+  void writeChatDraft(draftKey, undefined, revision).catch(reportDraftStorageError);
+}
+
+function draftSendOptions(options: SendMessageOptions): SendMessageOptions {
+  if (!draftKey || !currentDraft) return options;
+  const draft = currentDraft;
+  sendingDraftRevision = draft.revision;
+  return { ...options, draft, onDraftAccepted: () => acceptDraft(draft.revision),
+    onDraftSettled: () => {
+      if (sendingDraftRevision === draft.revision) sendingDraftRevision = undefined;
+    }, draftSourceKey: draftKey };
+}
 
 // 移除选中项（智能体配置的项也可以移除）
 const removeSelectedItem = (item: MentionItem) => {
+  draftMentions.value = draftMentions.value.filter(saved => !sameMention(saved, item));
   if (item.type === 'kb') {
     settingsStore.removeKnowledgeBase(item.id);
   } else if (item.type === 'file') {
@@ -2041,7 +2127,11 @@ const triggerMention = () => {
 };
 
 const onMentionSelect = (item: any) => {
-  if (!showMention.value) return;
+  if (!showMention.value || draftLoading.value) return;
+  if (props.draftKey && !draftMentions.value.some(saved => sameMention(saved, item))) {
+    const { id, name, type, kbType, kbId, kbName, serviceId, skillName } = item;
+    draftMentions.value = [...draftMentions.value, { id, name, type, kbType, kbId, kbName, serviceId, skillName }];
+  }
   if (item.type === 'kb') {
     settingsStore.addKnowledgeBase(item.id);
   } else if (item.type === 'file') {
@@ -2166,7 +2256,7 @@ let resizeHandler: (() => void) | null = null;
 let scrollHandler: (() => void) | null = null;
 
 onMounted(() => {
-  if (props.autoFocus) void focusInput();
+  if (props.autoFocus && !draftLoading.value) void focusInput();
   // 嵌入时 agent/KB 由宿主注入，只需模型列表供宿主选择
   if (props.embeddedMode) {
     void loadChatModels();
@@ -2246,6 +2336,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  disposedDraft = true;
+  uploadedImages.value.forEach(item => URL.revokeObjectURL(item.preview));
   // Let TDesign handle blur while its textarea is still attached to the DOM.
   const textarea = getTextareaEl();
   if (textarea?.isConnected && document.activeElement === textarea) textarea.blur();
@@ -2301,7 +2393,7 @@ const emit = defineEmits<{
   (e: 'stop-failed'): void;
   // Running input defaults to after; the explicit shortcut/action steers.
   // Empty input while replying shows Stop; typed text also shows Send.
-  (e: 'steer-msg', query: string, mentionedItems: MentionRequestItem[], delivery: 'inject' | 'after'): void;
+  (e: 'steer-msg', query: string, mentionedItems: MentionRequestItem[], delivery: 'inject' | 'after', options?: SendMessageOptions): void;
   (e: 'promote-steer', steerId: string): void;
   (e: 'remove-steer', steerId: string): void;
   (e: 'retry-steer', steerId: string): void;
@@ -2314,7 +2406,7 @@ const createSession = async (
   delivery: 'inject' | 'after' = 'after',
   options: SendMessageOptions = {},
 ) => {
-  if (props.composerLocked) {
+  if (props.composerLocked || draftLoading.value || sendingDraftRevision || disposedDraft) {
     return;
   }
   if (!val.trim()) {
@@ -2355,8 +2447,8 @@ const createSession = async (
       service_id: item.serviceId,
       skill_name: item.skillName,
     }));
-    emit('steer-msg', val.trim(), steerMentions, delivery);
-    clearvalue();
+    emit('steer-msg', val.trim(), steerMentions, delivery, draftSendOptions(options));
+    if (!draftKey) clearvalue();
     void focusInput();
     return;
   }
@@ -2367,8 +2459,8 @@ const createSession = async (
       return;
     }
     const sendOptions: SendMessageOptions = { ...options, zloopBusinessDomain: zloopBusinessDomain.value };
-    emit('send-msg', val, '', [], [], [], sendOptions);
-    clearvalue();
+    emit('send-msg', val, '', [], [], [], draftSendOptions(sendOptions));
+    if (!draftKey) clearvalue();
     void focusInput();
     return;
   }
@@ -2454,7 +2546,9 @@ const createSession = async (
   const imageFiles = uploadedImages.value.map(img => img.file);
   const attachmentFiles = uploadedAttachments.value;
 
-  emit('send-msg', val, selectedModelId.value, mentionedItems, imageFiles, attachmentFiles, options);
+  if (disposedDraft || sendingDraftRevision || props.composerLocked) return;
+  emit('send-msg', val, selectedModelId.value, mentionedItems, imageFiles, attachmentFiles, draftSendOptions(options));
+  if (draftKey) return;
 
   // Clean up image previews
   uploadedImages.value.forEach(img => URL.revokeObjectURL(img.preview));
@@ -2986,7 +3080,7 @@ const handleStop = async () => {
 onBeforeRouteUpdate((to, from, next) => {
   // The route belongs to the page behind an embedded assistant. Its draft
   // and uploads belong to the assistant session, which the host manages.
-  if (!props.embeddedMode) {
+  if (!props.embeddedMode && !draftKey) {
     clearvalue()
     clearPendingUploads()
   }
@@ -2995,6 +3089,7 @@ onBeforeRouteUpdate((to, from, next) => {
 
 defineExpose({
   focusInput,
+  acceptDraft,
   getComposerModelId: () => composerModelId.value,
   triggerSend(text: string, options: SendMessageOptions = {}) {
     if (!text.trim()) return;
@@ -3052,8 +3147,8 @@ defineExpose({
       </div>
 
       <!-- 附件列表区域 (由 AttachmentUpload 组件渲染) -->
-      <AttachmentUpload ref="attachmentUploadRef" :max-files="5"
-        :session-id="sessionId" :agent-id="selectedAgentId"
+      <AttachmentUpload ref="attachmentUploadRef" :max-files="5" :disabled="draftLoading"
+        :session-id="draftKey ? undefined : sessionId" :agent-id="selectedAgentId"
         :agent-source-tenant-id="settingsStore.selectedAgentSourceTenantId ?? undefined"
         @update:files="uploadedAttachments = $event" />
 
@@ -3081,7 +3176,7 @@ defineExpose({
       </div>
 
       <!-- 实际输入框 -->
-      <t-textarea ref="textareaRef" v-model="query" :placeholder="t('input.placeholder')" name="description" :autosize="true"
+      <t-textarea ref="textareaRef" v-model="query" :readonly="draftLoading" :placeholder="t('input.placeholder')" name="description" :autosize="true"
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd"
         @paste="onPaste" />
 

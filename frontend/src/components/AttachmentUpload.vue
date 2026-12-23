@@ -235,6 +235,12 @@ defineExpose({
   attachments,
   triggerFileSelect,
   addFiles,
+  restoreDraftFiles: (files: File[]) => {
+    attachments.value = files.map((file, index) => ({
+      file, id: `draft-${index}`, name: file.name, size: file.size, type: file.type, status: 'local',
+    }));
+    emitFiles();
+  },
   clear: () => {
     pollTimers.forEach(timer => clearTimeout(timer));
     pollTimers.clear();

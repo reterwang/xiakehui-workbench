@@ -38,7 +38,7 @@ test('replaying agent_query binds the first segment and preserves distinct row I
   const start = source.indexOf("if (data.response_type === 'agent_query')")
   const block = source.slice(start, source.indexOf('const isAgentOnlyResponse', start))
   const replaySegments = new Map()
-  const process = vm.runInNewContext(ts.transpile(`(data, webAgent = false) => { ${block} }`), {
+  const process = vm.runInNewContext(ts.transpile(`(data) => { ${block} }`), {
     messagesList, replaySegments, resetSteerTurnForReplay,
     currentAssistantMessageId: { value: 'a' },
     getTrailingIncompleteAssistant: () => [...messagesList].reverse().find(m => m.role === 'assistant' && !m.is_completed),

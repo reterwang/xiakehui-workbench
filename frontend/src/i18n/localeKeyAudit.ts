@@ -21,6 +21,7 @@ import { zloopConnectionMessages } from './zloopConnection.ts'
 import { modelAccountVisibilityMessages } from './modelAccountVisibility.ts'
 import { feishuWikiUserMessages } from './feishuWikiUser.ts'
 import { personalSkillCreateMessages } from './personalSkillCreate.ts'
+import { chatDraftMessages } from './chatDraft.ts'
 
 import enUS from './locales/en-US.ts'
 import jaJP from './locales/ja-JP.ts'
@@ -30,12 +31,12 @@ import zhCN from './locales/zh-CN.ts'
 import zhTW from './locales/zh-TW.ts'
 
 const baseLocaleBundles = {
-  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
-  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
-  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
-  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
-  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
-  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'], zloopConnection: zloopConnectionMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'en-US': { ...enUS, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['en-US'], zloopConnection: zloopConnectionMessages.en, chatDraft: chatDraftMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh, chatDraft: chatDraftMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
+  'zh-TW': { ...zhTW, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-TW'], zloopConnection: zloopConnectionMessages.zh, chatDraft: chatDraftMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh },
+  'ko-KR': { ...koKR, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ko-KR'], zloopConnection: zloopConnectionMessages.en, chatDraft: chatDraftMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'ja-JP': { ...jaJP, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ja-JP'], zloopConnection: zloopConnectionMessages.en, chatDraft: chatDraftMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
+  'ru-RU': { ...ruRU, toolShare: toolShareMessages.en, mcpToolViewer: mcpToolViewerMessages['ru-RU'], zloopConnection: zloopConnectionMessages.en, chatDraft: chatDraftMessages.en, modelAccountVisibility: modelAccountVisibilityMessages.en },
 } as const
 
 export const LOCALE_BUNDLES = {

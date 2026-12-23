@@ -194,9 +194,9 @@
                         <t-icon name="time" size="14px" />
                         <span>{{ t('automation.conversationNotice') }}</span>
                     </div>
-                    <InputField v-else-if="embeddedMode || currentSession" ref="inputFieldRef" :auto-focus="focusComposerOnMount" compact
+                    <InputField v-else-if="embeddedMode || currentSession" :key="composerDraftKey" :draft-key="composerDraftKey" ref="inputFieldRef" :auto-focus="focusComposerOnMount" compact
                         @send-msg="(query, modelId, mentionedItems, imageFiles, attachmentFiles, options) => sendMsg(query, modelId, mentionedItems, imageFiles, attachmentFiles, options)"
-                        @steer-msg="(query, mentionedItems, delivery) => handleSteerMsg(query, mentionedItems, delivery)"
+                        @steer-msg="sendComposerSteer"
                         @promote-steer="handlePromoteSteer"
                         @remove-steer="handleRemoveSteer"
                         @retry-steer="handleRetrySteer"
@@ -272,6 +272,8 @@ import { listSteerSession, promoteSteerSession, removeSteerSession, steerSession
 import { persistedAssistantId, previewSteerMessage, discardSteerPreview, reconcileSteerMessageId } from '@/utils/steerStreamFork';
 import { resumeSuspendedRunKey } from '@/utils/suspendedRun';
 import { useMenuStore } from '@/stores/menu';
+import { useAuthStore } from '@/stores/auth';
+import { chatDraftKey, writeChatDraft } from '@/stores/chatDrafts';
 import { useSettingsStore } from '@/stores/settings';
 import { useBrowserConnectionStore } from '@/stores/browserConnection';
 import { MessagePlugin } from 'tdesign-vue-next';
@@ -356,7 +358,10 @@ const isAgentStreamSession = () => {
 const uiStore = useUIStore();
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
 const { t } = useI18n();
-const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin, firstZloopQuery } = storeToRefs(usemenuStore);
+const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin, firstZloopQuery, firstDraft } = storeToRefs(usemenuStore);
+const draftAuth = useAuthStore();
+const composerDraftKey = computed(() => props.embeddedMode || !session_id.value ? '' :
+    chatDraftKey(draftAuth.currentUserId, draftAuth.effectiveTenantId, String(session_id.value)));
 // Capture before the initial send consumes firstQuery; the child focuses after mounting.
 const focusComposerOnMount = Boolean(props.embeddedMode ? props.initialQuery : firstQuery.value);
 const { onChunk, error, isStreaming, isRecovering, isWebAgentStream, startStream, stopStream, lastStreamRequest } = useStream();
@@ -1233,13 +1238,21 @@ const findSteerQueueItem = (steerId) =>
     steerQueue.value.find((item) => item.steer_id === steerId);
 
 // Enter queues a follow-up; an explicit inject appears in the transcript immediately.
-const handleSteerMsg = async (value, mentionedItems = [], delivery = 'after', retryId = '') => {
+const sendComposerSteer = async (value, mentionedItems, delivery, options = {}) => {
+    try {
+        await handleSteerMsg(value, mentionedItems, delivery, '', options);
+    } finally {
+        options.onDraftSettled?.();
+    }
+};
+
+const handleSteerMsg = async (value, mentionedItems = [], delivery = 'after', retryId = '', options = {}) => {
     if (composerLocked.value) return
     if (!session_id.value || !value?.trim()) return;
     if (!isReplying.value && !retryId) {
         // 空闲时没有运行中的 turn 可排队：直接走正常发送，而不是把
         // steering（服务端为 handleSteer/指定事务）当隐形 sendMsg 用。
-        await sendMsg(value, '', mentionedItems);
+        await sendMsg(value, '', mentionedItems, [], [], options);
         return;
     }
     const requestSessionId = session_id.value;
@@ -1263,6 +1276,7 @@ const handleSteerMsg = async (value, mentionedItems = [], delivery = 'after', re
     }
     try {
         const res = await steerSession(requestSessionId, value, mentionedItems, delivery, expectedId, clientId);
+        options.onDraftAccepted?.();
         if (session_id.value !== requestSessionId) return;
         const serverId = res?.steer_id || clientId;
         const received = reconcileSteerMessageId(messagesList, clientId, serverId);
@@ -1508,9 +1522,20 @@ const attachSteerFollowUp = async (completedAssistantId) => {
 };
 
 const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = [], attachmentFiles = [], options = {}) => {
+    try {
+        await startComposerMessage(value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
+    } finally {
+        options.onDraftSettled?.();
+    }
+};
+
+const startComposerMessage = async (value, modelId, mentionedItems, imageFiles, attachmentFiles, options) => {
+    const requestSessionId = session_id.value;
+    const requestDraftKey = composerDraftKey.value;
+    const stillCurrent = () => session_id.value === requestSessionId && composerDraftKey.value === requestDraftKey;
     if (!props.embeddedMode && !currentSession.value) {
-        await loadSessionAndHydrate(session_id.value);
-        if (!currentSession.value) return;
+        await loadSessionAndHydrate(requestSessionId);
+        if (!currentSession.value || !stillCurrent()) return;
     }
     if (composerLocked.value) return
     const zloopBusinessId = props.embeddedMode ? undefined : options?.zloopBusinessDomain?.id;
@@ -1540,10 +1565,12 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
                 dataURI = await fileToBase64(file);
             } catch (e) {
                 console.error('[Image] Failed to read images:', e);
+                if (!stillCurrent()) return;
                 loading.value = false;
                 isReplying.value = false;
                 return;
             }
+            if (!stillCurrent()) return;
             userImages.push({ url: dataURI });
             if (props.embeddedMode) {
                 imageAttachments.push({ data: dataURI });
@@ -1551,7 +1578,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
             }
             try {
                 const upload = await uploadTemporaryAttachment(
-                    session_id.value, file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
+                    requestSessionId, file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
                 );
                 imageAttachmentIds.push(upload.data.id);
             } catch (e) {
@@ -1561,28 +1588,28 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         }
     }
 
-    // The create-chat page cannot upload before its session exists. Once it
-    // navigates here, move those local files through the same asynchronous
-    // upload/parse flow before starting the first stream.
+    if (!stillCurrent()) {
+        await Promise.all(imageAttachmentIds.map(id => deleteTemporaryAttachment(requestSessionId, id).catch(() => undefined)));
+        return;
+    }
+    // Draft attachments are uploaded for the current send and parsed asynchronously.
+    attachmentFiles = attachmentFiles.map(attachment => ({ ...attachment }));
     const localAttachments = (attachmentFiles || []).filter(attachment => !attachment.documentId);
     if (!props.embeddedMode && localAttachments.length > 0) {
-        try {
-            // Only upload to obtain a document ID; parsing continues in the
-            // background and is awaited by the backend (shown on the timeline).
-            await Promise.all(localAttachments.map(async (attachment) => {
+        const uploads = await Promise.allSettled(localAttachments.map(async (attachment) => {
                 attachment.status = 'uploading';
                 const upload = await uploadTemporaryAttachment(
-                    session_id.value, attachment.file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
+                    requestSessionId, attachment.file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
                 );
                 attachment.documentId = upload.data.id;
                 attachment.status = upload.data.status;
-            }));
-        } catch (error) {
-            console.error('[Attachment] Temporary document upload failed:', error);
-            await Promise.all(localAttachments
-                .filter(attachment => attachment.documentId)
-                .map(attachment => deleteTemporaryAttachment(session_id.value, attachment.documentId).catch(() => undefined)));
-            MessagePlugin.error(error?.message || t('chat.attachmentParseFailed'));
+        }));
+        const failed = uploads.find(upload => upload.status === 'rejected');
+        if (failed || !stillCurrent()) {
+            const uploadedIds = [...imageAttachmentIds, ...localAttachments.map(item => item.documentId).filter(Boolean)];
+            await Promise.all(uploadedIds.map(id => deleteTemporaryAttachment(requestSessionId, id).catch(() => undefined)));
+            if (!stillCurrent()) return;
+            MessagePlugin.error(failed.reason?.message || t('chat.attachmentParseFailed'));
             loading.value = false;
             isReplying.value = false;
             return;
@@ -1704,7 +1731,8 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         assistant_access: agentEnabled ? (hostScope?.assistantAccess || undefined) : undefined,
         method: 'POST',
         url: endpoint,
-    }, !props.embeddedMode && agentEnabled && !zloopBusinessId ? webAgentRecovery(session_id.value, optimisticUser) : undefined);
+    }, !props.embeddedMode && agentEnabled && !zloopBusinessId ? webAgentRecovery(session_id.value, optimisticUser) : undefined,
+    options.onDraftAccepted);
 }
 
 // Quietly recover an in-flight IM reply we couldn't attach to (it's generated on
@@ -1896,7 +1924,8 @@ onMounted(async () => {
         scrollLock.value = true;
         historyLoading.value = false;
         sendMsg(props.initialQuery, inputFieldRef.value?.getComposerModelId?.() || props.modelId);
-    } else if (!props.embeddedMode && firstQuery.value && (!firstZloopQuery.value || firstZloopQuery.value.sessionId === session_id.value)) {
+    } else if (!props.embeddedMode && firstQuery.value && (!firstZloopQuery.value || firstZloopQuery.value.sessionId === session_id.value)
+        && (!firstDraft.value || firstDraft.value.key === composerDraftKey.value)) {
         scrollLock.value = true;
         historyLoading.value = false;
         if (firstModelId.value) {
@@ -1906,12 +1935,26 @@ onMounted(async () => {
                 rerankModelId: '',
             });
         }
+        const landingDraft = firstDraft.value;
         sendMsg(firstQuery.value, firstModelId.value || '', firstMentionedItems.value || [], firstImageFiles.value || [], firstAttachmentFiles.value || [], {
             questionOrigin: firstQuestionOrigin.value || undefined, zloopBusinessDomain: firstZloopQuery.value?.domain,
+            onDraftAccepted: landingDraft ? () => {
+                if (composerDraftKey.value === landingDraft.key && inputFieldRef.value) {
+                    inputFieldRef.value.acceptDraft(landingDraft.revision);
+                    if (landingDraft.sourceKey !== landingDraft.key) {
+                        void writeChatDraft(landingDraft.sourceKey, undefined, landingDraft.revision).catch(() => undefined);
+                    }
+                } else {
+                    void writeChatDraft(landingDraft.key, undefined, landingDraft.revision).catch(() => undefined);
+                    if (landingDraft.sourceKey !== landingDraft.key) {
+                        void writeChatDraft(landingDraft.sourceKey, undefined, landingDraft.revision).catch(() => undefined);
+                    }
+                }
+            } : undefined,
         });
         usemenuStore.changeFirstQuery('', [], '', [], []);
     } else {
-        if (!props.embeddedMode && firstZloopQuery.value) usemenuStore.changeFirstQuery('');
+        if (!props.embeddedMode && (firstZloopQuery.value || firstDraft.value)) usemenuStore.changeFirstQuery('');
         scrollLock.value = false;
         hasMoreHistory.value = true;
         historyLoadingMore.value = false;
