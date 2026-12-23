@@ -49,6 +49,14 @@ type Scheduler struct {
 
 	mu      sync.Mutex
 	entries map[string]cron.EntryID // dataSourceID → cron entry ID
+	canSync func(context.Context, *types.DataSource) bool
+}
+
+// SetSyncEligibility checks whether the current connector binding can be used.
+func (s *Scheduler) SetSyncEligibility(check func(context.Context, *types.DataSource) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.canSync = check
 }
 
 // NewScheduler creates a new Scheduler.
@@ -195,6 +203,12 @@ func (s *Scheduler) triggerSync(dataSourceID string, tenantID uint64) {
 	ds, err := s.dsRepo.FindByID(ctx, dataSourceID)
 	if err != nil || ds == nil || ds.Status != types.DataSourceStatusActive {
 		logger.Infof(ctx, "[Scheduler] skipping sync for ds=%s (not active or not found)", dataSourceID)
+		return
+	}
+	s.mu.Lock()
+	canSync := s.canSync
+	s.mu.Unlock()
+	if canSync != nil && !canSync(ctx, ds) {
 		return
 	}
 

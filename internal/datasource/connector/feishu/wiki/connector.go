@@ -72,8 +72,12 @@ func (c *Connector) Validate(ctx context.Context, config *types.DataSourceConfig
 	if mode == userExportMode && len(links) == 0 {
 		return errors.New("请粘贴飞书父文档链接并验证同步范围")
 	}
-	if len(links) > 1 || mode == userExportMode {
-		parents, err := c.resolveParentResources(ctx, client, links)
+	linkModes, err := config.FeishuWikiLinkModes(len(links))
+	if err != nil {
+		return err
+	}
+	if len(links) > 1 || mode == userExportMode || slices.Contains(linkModes, types.FeishuWikiSinglePage) {
+		parents, err := c.resolveParentResources(ctx, client, links, linkModes)
 		if err != nil {
 			return err
 		}
@@ -277,8 +281,12 @@ func (c *Connector) syncClient(
 	if mode == userExportMode && len(links) == 0 {
 		return nil, nil, errors.New("飞书个人授权数据源缺少父文档链接")
 	}
+	linkModes, err := config.FeishuWikiLinkModes(len(links))
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(links) > 1 {
-		parents, err := resolveParentNodes(ctx, client, links)
+		parents, err := resolveParentNodes(ctx, client, links, linkModes)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -288,7 +296,15 @@ func (c *Connector) syncClient(
 			}
 		}
 	}
-	return client, &wikiOps{region: c.region, parseMode: mode, parentLink: len(links) > 0}, nil
+	singlePages := make(map[string]bool)
+	for index, linkMode := range linkModes {
+		if linkMode == types.FeishuWikiSinglePage {
+			singlePages[resourceIDs[index]] = true
+		}
+	}
+	return client, &wikiOps{
+		region: c.region, parseMode: mode, parentLink: len(links) > 0, singlePages: singlePages,
+	}, nil
 }
 
 // wikiOps adapts the wiki Connector to the generic sync engine. It carries the
@@ -300,10 +316,11 @@ func (c *Connector) syncClient(
 // being synced; Fetch reads it. runSync processes one resource at a time, so
 // the mutation is race-free.
 type wikiOps struct {
-	region     core.Region
-	parseMode  string
-	parentLink bool
-	dirPaths   map[string]string
+	region      core.Region
+	parseMode   string
+	parentLink  bool
+	singlePages map[string]bool
+	dirPaths    map[string]string
 	// spacePrefixes caches spaceID → sanitized folder prefix for the run, so
 	// syncing K selected spaces costs one ListWikiSpaces paging pass total
 	// instead of one per space (failures cache "" and do not retry mid-run).
@@ -339,6 +356,17 @@ func (o *wikiOps) spaceDirPrefix(ctx context.Context, client *core.Client, space
 
 func (o *wikiOps) List(ctx context.Context, client *core.Client, resourceID string) ([]core.WikiNode, error, error) {
 	spaceID, nodeToken := parseWikiResourceID(resourceID)
+	if o.singlePages[resourceID] {
+		o.dirPaths = nil
+		node, err := client.GetWikiNode(ctx, spaceID, nodeToken)
+		if err != nil {
+			return nil, nil, err
+		}
+		if node.SpaceID != spaceID || node.NodeToken != nodeToken {
+			return nil, nil, errors.New("飞书页面与同步范围不一致，请重新测试连接")
+		}
+		return []core.WikiNode{node}, nil, nil
+	}
 	list := client.ListWikiNodesWithShortcuts
 	if o.parentLink {
 		list = client.ListWikiNodesRecursiveFrom

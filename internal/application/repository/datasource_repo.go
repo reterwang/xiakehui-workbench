@@ -79,6 +79,14 @@ func (r *DataSourceRepository) FindByKnowledgeBase(ctx context.Context, kbID str
 
 // Update updates an existing data source
 func (r *DataSourceRepository) Update(ctx context.Context, ds *types.DataSource) error {
+	return r.update(ctx, ds, nil)
+}
+
+func (r *DataSourceRepository) UpdateFeishuBinding(ctx context.Context, ds *types.DataSource, previousRevision string) error {
+	return r.update(ctx, ds, &previousRevision)
+}
+
+func (r *DataSourceRepository) update(ctx context.Context, ds *types.DataSource, previousRevision *string) error {
 	if ds == nil {
 		return errors.New("data source is nil")
 	}
@@ -88,9 +96,13 @@ func (r *DataSourceRepository) Update(ctx context.Context, ds *types.DataSource)
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		query := tx.Model(ds)
 		if ds.Type == types.ConnectorTypeFeishu {
-			query = query.Where("(feishu_user_id = '' OR feishu_user_id = ?)", ds.FeishuUserID)
+			expected := ds.FeishuGrantRevision
+			if previousRevision != nil {
+				expected = *previousRevision
+			}
+			query = query.Where("(feishu_user_id = '' OR feishu_user_id = ?) AND feishu_grant_revision = ?", ds.FeishuUserID, expected)
 		}
-		result := query.Updates(ds)
+		result := query.Omit("FeishuGrantRevision").Updates(ds)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -102,6 +114,9 @@ func (r *DataSourceRepository) Update(ctx context.Context, ds *types.DataSource)
 		values := map[string]interface{}{
 			"sync_deletions": ds.SyncDeletions,
 			"sync_schedule":  ds.SyncSchedule,
+		}
+		if previousRevision != nil {
+			values["feishu_grant_revision"] = ds.FeishuGrantRevision
 		}
 		if ds.FeishuUserID != "" && ds.Status == types.DataSourceStatusActive && ds.ErrorMessage == "" {
 			values["error_message"] = ""
@@ -120,9 +135,11 @@ func (r *DataSourceRepository) UpdateSyncState(ctx context.Context, ds *types.Da
 	if ds.ID == "" {
 		return errors.New("data source id is empty")
 	}
-	if err := r.db.WithContext(ctx).
-		Model(&types.DataSource{}).
-		Where("id = ?", ds.ID).
+	query := r.db.WithContext(ctx).Model(&types.DataSource{}).Where("id = ?", ds.ID)
+	if ds.Type == types.ConnectorTypeFeishu {
+		query = query.Where("feishu_grant_revision = ?", ds.FeishuGrantRevision)
+	}
+	if err := query.
 		Updates(map[string]interface{}{
 			"status":           ds.Status,
 			"last_sync_at":     ds.LastSyncAt,

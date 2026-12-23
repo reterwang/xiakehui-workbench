@@ -7,15 +7,16 @@
           <t-tag v-if="status" size="small" :theme="status.authorized ? 'success' : 'default'" variant="light">
             {{ t(status.authorized ? 'feishuConnection.connected' : 'feishuConnection.unbound') }}
           </t-tag>
-          <t-dropdown :options="accountOptions" placement="bottom-right" trigger="click" @click="onAccountAction">
-            <t-button variant="text" theme="default" size="small" shape="square" :disabled="busy || starting"
-              :aria-label="t('feishuConnection.accountActions')">
-              <template #icon><t-icon name="ellipsis" /></template>
-            </t-button>
-          </t-dropdown>
+          <t-button variant="text" size="small" :disabled="busy || !!starting" @click="refresh">
+            {{ t('feishuConnection.refresh') }}
+          </t-button>
+          <t-button v-if="canDisconnect" variant="outline" theme="danger"
+            size="small" :disabled="busy || !!starting" @click="disconnectOpen = true">
+            {{ t('feishuConnection.disconnect') }}
+          </t-button>
         </div>
       </div>
-      <p v-if="status?.authorized && status.account_name" class="feishu-account">{{ status.account_name }}</p>
+      <p v-if="status?.account_name" class="feishu-account">{{ status.account_name }}</p>
       <p v-if="status && !status.enabled" role="status">{{ t('feishuConnection.unavailable') }}</p>
       <p v-if="error" class="feishu-error" role="alert">{{ error }}</p>
       <t-dialog v-if="disconnectOpen" v-model:visible="disconnectOpen" theme="warning"
@@ -141,6 +142,7 @@ const continueMode = ref<'' | FeishuConsentSelection['mode']>('')
 const selectedScopes = ref<string[]>([])
 const disconnectOpen = ref(false)
 const pending = computed(() => challenge.value !== null)
+const canDisconnect = computed(() => !!(status.value?.authorized || status.value?.account_name || pending.value))
 const permissionGroups = computed(() => feishuPermissionGroups(status.value))
 const confirmedScopeCount = computed(() => permissionGroups.value.reduce((sum, group) => sum + group.granted, 0))
 const scopeCount = computed(() => permissionGroups.value.reduce((sum, group) => sum + group.entries.length, 0))
@@ -151,11 +153,6 @@ const selectableScopes = computed(() => {
 })
 const canUsePermissionActions = computed(() => status.value?.enabled && !!status.value.available_user_scopes?.length && !pending.value &&
   (requestState.value === '' || requestState.value === 'complete' || requestState.value === 'error'))
-const accountOptions = computed(() => [
-  { content: t('feishuConnection.refresh'), value: 'refresh' },
-  ...(status.value?.authorized || pending.value
-    ? [{ content: t('feishuConnection.disconnect'), value: 'disconnect', theme: 'error' as const }] : []),
-])
 const controller = new AbortController()
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -191,10 +188,6 @@ async function refresh() {
     if (status.value.cli_ready) void refreshFiles()
   } catch (value) { if (!controller.signal.aborted) error.value = errorMessage(value) }
   finally { if (!controller.signal.aborted) busy.value = false }
-}
-function onAccountAction(option: { value?: unknown }) {
-  if (option.value === 'refresh') void refresh()
-  if (option.value === 'disconnect') disconnectOpen.value = true
 }
 function trustedURL(value: string) {
   const url = new URL(value)
@@ -281,7 +274,13 @@ async function disconnect() {
     requestError.value = t('feishuConnection.requestInvalid')
   }
   busy.value = true
-  try { await disconnectFeishuConnection(); await refresh() } catch (value) { error.value = errorMessage(value) }
+  try {
+    await disconnectFeishuConnection()
+    if (!controller.signal.aborted) {
+      status.value = null
+      await refresh()
+    }
+  } catch (value) { if (!controller.signal.aborted) error.value = errorMessage(value) }
   finally { busy.value = false }
 }
 async function download(path: string) {

@@ -22,9 +22,9 @@ const flush = async () => { await new Promise(resolve => setImmediate(resolve));
 const consentID = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
 async function fixture({ url = 'https://accounts.feishu.cn/device?user_code=fixture', legacy = false,
-  appMissing = false, requestID, browser = false, blocked = false, denied = false, expired = false, batched = false,
+  appMissing = false, requestID, browser = false, blocked = false, denied = false, expired = false, batched = false, expiredBinding = false,
 }: { url?: string; legacy?: boolean; appMissing?: boolean; requestID?: string; browser?: boolean;
-  blocked?: boolean; denied?: boolean; expired?: boolean; batched?: boolean } = {}) {
+  blocked?: boolean; denied?: boolean; expired?: boolean; batched?: boolean; expiredBinding?: boolean } = {}) {
   const calls: string[] = []
   const selections: { mode: string; scopes?: string[] }[] = []
   const documents = ['docx:document:create', 'drive:file:read']
@@ -49,7 +49,7 @@ async function fixture({ url = 'https://accounts.feishu.cn/device?user_code=fixt
         required_scopes: [...documents, ...(appMissing ? ['drive:file:upload', 'wiki:node:read'] : [])],
         missing_scopes: missing,
         application_missing_scopes: appMissing ? ['drive:file:upload'] : [],
-        account_name: authorized ? '测试账号' : undefined, cli_ready: true, browser,
+        account_name: authorized || (expiredBinding && !disconnected) ? '测试账号' : undefined, cli_ready: true, browser,
         scopes: granted }
     },
     async startFeishuConnection(selection: { mode: string; scopes?: string[] }) {
@@ -124,6 +124,16 @@ test('personal connection completes QR consent and refreshes the shared grant', 
   await f.vm.disconnect()
   assert.equal(f.disconnected, true)
   assert.equal(f.vm.status.authorized, false)
+  f.unmount()
+})
+
+test('an expired binding can be disconnected before selecting another account', async () => {
+  const f = await fixture({ expiredBinding: true })
+  assert.equal(f.vm.status.authorized, false)
+  assert.equal(f.vm.canDisconnect, true)
+  await f.vm.disconnect()
+  assert.equal(f.vm.status.account_name, undefined)
+  assert.equal(f.vm.canDisconnect, false)
   f.unmount()
 })
 

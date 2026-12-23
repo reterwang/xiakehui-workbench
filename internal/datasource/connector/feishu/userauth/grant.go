@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/datasource"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -21,6 +22,7 @@ type grant struct {
 	UserID            string `gorm:"primaryKey"`
 	ClientID          string `gorm:"primaryKey"`
 	ClientFingerprint string `json:"-"`
+	Revision          string `json:"-" gorm:"not null;default:''"`
 	TenantKey         string
 	OpenID            string
 	AccountName       string
@@ -49,6 +51,7 @@ func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) 
 		s.sqliteWrite.Lock()
 		defer s.sqliteWrite.Unlock()
 	}
+	row.Revision = uuid.NewString()
 	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "user_id"}, {Name: "client_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
@@ -107,6 +110,7 @@ func (s *Service) savePersonalGrant(ctx context.Context, row grant, tokens oauth
 			"tenant_id = ? AND user_id = ? AND client_id = ?", row.TenantID, row.UserID, row.ClientID,
 		).Take(&previous).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			row.Revision = uuid.NewString()
 			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 			if result.Error != nil || result.RowsAffected != 1 {
 				return errors.New("无法保存飞书授权，请刷新连接后重试")
@@ -184,6 +188,28 @@ func (s *Service) Status(ctx context.Context, tenantID uint64, userID string, ap
 func (s *Service) AccessToken(
 	ctx context.Context, tenantID uint64, userID string, app App, rejected string,
 ) (string, time.Time, error) {
+	return s.accessToken(ctx, tenantID, userID, app, rejected, nil)
+}
+
+// GrantRevision identifies the binding across token refreshes and scope changes.
+func (s *Service) GrantRevision(ctx context.Context, tenantID uint64, userID string, app App) (string, error) {
+	if !s.Enabled() {
+		return "", datasource.ErrFeishuOAuthUnavailable
+	}
+	row, err := s.load(s.db.WithContext(ctx), tenantID, userID, app)
+	return row.Revision, err
+}
+
+// AccessTokenForRevision keeps a verified data source on its original binding.
+func (s *Service) AccessTokenForRevision(
+	ctx context.Context, tenantID uint64, userID string, app App, rejected, revision string,
+) (string, time.Time, error) {
+	return s.accessToken(ctx, tenantID, userID, app, rejected, &revision)
+}
+
+func (s *Service) accessToken(
+	ctx context.Context, tenantID uint64, userID string, app App, rejected string, revision *string,
+) (string, time.Time, error) {
 	if !s.Enabled() {
 		return "", time.Time{}, datasource.ErrFeishuOAuthUnavailable
 	}
@@ -191,8 +217,14 @@ func (s *Service) AccessToken(
 		return "", time.Time{}, err
 	}
 	row, err := s.load(s.db.WithContext(ctx), tenantID, userID, app)
+	if revision != nil && errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+		return "", time.Time{}, datasource.ErrFeishuDataSourceRevalidation
+	}
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	if revision != nil && row.Revision != *revision {
+		return "", time.Time{}, datasource.ErrFeishuDataSourceRevalidation
 	}
 	if token, err := row.reusableToken(rejected); err != nil || token != "" {
 		return token, row.AccessExpiresAt, err
@@ -211,8 +243,14 @@ func (s *Service) AccessToken(
 	err = s.db.WithContext(refreshCtx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		row, err = s.load(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID, userID, app)
+		if revision != nil && errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+			return datasource.ErrFeishuDataSourceRevalidation
+		}
 		if err != nil {
 			return err
+		}
+		if revision != nil && row.Revision != *revision {
+			return datasource.ErrFeishuDataSourceRevalidation
 		}
 		if token, err = row.reusableToken(rejected); err != nil || token != "" {
 			return err

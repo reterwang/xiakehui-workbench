@@ -152,7 +152,7 @@ func (h *FeishuConnectionHandler) Poll(c *gin.Context) {
 	c.JSON(200, h.service.OAuth.Poll(c.Request.Context(), actor.TenantID, actor.UserID, body.Attempt))
 }
 
-// Disconnect clears the shared personal grant's usable local tokens.
+// Disconnect unbinds the current member's shared personal Feishu account.
 func (h *FeishuConnectionHandler) Disconnect(c *gin.Context) {
 	actor, ok := h.actor(c)
 	if !ok {

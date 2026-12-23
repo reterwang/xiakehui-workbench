@@ -43,6 +43,8 @@ type DataSourceResponse struct {
 	// Single logical credential field — DataSource credentials are a
 	// per-connector atomic map, so "configured?" applies to the whole set.
 	Credentials map[string]CredentialFieldMetadata `json:"credentials,omitempty"`
+
+	FeishuRevalidationRequired bool `json:"feishu_revalidation_required,omitempty"`
 }
 
 // DataSourceConfigDTO is types.DataSourceConfig with the Credentials map
@@ -95,6 +97,7 @@ func NewDataSourceResponse(ds *types.DataSource) *DataSourceResponse {
 		Credentials: map[string]CredentialFieldMetadata{
 			"credentials": {Configured: configured},
 		},
+		FeishuRevalidationRequired: ds.FeishuRevalidationRequired,
 	}
 }
 

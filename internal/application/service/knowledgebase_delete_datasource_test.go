@@ -240,3 +240,7 @@ func (r *deleteErrDSRepo) Delete(_ context.Context, id string) error {
 func (*kbDeleteDSRepo) PatchSyncSettings(context.Context, *types.DataSource, types.JSON, []string) error {
 	panic("unexpected PatchSyncSettings call")
 }
+
+func (*kbDeleteDSRepo) UpdateFeishuBinding(context.Context, *types.DataSource, string) error {
+	panic("unexpected UpdateFeishuBinding call")
+}

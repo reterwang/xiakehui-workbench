@@ -78,7 +78,7 @@ func newParentWikiServer(
 			Data:        core.WikiNodeListData{Items: nodes},
 		})
 	})
-	for _, node := range []core.WikiNode{rootChild, grandchild} {
+	for _, node := range []core.WikiNode{parent, rootChild, grandchild} {
 		downloadPath := "/open-apis/drive/v1/files/" + node.ObjToken + "/download"
 		mux.HandleFunc(downloadPath, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("document"))
@@ -95,6 +95,29 @@ func newParentWikiServer(
 }
 
 const wikiParentTestURL = "https://team.feishu.cn/wiki/parent-node"
+
+func TestWikiSinglePageDoesNotListOrSyncChildren(t *testing.T) {
+	ctx := context.Background()
+	connector := NewConnector(core.RegionLark)
+	for _, hasChildren := range []bool{false, true} {
+		// A child-list permission error must not affect the selected page.
+		server := newParentWikiServer(t, 0, 0, 131006, hasChildren, false)
+		config := makeConfig(server, []string{"12345:parent-node"})
+		config.Settings = map[string]interface{}{
+			parentLinkSetting:                wikiParentTestURL,
+			types.FeishuWikiLinkModesSetting: []string{types.FeishuWikiSinglePage},
+		}
+		require.NoError(t, connector.Validate(ctx, config))
+		items, cursor, err := connector.FetchIncremental(ctx, config, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		require.Equal(t, "parent-node", items[0].ExternalID)
+		require.Equal(t, "12345:parent-node", items[0].SourceResourceID)
+		items, _, err = connector.FetchIncremental(ctx, config, cursor)
+		require.NoError(t, err)
+		require.Empty(t, items)
+	}
+}
 
 func TestResolveParentResourceChecksNodeAndChildAccess(t *testing.T) {
 	for _, tc := range []struct {
