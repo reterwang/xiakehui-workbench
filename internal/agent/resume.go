@@ -110,6 +110,9 @@ func (e *AgentEngine) Resume(
 	}
 	tools := e.buildToolsForLLM()
 
+	if err := finishTurnPreparation(ctx); err != nil {
+		return nil, err
+	}
 	if wait && snap.BetweenRounds {
 		if err := e.collaboration.ClearWait(ctx); err != nil {
 			return nil, err
