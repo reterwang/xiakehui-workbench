@@ -102,4 +102,13 @@ func TestZloopSkillCandidatesNeverDownloadAndConfirmSkipsExisting(t *testing.T) 
 	require.Contains(t, response.Body.String(), `"status":"name_conflict"`)
 	require.Equal(t, http.StatusConflict, post("/import", selection).Code)
 	require.Equal(t, 1, fixture.reads)
+	fixture.candidate.Source = "plaza"
+	fixture.candidate.Name = "plaza-sample"
+	fixture.candidate.ReferenceID = uuid.NewString()
+	fixture.archive = nil
+	response = post("/candidates", `{"page":1,"keyword":"sample"}`)
+	require.Contains(t, response.Body.String(), `"source":"plaza"`)
+	require.NotContains(t, response.Body.String(), fixture.candidate.ReferenceID)
+	require.Equal(t, http.StatusOK, post("/import", selection).Code)
+	require.Equal(t, 1, fixture.reads)
 }

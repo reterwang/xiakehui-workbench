@@ -36,8 +36,41 @@ def list_command(arguments):
         params["keyword"] = _text(keyword, "keyword", 100)
     elif type(keyword) is not str:
         raise ValueError("Invalid skill keyword")
-    return ("api", "GET", "/gw/skill-forge/skills/mine", "--params",
+    scope = "visible" if keyword else "mine"
+    return ("api", "GET", f"/gw/skill-forge/skills/{scope}", "--params",
             json.dumps(params, ensure_ascii=False), "--format", "json")
+
+
+def shared_list_command(page):
+    return ("skill-forge", "skills", "--scope", "shared", "--page", str(page),
+            "--page-size", str(PAGE_SIZE), "--format", "json")
+
+
+def shared_list_page(payload):
+    if type(payload) is not dict or type(payload.get("meta")) is not dict:
+        raise ValueError("Unexpected shared skill list")
+    return {"code": 0, "data": {**payload["meta"], "items": payload.get("skills")}}
+
+
+def reference_list_command(keyword):
+    return ("chat", "remote", "skills", "--keyword", _text(keyword, "skill name", 255),
+            "--limit", "50", "--format", "json")
+
+
+def reference_detail_command(public_id):
+    if not reference_identity(public_id):
+        raise ValueError("Invalid remote skill identity")
+    return ("api", "GET", "/gw/skill-forge/skills/detail", "--params",
+            json.dumps({"skill_id": public_id}), "--format", "json")
+
+
+def reference_name(envelope, public_id):
+    if type(envelope) is not dict or envelope.get("code") != 0 or type(envelope.get("data")) is not dict:
+        raise ValueError("Unexpected remote skill detail")
+    data = envelope["data"]
+    if data.get("status") != "active" or str(data.get("public_id", "")).lower() != public_id.lower():
+        return None
+    return _text(data.get("name"), "skill name", 255)
 
 
 def fetch_command(public_id, version_id, output):
@@ -47,7 +80,7 @@ def fetch_command(public_id, version_id, output):
     return ("skill-forge", "fetch", public_id, "--version-id", version_id, "--output", str(output))
 
 
-def candidates(envelope, account, page):
+def candidates(envelope, account, page, source_hint="mine"):
     if type(envelope) is not dict or type(envelope.get("code")) is not int or envelope["code"] != 0:
         raise ValueError("Unexpected skill list envelope")
     data = envelope.get("data")
@@ -64,12 +97,17 @@ def candidates(envelope, account, page):
             raise ValueError("Unexpected skill list entry")
         if row["status"] != "active":
             continue
+        source = source_hint if source_hint is not None else row.get("source")
+        if source not in {"mine", "shared", "plaza"}:
+            raise ValueError("Unexpected skill source")
         identifier, version_id = row.get("public_id"), row.get("current_version_id")
         version = row.get("current_version_number")
         if (type(identifier) is not str or not _PUBLIC_ID.fullmatch(identifier)
-                or identifier.lower() in seen or type(version_id) is not str or not _VERSION_ID.fullmatch(version_id)
+                or type(version_id) is not str or not _VERSION_ID.fullmatch(version_id)
                 or type(version) is not int or not 0 < version < 2**31):
             raise ValueError("Unexpected skill identity or version")
+        if identifier.lower() in seen:
+            continue
         name = _text(row.get("name"), "name", 255)
         description = row.get("description")
         if description is None:
@@ -80,9 +118,34 @@ def candidates(envelope, account, page):
         seen.add(identifier.lower())
         origin = hashlib.sha256(f"skill-forge\0{account}\0{identifier.lower()}".encode()).hexdigest()
         items.append((identifier, version_id, {"origin": origin, "name": name,
-                                                "description": description[:1024], "version": version}))
+                                                "description": description[:1024], "version": version,
+                                                "source": source}))
     next_page = page + 1 if page < MAX_PAGE and page * PAGE_SIZE < total else 0
     return items, next_page
+
+
+def reference_identity(public_id):
+    return type(public_id) is str and _PUBLIC_ID.fullmatch(public_id) is not None
+
+
+def has_reference(payload, public_id):
+    if type(payload) is not dict or type(payload.get("skills")) is not list:
+        raise ValueError("Unexpected remote skill list")
+    return any(type(row) is dict and row.get("status") == "active"
+               and isinstance(row.get("public_id"), str) and row["public_id"].lower() == public_id.lower()
+               for row in payload["skills"])
+
+
+def selected_references(references):
+    if type(references) is not list or len(references) > 50:
+        raise ValueError("Invalid remote skill references")
+    ids = []
+    for row in references:
+        if (type(row) is not dict or not reference_identity(row.get("publicId"))
+                or any(key != "publicId" and key.casefold() == "publicid" for key in row)):
+            raise ValueError("Invalid remote skill reference identity")
+        ids.append(row["publicId"].lower())
+    return dict.fromkeys(ids)
 
 
 def package_archive(directory):

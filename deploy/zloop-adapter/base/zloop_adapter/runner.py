@@ -18,12 +18,16 @@ from urllib.parse import urlsplit
 
 from .commands import validate_command
 from .history import list_command, messages_command, selection
-from .skill_import import fetch_command, list_command as skill_list_command, package_archive
+from .skill_import import (
+    fetch_command, has_reference, list_command as skill_list_command, package_archive,
+    reference_detail_command, reference_list_command, reference_name, shared_list_command,
+)
 
 
 _ERROR_MESSAGES = {
     "AUTH_REQUIRED": "A personal zloop authorization is required.",
     "REAUTH_REQUIRED": "The personal zloop authorization must be renewed.",
+    "SKILL_FORBIDDEN": "This skill is unavailable to the current Zloop account.",
     "FORBIDDEN": "The upstream service denied this operation.",
     "RATE_LIMITED": "The upstream service rate limit was reached.",
     "UPSTREAM_TIMEOUT": "The zloop command timed out.",
@@ -121,6 +125,8 @@ def _error_code(envelope: Any) -> str:
     marker = detail.get("error_code", detail.get("code"))
     if type(marker) is not str:
         marker = None
+    if marker in {"SKILL_FORBIDDEN", "HUB_SKILL_NOT_FOUND"}:
+        return "SKILL_FORBIDDEN"
     if marker in {"missing_auth", "not_authenticated", "auth_required"}:
         return "AUTH_REQUIRED"
     if status == 401 or category == "auth_error" or marker in {
@@ -283,6 +289,18 @@ class CliRunner:
 
     async def skill_list(self, private_dir: Path, arguments: dict) -> dict:
         return await self._run_json(private_dir, skill_list_command(arguments))
+
+    async def skill_shared(self, private_dir: Path, page: int) -> dict:
+        return await self._run_json(private_dir, shared_list_command(page))
+
+    async def require_skill_reference(self, private_dir: Path, public_id: str) -> None:
+        details = await self._run_json(private_dir, reference_detail_command(public_id))
+        name = reference_name(details["data"], public_id)
+        if not name:
+            raise RunnerError("SKILL_FORBIDDEN")
+        visible = await self._run_json(private_dir, reference_list_command(name))
+        if not has_reference(visible["data"], public_id):
+            raise RunnerError("SKILL_FORBIDDEN")
 
     async def skill_archive(self, private_dir: Path, public_id: str, version_id: str) -> bytes:
         directory = self._private_directory(private_dir)

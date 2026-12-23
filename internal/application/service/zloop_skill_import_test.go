@@ -75,6 +75,26 @@ func TestZloopSkillUsesNativePersonalCatalogAndVersion(t *testing.T) {
 	require.ErrorIs(t, err, ErrSkillBundleInvalid)
 }
 
+func TestZloopSkillReferenceStoresOnlyLocalUsageInstructions(t *testing.T) {
+	svc, _, ctx := revisionFixture(t)
+	reference := zloop.SkillCandidate{
+		Name: "public-report", Source: "plaza", ReferenceID: "15b83e19-e1bb-430a-8675-ba4a331f05b0",
+		Origin: strings.Repeat("c", 64), Version: 2,
+	}
+	cat, created, err := svc.ImportZloopSkill(ctx, reference, nil)
+	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, "Zloop", cat.Version)
+	require.Contains(t, cat.Instructions, `[{"publicId":"`+reference.ReferenceID+`"}]`)
+	require.Contains(t, cat.Instructions, "zloop_chat_remote")
+	archive, err := svc.catalogBundleArchive(ctx, 1, cat)
+	require.NoError(t, err)
+	bundle, err := ParseSkillBundle(archive)
+	require.NoError(t, err)
+	require.Len(t, bundle.Files, 1)
+	require.Contains(t, bundle.Files, "SKILL.md")
+}
+
 func TestZloopSkillConcurrentImportKeepsOneActiveRevision(t *testing.T) {
 	svc, db, ctx := revisionFixture(t)
 	connection, err := db.DB()
