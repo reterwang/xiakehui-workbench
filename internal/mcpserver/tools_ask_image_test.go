@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -44,11 +45,12 @@ func TestSummarizeReferencesPreservesImagesOutsideExcerpt(t *testing.T) {
 
 type imageAskSessionService struct {
 	interfaces.SessionService
-	refs    []*types.SearchResult
-	answer  string
-	state   string
-	request *types.QARequest
-	agentic bool
+	refs      []*types.SearchResult
+	answer    string
+	state     string
+	request   *types.QARequest
+	agentic   bool
+	artifacts types.MessageArtifacts
 }
 
 func (s *imageAskSessionService) CreateSession(_ context.Context, session *types.Session) (*types.Session, error) {
@@ -84,7 +86,7 @@ func (s *imageAskSessionService) AgentQA(ctx context.Context, req *types.QAReque
 	}
 	return bus.EmitAndWait(ctx, event.Event{
 		Type: event.EventAgentComplete,
-		Data: event.AgentCompleteData{FinalAnswer: s.answer, RunState: s.state},
+		Data: event.AgentCompleteData{FinalAnswer: s.answer, RunState: s.state, Artifacts: s.artifacts},
 	})
 }
 
@@ -131,6 +133,8 @@ func TestAskExposesImageHandlesToTextAndStructuredClients(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%#v", result.Content)
+	require.Len(t, result.Content, 2)
+	require.Equal(t, "image/png", result.Content[1].(mcp.ImageContent).MIMEType)
 	require.Contains(t, result.Content[0].(mcp.TextContent).Text, `Image: "`+f.ref+`"`)
 	require.Contains(t, result.Content[0].(mcp.TextContent).Text, `Image: "`+publicURL+`"`)
 	result = f.rewrite(result)
@@ -152,4 +156,54 @@ func TestAskExposesImageHandlesToTextAndStructuredClients(t *testing.T) {
 	require.Contains(t, result.Content[0].(mcp.TextContent).Text, img.URL)
 	require.NotContains(t, string(raw), "private-parser-locator")
 	require.NotContains(t, string(raw), "resource://")
+}
+
+func TestAskReturnsAnswerImagesAndCurrentArtifactsInOrder(t *testing.T) {
+	f := newResourceURLFixture(t)
+	artifactRef, err := f.srv.resourceCatalog.Register(f.ctx, 1, "local://1/exports/generated.png",
+		interfaces.ResourceRegistration{OriginalName: "generated.png", MimeType: "image/png"})
+	require.NoError(t, err)
+	f.srv.sessionService = &imageAskSessionService{
+		answer: "Answer ![generated](sandbox:generated.png)\n\n![source][src]\n\n[src]: " + f.ref +
+			"\n\n<img src=\"" + f.ref + "\" alt=\"duplicate\">\n\n`![example](local://1/ignored.png)`" +
+			"\n\n![external](https://example.net/image.png)",
+		artifacts: types.MessageArtifacts{{URL: artifactRef, FileName: "generated.png", FileType: ".png"}},
+	}
+	f.srv.messageService = &imageAskMessageService{}
+	f.ep.DefaultAgentID = types.BuiltinSmartReasoningID
+	f.srv.agentService = &stubAgentService{agents: map[string]*types.CustomAgent{
+		types.BuiltinSmartReasoningID: {ID: types.BuiltinSmartReasoningID, IsBuiltin: true,
+			Config: types.CustomAgentConfig{AgentMode: types.AgentModeSmartReasoning}},
+	}}
+	result, err := f.srv.handleAsk(f.ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
+		Arguments: map[string]any{"question": "Show the images"},
+	}})
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%#v", result.Content)
+	require.Len(t, result.Content, 3)
+	for _, block := range result.Content[1:] {
+		image := block.(mcp.ImageContent)
+		require.Equal(t, "image/png", image.MIMEType)
+		decoded, err := base64.StdEncoding.DecodeString(image.Data)
+		require.NoError(t, err)
+		require.True(t, strings.HasPrefix(string(decoded), "\x89PNG"))
+	}
+	payload := result.StructuredContent.(map[string]any)
+	require.Equal(t, []askReplyImage{{ContentIndex: 1, Alt: "generated", MIMEType: "image/png"},
+		{ContentIndex: 2, Alt: "source", MIMEType: "image/png"}}, payload["images"])
+	require.NotContains(t, payload, "images_omitted")
+	result = f.rewrite(result)
+	require.IsType(t, mcp.ImageContent{}, result.Content[2])
+}
+
+func TestAskReplyImagesHonorScopedKnowledgeBases(t *testing.T) {
+	f := newResourceURLFixture(t)
+	result := mcp.NewToolResultStructured(map[string]any{}, "text")
+	structured := result.StructuredContent.(map[string]any)
+	f.srv.appendAskReplyImages(f.ctx, f.ep, []string{"other-kb"}, &types.Message{
+		Content: "![outside scope](" + f.ref + ")",
+	}, nil, result, structured)
+	require.Len(t, result.Content, 1)
+	require.Equal(t, 1, structured["images_omitted"])
+	require.Zero(t, f.storage.calls)
 }

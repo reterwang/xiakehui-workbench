@@ -429,6 +429,8 @@ curl -X POST $BASE/api/v1/mcp-endpoints -H "Authorization: Bearer $TOKEN" \
 - `images` 可省略；沿用网页的 `images[].data`，接受 Base64 Data URI，也接受直接编码的标准 Base64 图片字节。JSON 客户端先读取本地图片文件并编码，不传文件路径、URL 或文件 ID。支持 PNG、JPEG、GIF、WebP，最多 5 张，每张解码后最多 10 MiB。大请求还受反向代理请求体上限约束。
 - 可只发图片；省略 `images` 或传空数组时须提供非空 `question`。`session_id` 和 `knowledge_base_ids` 的用法不变。能否传图由端点绑定智能体的“图片上传”及视觉模型配置决定，调用方不能覆盖。无效数据、未启用或图像处理失败时返回工具错误，不静默改成纯文本问答。
 - `structuredContent.answer` 是答案；`structuredContent.references` 仅包含答案引用且当前端点有权读取的来源片段。每项包含 `knowledge_id`、`knowledge_base_id`、`chunk_id`、`content`（片段正文；FAQ 为标准问和原答案），保留 `knowledge_title`、`excerpt` 及已有可用的图片元数据。没有可核验片段时返回 `[]`；`<kb … />` 本身不是证据，也不代表结论已经通过核验。
+- `content` 第一项仍是文字。当回答包含可读取的知识库图片、工具生成图或受支持的内联图片时，后续项以 MCP `image` 块返回 Base64 图片及 `mimeType`。正文中的图片按出现顺序返回，随后补充本轮生成或引用的图片，同一资源只返回一次。`structuredContent.images` 中的 `content_index` 是对应图片块在 `content` 中的零基索引，另有 `alt` 和 `mime_type`。
+- 图片块支持 PNG、JPEG、GIF、WebP，最多 12 张，每张解码后最多 4 MiB，合计最多 12 MiB。存储图片读取失败、超限或无法转成图片块时，保留文字和引用并通过 `structuredContent.images_omitted` 报告数量。外部图片继续保留原链接。
 
 ## Agent 运行时交互（/api/v1/agent）
 

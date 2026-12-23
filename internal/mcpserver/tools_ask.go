@@ -87,7 +87,7 @@ func startAskProgress(ctx context.Context, interval time.Duration, report func(f
 
 func askTool() mcp.Tool {
 	return mcp.NewTool(types.MCPEndpointToolAsk,
-		mcp.WithDescription("Ask the workspace a question and get a synthesized answer with citations. "+
+		mcp.WithDescription("Ask the workspace a question and get an answer with citations and image content when available. "+
 			"WeKnora retrieves from the knowledge bases in scope and runs the agent configured on this "+
 			"endpoint. Pass the returned session_id on follow-up questions to keep the conversation going. "+
 			"This can take up to a few minutes for agentic runs; prefer search_knowledge when you only need "+
@@ -181,10 +181,11 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 			}
 		}
 	}
-	answer, refs, err := s.runQA(ctx, session, agent, question, query, kbIDs, uploads, reportProgress)
+	message, err := s.runQA(ctx, session, agent, question, query, kbIDs, uploads, reportProgress)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to answer", err), nil
 	}
+	answer, refs := message.Content, summarizeReferences(message.KnowledgeReferences)
 	structured := map[string]any{
 		"answer":     answer,
 		"session_id": session.ID,
@@ -213,7 +214,9 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	} else {
 		text = fmt.Sprintf("%s\n\nsession_id: %s", answer, session.ID)
 	}
-	return mcp.NewToolResultStructured(structured, text), nil
+	result := mcp.NewToolResultStructured(structured, text)
+	s.appendAskReplyImages(ctx, ep, kbIDs, message, refs, result, structured)
+	return result, nil
 }
 
 // resolveAskAgent picks the agent configured on the endpoint. Callers cannot
@@ -307,12 +310,11 @@ func (s *Server) resolveAskSession(
 	return created, nil
 }
 
-// runQA executes one turn synchronously and returns the final answer and
-// the references it cited. It mirrors the IM channel's non-streaming path.
+// runQA executes one turn and returns the completed assistant message.
 func (s *Server) runQA(
 	ctx context.Context, session *types.Session, agent *types.CustomAgent, question, query string,
 	kbIDs []string, uploads []askImageUpload, reportProgress func(float64),
-) (string, []askReference, error) {
+) (*types.Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, askTimeoutFromEnv())
 	defer cancel()
 	if len(uploads) > 0 {
@@ -321,7 +323,7 @@ func (s *Server) runQA(
 
 	images, imageDataURIs, err := s.saveAskImages(ctx, session, agent, uploads)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	requestID := uuid.New().String()
 	userMsg, err := s.messageService.CreateMessage(ctx, &types.Message{
@@ -335,7 +337,7 @@ func (s *Server) runQA(
 		Channel:     askChannel,
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to create user message: %w", err)
+		return nil, fmt.Errorf("failed to create user message: %w", err)
 	}
 	assistantMsg, err := s.messageService.CreateMessage(ctx, &types.Message{
 		SessionID:   session.ID,
@@ -346,8 +348,11 @@ func (s *Server) runQA(
 		Channel:     askChannel,
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to create assistant message: %w", err)
+		return nil, fmt.Errorf("failed to create assistant message: %w", err)
 	}
+	messageID := assistantMsg.ID
+	persisted := make(chan struct{})
+	defer close(persisted)
 	stopProgress := startAskProgress(ctx, askProgressInterval, reportProgress)
 	defer stopProgress()
 
@@ -359,6 +364,7 @@ func (s *Server) runQA(
 		qaErr           error
 		fallback        bool
 		agentIncomplete bool
+		artifacts       types.MessageArtifacts
 		done            = make(chan struct{})
 		complete        = make(chan struct{})
 		doneOnce        sync.Once
@@ -397,12 +403,23 @@ func (s *Server) runQA(
 		if !ok {
 			return nil
 		}
-		mu.Lock()
-		if data.FinalAnswer != "" {
-			final = data.FinalAnswer
-		}
-		agentIncomplete = data.RunState == types.MessageRunStateAnswerFailed ||
+		incomplete := data.RunState == types.MessageRunStateAnswerFailed ||
 			data.RunState == types.MessageRunStateStopped || data.Suspended != nil
+		mu.Lock()
+		completed := &types.Message{Content: data.FinalAnswer}
+		if completed.Content == "" {
+			completed.Content = answer.String()
+		}
+		mu.Unlock()
+		if !incomplete {
+			delegated, _ := data.Artifacts.(types.MessageArtifacts)
+			s.artifactCollector.CompleteMessageArtifacts(ctx, session.ID, messageID, session.TenantID,
+				completed, delegated, false, nil)
+		}
+		mu.Lock()
+		final = completed.Content
+		artifacts = completed.Artifacts
+		agentIncomplete = incomplete
 		if len(data.KnowledgeRefs) > 0 {
 			var completeRefs []*types.SearchResult
 			collectReferences(&completeRefs, data.KnowledgeRefs)
@@ -412,6 +429,15 @@ func (s *Server) runQA(
 		}
 		mu.Unlock()
 		closeComplete()
+		closeDone()
+		// AgentQA holds the sandbox lease while emitting completion. Keep it
+		// through persistence so a follow-up can see the files we just collected.
+		if len(completed.Artifacts) > 0 {
+			select {
+			case <-persisted:
+			case <-ctx.Done():
+			}
+		}
 		return nil
 	})
 	bus.On(event.EventError, func(_ context.Context, evt event.Event) error {
@@ -482,7 +508,7 @@ func (s *Server) runQA(
 		if updateErr := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); updateErr != nil {
 			logger.Warnf(ctx, "[mcpserver] failed to finalize interrupted message: %v", updateErr)
 		}
-		return "", nil, fmt.Errorf("answer timed out: %w", ctx.Err())
+		return nil, fmt.Errorf("answer timed out: %w", ctx.Err())
 	}
 
 	mu.Lock()
@@ -494,6 +520,7 @@ func (s *Server) runQA(
 	runErr := qaErr
 	isFallback := fallback
 	incomplete := agentIncomplete
+	completedArtifacts := artifacts
 	mu.Unlock()
 
 	if len(uploads) > 0 {
@@ -509,7 +536,7 @@ func (s *Server) runQA(
 		if updateErr := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); updateErr != nil {
 			logger.Warnf(ctx, "[mcpserver] failed to finalize failed message: %v", updateErr)
 		}
-		return "", nil, runErr
+		return nil, runErr
 	}
 	if strings.TrimSpace(text) == "" {
 		text = "No answer could be produced for this question."
@@ -520,13 +547,14 @@ func (s *Server) runQA(
 	}
 	assistantMsg.Content = text
 	assistantMsg.IsCompleted = true
+	assistantMsg.Artifacts = completedArtifacts
 	if len(evidence) > 0 {
 		assistantMsg.KnowledgeReferences = types.References(evidence)
 	}
 	if err := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); err != nil {
 		logger.Warnf(ctx, "[mcpserver] failed to persist assistant message: %v", err)
 	}
-	return text, summarizeReferences(evidence), nil
+	return assistantMsg, nil
 }
 
 func collectReferences(dst *[]*types.SearchResult, raw interface{}) {

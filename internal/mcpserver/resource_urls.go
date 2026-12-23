@@ -97,12 +97,13 @@ type resourceKBScope struct {
 }
 
 type resourceURLResolver struct {
-	server   *Server
-	ctx      context.Context
-	endpoint *types.MCPEndpoint
-	bindings resourceBindingLookup
-	kbs      map[string]*resourceKBScope
-	files    map[resourceStorageKey]interfaces.FileService
+	server        *Server
+	ctx           context.Context
+	endpoint      *types.MCPEndpoint
+	selectedKBIDs []string
+	bindings      resourceBindingLookup
+	kbs           map[string]*resourceKBScope
+	files         map[resourceStorageKey]interfaces.FileService
 }
 
 // ResolveFileService implements storageurl.Resolver. Failure leaves the
@@ -164,7 +165,8 @@ func (r *resourceURLResolver) knowledgeBaseScope(kbID string) *resourceKBScope {
 	}
 	scope := &resourceKBScope{}
 	r.kbs[kbID] = scope
-	if r.endpoint.RestrictsKnowledgeBases() && !slices.Contains(r.endpoint.KnowledgeBaseIDs, kbID) {
+	if !r.endpoint.AllowsKnowledgeBase(kbID) ||
+		(len(r.selectedKBIDs) > 0 && !slices.Contains(r.selectedKBIDs, kbID)) || r.server.kbService == nil {
 		return scope
 	}
 	kb, err := r.server.kbService.GetKnowledgeBaseByIDOnly(r.ctx, kbID)
