@@ -10,6 +10,7 @@
       {{ t('zloopConnection.account', { account: state.authorization.masked_account }) }}
     </p>
     <p v-if="pending" class="zloop-detail" role="status">{{ t('zloopConnection.waiting') }}</p>
+    <p v-if="requiresReauth" class="zloop-detail" role="status">{{ t('zloopConnection.reauthHint') }}</p>
     <p v-if="errorCode" class="zloop-error" role="status">
       {{ t(errorMessage, { code: errorCode }) }}
     </p>
@@ -20,7 +21,9 @@
       <a v-if="authorizeUrl" :href="authorizeUrl" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
         {{ t('zloopConnection.authorize') }}
       </a>
-      <t-button v-if="canConnect && !verificationUrl" :loading="busy" @click="connect">{{ t('zloopConnection.connect') }}</t-button>
+      <t-button v-if="canConnect && !verificationUrl" :loading="busy" @click="connect">
+        {{ t(requiresReauth ? 'zloopConnection.reconnect' : 'zloopConnection.connect') }}
+      </t-button>
       <t-button v-if="active && ready && state?.workspace.enabled" variant="outline" :disabled="busy" @click="check">
         {{ t('zloopConnection.check') }}
       </t-button>
@@ -63,14 +66,20 @@ const authorizationLabel = computed(() => labels[attempt.value?.status === 'pend
 const ready = computed(() => state.value?.adapter.status === 'ready' && state.value.execution_mode === 'live')
 const active = computed(() => state.value?.authorization.status === 'active')
 const pending = computed(() => attempt.value?.status === 'pending' || state.value?.authorization.status === 'pending')
+const requiresReauth = computed(() => !pending.value && state.value?.authorization.status === 'reauth_required')
 const canConnect = computed(() => ready.value && state.value?.workspace.enabled && !pending.value && !active.value)
-const canRevoke = computed(() => active.value || pending.value || state.value?.authorization.status === 'reauth_required')
+const canRevoke = computed(() => active.value || pending.value || requiresReauth.value)
 const errorLabels: Record<string, string> = {
   COMPANY_VERIFICATION_REQUIRED: 'zloopConnection.companyVerificationRequired',
   IDENTITY_MISMATCH: 'zloopConnection.identityMismatch',
   IDENTITY_ALREADY_BOUND: 'zloopConnection.identityAlreadyBound',
   IDENTITY_MAPPING_REQUIRED: 'zloopConnection.identityMappingRequired',
   RATE_LIMITED: 'zloopConnection.rateLimited',
+  UPSTREAM_TIMEOUT: 'zloopConnection.timeout',
+  UPSTREAM_AUTH_FAILED: 'zloopConnection.upstreamAuthFailed',
+  ADAPTER_UNAVAILABLE: 'zloopConnection.unavailable',
+  CLI_FAILED: 'zloopConnection.unavailable',
+  FORBIDDEN: 'zloopConnection.forbidden',
 }
 const errorMessage = computed(() => errorLabels[errorCode.value] ?? 'zloopConnection.error')
 const authorizeUrl = computed(() => {
@@ -164,6 +173,9 @@ const connect = () => run(async signal => {
 const check = () => run(async signal => {
   try {
     await checkZloopConnection(signal)
+  } catch (error) {
+    const code = (error as { error?: { code?: string } })?.error?.code
+    if (code !== 'REAUTH_REQUIRED' && code !== 'AUTH_REQUIRED') throw error
   } finally {
     if (!signal.aborted) await readStatus(signal, false)
   }

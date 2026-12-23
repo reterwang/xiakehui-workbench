@@ -152,7 +152,9 @@ class AdapterService:
         binding = self.store.get_binding(actor.sub)
         attempt = self.store.get_pending_attempt(actor.sub)
         status = self._status(binding)
-        if status == "active" and binding["uid"] != self._expected_uid(actor, binding):
+        if status == "active" and (
+            binding["uid"] != self._expected_uid(actor, binding) or self._session_expired(binding)
+        ):
             status = "reauth_required"
         return {
             "execution_mode": self.config.execution_mode,
@@ -181,6 +183,15 @@ class AdapterService:
         if not self.config.verified_member_tools:
             return self.config.identities.get(actor.sub)
         return actor.expected_sso_uid or (binding["uid"] if binding else None)
+
+    def _session_expired(self, binding: dict) -> bool:
+        if not isinstance(self.runner, CliRunner) or not binding["worker_ref"] or not binding["uid"]:
+            return False
+        try:
+            worker = self._worker_path(binding["worker_ref"], create=False)
+        except (OSError, ValueError, ServiceError):
+            return False
+        return self.runner.session_expired(worker, binding["uid"])
 
     def _worker_path(self, worker_ref: str, create: bool = True) -> Path:
         if not re.fullmatch(r"[a-f0-9]{32}", worker_ref):
@@ -346,6 +357,8 @@ class AdapterService:
         if not binding["uid"] or binding["uid"] != self._expected_uid(actor, binding):
             self.store.mark_reauth(actor.sub, binding["binding_id"], binding["revision"])
             raise ServiceError("IDENTITY_MISMATCH", "The trusted identity mapping no longer matches this binding.", 403)
+        if self._session_expired(binding):
+            raise ServiceError("REAUTH_REQUIRED", "The personal zloop authorization has expired.", 409)
         return binding
 
     def _assert_current(self, actor: Actor, binding: dict) -> None:
