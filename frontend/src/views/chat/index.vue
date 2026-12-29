@@ -130,13 +130,16 @@
                                     :user-query="getUserQuery(index)" @scroll-bottom="scrollToBottom"
                                     :isFirstEnter="isFirstEnter" :embeddedMode="embeddedMode"
                                     :follow-up-loading="Boolean(session.suggestionLoading && !session.suggestionSet?.questions?.length)"
-                                    :can-fork="!embeddedMode && forkAffordanceOf(session.id).canFork"
+                                    :can-fork="!embeddedMode && !session.webTurnNotice && forkAffordanceOf(session.id).canFork"
                                     :can-ask-assistant="!embeddedMode"
                                     @fork="handleFork"
                                     @ask-assistant="handleAskAssistant"
                                     @render-complete-change="(ready) => handleAnswerRenderComplete(session, ready)">
                                 </botmsg>
-                                <div v-if="isAgentAnswerUnavailable(session)" class="chat-answer-unavailable" role="status">
+                                <div v-if="session.webTurnNotice" class="chat-answer-unavailable" role="status">
+                                    {{ t(session.webTurnNotice) }}
+                                </div>
+                                <div v-else-if="isAgentAnswerUnavailable(session)" class="chat-answer-unavailable" role="status">
                                     <span>{{ $t('chat.agentAnswerUnavailable') }}</span>
                                     <t-button v-if="!embeddedMode && !isAutomationSession && !session.isZloopBusinessTurn && retrySourceAt(index)"
                                         size="small" variant="outline" theme="default"
@@ -155,7 +158,13 @@
                                     @dismiss="(set) => dismissSuggestions(session, set)" />
                             </div>
                         </div>
-                        <div v-if="showGlobalTypingIndicator" class="chat-global-wait" role="status"
+                        <div v-if="isRecovering" class="chat-answer-unavailable" role="status">
+                            {{ t('chat.agentStreamRecovering') }}
+                        </div>
+                        <div v-else-if="toolWaitStartedAt" class="chat-answer-unavailable">
+                            {{ t('chat.agentToolWaiting', { seconds: toolWaitSeconds }) }}
+                        </div>
+                        <div v-else-if="showGlobalTypingIndicator" class="chat-global-wait" role="status"
                             :aria-label="t('chat.thinkingAlt')">
                             <span class="chat-global-wait__spinner" aria-hidden="true"></span>
                         </div>
@@ -350,7 +359,7 @@ const { t } = useI18n();
 const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin, firstZloopQuery } = storeToRefs(usemenuStore);
 // Capture before the initial send consumes firstQuery; the child focuses after mounting.
 const focusComposerOnMount = Boolean(props.embeddedMode ? props.initialQuery : firstQuery.value);
-const { onChunk, error, isStreaming, startStream, stopStream, lastStreamRequest } = useStream();
+const { onChunk, error, isStreaming, isRecovering, isWebAgentStream, startStream, stopStream, lastStreamRequest } = useStream();
 /** Snapshot of the in-flight HTTP request for attaching to the next assistant message. */
 const pendingStreamDebug = ref(null);
 
@@ -617,7 +626,7 @@ const currentAssistantMessageId = ref(''); // 当前正在生成的 assistant me
 // True only while attaching to an in-flight *IM-originated* reply via continue-stream.
 // Such replies are generated on the IM side and never stream through this server, so
 // continue-stream always fails even though the answer is coming — recover by polling
-// instead of erroring. Web/api replies are left on the original error path.
+// instead of erroring.
 const isAttachingImStream = ref(false);
 
 // A session change drops the stack; continue-stream replay adds back the
@@ -774,7 +783,7 @@ const handleAnswerRenderComplete = (message, ready) => {
 };
 
 const loadFollowUpSuggestions = async (message, ensure = false, regenerate = false) => {
-    if (isAutomationSession.value || isAgentAnswerUnavailable(message)) return;
+    if (isAutomationSession.value || message.webTurnNotice || isAgentAnswerUnavailable(message)) return;
     const messageId = resolveAssistantMessageId(message);
     const targetSessionId = session_id.value;
     if (!messageId || !targetSessionId || message.suggestionsDismissed) return;
@@ -1009,6 +1018,9 @@ const {
     prepareForNewOutgoingMessage,
     prepareResumedMessage,
     markInFlightAssistantStopped,
+    restoreWebAgentTurn,
+    showWebAgentNotice,
+    pendingWebAgentToolSince,
 } = useChatStreamHandler({
     messagesList,
     loading,
@@ -1028,6 +1040,7 @@ const {
     scrollContainer,
     debug: import.meta.env.DEV,
     onAfterMsgList: async () => {
+        const historySession = session_id.value;
         activitySessionId.value = String(session_id.value);
         for (const message of messagesList) {
             if (message.role === 'assistant' && message.is_completed && message.suggestionSet === undefined) {
@@ -1037,13 +1050,17 @@ const {
         if (!steerQueue.value.length) {
             await hydrateSteerQueue();
         }
+        if (session_id.value !== historySession) return;
         // Resume the trailing *assistant*, not simply the last row: a turn
         // that absorbed a mid-run message ends with the injected user bubble
         // in some orderings, and keying off that row would skip the resume
         // entirely, leaving a running agent with no visible output.
-        const lastMessage = findLastMessage(
+        const incomplete = findLastMessage(
             (message) => message.role === 'assistant' && !message.is_completed
         );
+        const recoverWebAgent = isWebAgentHistory(incomplete);
+        const lastMessage = recoverWebAgent && incomplete !== findLastMessage(message => message.role === 'assistant')
+            ? undefined : incomplete;
         const locallyRunning = isReplying.value || isImRecovering.value;
         // History reload can finish after sendMsg already marked this session
         // running. Do not clear that marker just because the snapshot's last
@@ -1053,7 +1070,7 @@ const {
         if (!props.embeddedMode && !locallyRunning && !lastMessage) {
             sessionActivity.update(activitySessionId.value, false);
         }
-        if (lastMessage) {
+        if (lastMessage && !(recoverWebAgent && locallyRunning)) {
             isReplying.value = true;
             // Such a turn renders as several assistant segments; only the
             // persisted id addresses the row continue-stream and stop
@@ -1061,21 +1078,16 @@ const {
             const resumeId = persistedAssistantId(lastMessage);
             currentAssistantMessageId.value = resumeId;
             console.log('[Continue Stream] Set assistant message ID:', resumeId);
-            // Only IM-originated replies (channel === 'im') get the quiet poll-to-recover
-            // path: their answer is generated on the IM side and never streams through
-            // this server, so continue-stream always 404s even though the reply *is*
-            // coming. Web/api replies keep the original behaviour (a real failure to
-            // resume the stream still surfaces as an error) — we don't touch them.
             isAttachingImStream.value = lastMessage.channel === 'im';
             await startStream({
-                session_id: session_id.value,
+                session_id: historySession,
                 query: resumeId,
                 method: 'GET',
                 url: '/api/v1/sessions/continue-stream',
-            });
+            }, recoverWebAgent ? webAgentRecovery(historySession) : undefined);
             // On success the stream resumed normally; on failure the error watcher
             // already took over (quiet recovery for IM), so only clear the flag here.
-            if (!error.value) isAttachingImStream.value = false;
+            if (session_id.value === historySession && !recoverWebAgent && !error.value) isAttachingImStream.value = false;
         }
     },
     onAgentQuery: (data, existingMessage) => {
@@ -1106,6 +1118,29 @@ const {
         void loadFollowUpSuggestions(message, true);
         void flushSteerAfterTurn(persistedAssistantId(message));
     },
+});
+
+const isWebAgentHistory = (message) => !props.embeddedMode && !isAutomationSession.value &&
+    message?.channel === 'web' && !message.isZloopBusinessTurn && message.agent_id !== 'builtin-quick-answer' &&
+    (isAgentStreamSession() || Boolean(message.agent_id));
+
+const webAgentRecovery = (targetSession, optimisticUser) => ({
+    loadHistory: async (signal) => (await getMessageList({ session_id: targetSession, limit: limit.value, created_at: '' }, signal))?.data || [],
+    onAssistantFound: (id) => { currentAssistantMessageId.value = id; },
+    onRestored: (message, batch) => restoreWebAgentTurn(message, batch, optimisticUser),
+    onNotice: showWebAgentNotice,
+});
+
+const toolWaitStartedAt = computed(() => isWebAgentStream.value && isReplying.value && !isRecovering.value
+    ? pendingWebAgentToolSince() : 0,
+);
+const toolWaitSeconds = ref(0);
+watch(toolWaitStartedAt, (startedAt, _, onCleanup) => {
+    if (!startedAt) return;
+    const update = () => { toolWaitSeconds.value = Math.max(0, Math.floor((Date.now() - startedAt) / 1000)); };
+    update();
+    const timer = setInterval(update, 1000);
+    onCleanup(() => clearInterval(timer));
 });
 
 const showGlobalTypingIndicator = computed(() =>
@@ -1169,12 +1204,13 @@ const getmsgList = (data, isScrollType = false, scrollHeight) => {
 // 处理停止生成事件 - 立即清除 loading 状态
 const handleStopGeneration = () => {
     console.log('[Stop Generation] Immediately clearing loading state');
+    const exactAssistant = isWebAgentStream.value;
     stopStream();
     loading.value = false;
     isReplying.value = false;
     if (recoverPollTimer) { clearTimeout(recoverPollTimer); recoverPollTimer = null; }
     isImRecovering.value = false;
-    markInFlightAssistantStopped(currentAssistantMessageId.value);
+    markInFlightAssistantStopped(currentAssistantMessageId.value, exactAssistant);
 };
 
 const handleStopConfirmed = () => {
@@ -1445,7 +1481,7 @@ const attachSteerFollowUp = async (completedAssistantId) => {
                     query: newAssistant.id,
                     method: 'GET',
                     url: '/api/v1/sessions/continue-stream',
-                });
+                }, isWebAgentHistory(newAssistant) ? webAgentRecovery(sessionId) : undefined);
                 attached = true;
                 return;
             }
@@ -1596,6 +1632,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
 
     // 将@提及的知识库和文件信息存入用户消息
     messagesList.push({ content: value, role: 'user', mentioned_items: mentionedItems, images: userImages, attachments: attachmentFiles.map(a => ({ id: a.documentId, file_name: a.name, file_size: a.size, file_type: '.' + a.name.split('.').pop()?.toLowerCase() })), channel: 'web', created_at: new Date().toISOString() });
+    const optimisticUser = messagesList.at(-1);
     userHasScrolledUp.value = false;
     scrollToBottom(true);
 
@@ -1667,7 +1704,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         assistant_access: agentEnabled ? (hostScope?.assistantAccess || undefined) : undefined,
         method: 'POST',
         url: endpoint,
-    });
+    }, !props.embeddedMode && agentEnabled && !zloopBusinessId ? webAgentRecovery(session_id.value, optimisticUser) : undefined);
 }
 
 // Quietly recover an in-flight IM reply we couldn't attach to (it's generated on
@@ -1717,7 +1754,6 @@ const recoverIncompleteMessage = () => {
     recoverPollTimer = setTimeout(poll, RECOVER_POLL_INTERVAL);
 };
 
-// Watch for stream errors and show message
 // Answering a suspended prompt resumes its run on the server; follow it on
 // the same assistant message. The resumed stream may not exist yet when the
 // answer returns, so attaching retries briefly.
@@ -1727,8 +1763,11 @@ const resumeSuspendedRun = async (pendingId) => {
     const message = findLastMessage((m) => m.role === 'assistant' && (m.agentEventStream || []).some(
         (e) => isPromptCard(e) && e.pending_id === pendingId,
     ));
-    if (!message || !sessionId || isReplying.value) return;
+    if (!message || !sessionId) return;
     const resumeId = persistedAssistantId(message);
+    const recoveringThisRun = isRecovering.value && currentAssistantMessageId.value === resumeId;
+    if (isReplying.value && !recoveringThisRun) return;
+    if (recoveringThisRun) stopStream();
     prepareResumedMessage(message, pendingId);
     isReplying.value = true;
     currentAssistantMessageId.value = resumeId;
@@ -1795,7 +1834,7 @@ watch(error, (newError) => {
     currentAssistantMessageId.value = '';
 });
 
-onChunk((data) => {
+onChunk((data, webAgent) => {
     if (data.response_type === 'session_title') {
         const title = data.content || data.data?.title;
         if (title && data.data?.session_id) {
@@ -1812,7 +1851,7 @@ onChunk((data) => {
         }
         return;
     }
-    processStreamChunk(data);
+    processStreamChunk(data, webAgent);
 });
 
 const handleSessionMutation = (event) => {

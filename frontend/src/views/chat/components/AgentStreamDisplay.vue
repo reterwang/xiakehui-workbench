@@ -301,7 +301,7 @@
             </div>
           </div>
         </template>
-        <div v-if="isConversationDone" class="tree-child tree-child-last agent-step-done">
+        <div v-if="isConversationDone && !session.webTurnNotice" class="tree-child tree-child-last agent-step-done">
           <div class="tree-branch"></div>
           <div class="tree-child-content">
             <div class="action-card">

@@ -7,10 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { createServer, type ViteDevServer } from 'vite'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
+import type { ChatHistoryMessage } from './streamTypes'
 
 type Call = {
   url: string
-  options: { signal: AbortSignal, onmessage: (ev: { data: string }) => void, onclose: () => void }
+  options: {
+    signal: AbortSignal, method: string, body: string | null,
+    onopen: (response: Response) => Promise<void>, onmessage: (ev: { data: string }) => void, onclose: () => void,
+  }
   resolve: () => void
   reject: (err: unknown) => void
 }
@@ -59,6 +63,29 @@ async function nextCall(count: number): Promise<Call> {
   for (let i = 0; i < 100 && transport.calls.length < count; i++) await new Promise(r => setTimeout(r, 5))
   assert.equal(transport.calls.length, count, 'fetchEventSource was not called')
   return transport.calls[count - 1]
+}
+
+async function webStream(loadHistory: (signal: AbortSignal) => Promise<ChatHistoryMessage[]>) {
+  let stream!: ReturnType<typeof useStream>
+  await renderToString(createSSRApp({ setup() { stream = useStream(); return () => null } }))
+  const restored: ChatHistoryMessage[] = []
+  const found: string[] = []
+  const notices: unknown[][] = []
+  const recovery = {
+    loadHistory,
+    onAssistantFound: (id: string) => { found.push(id) },
+    onRestored: (message: ChatHistoryMessage) => { restored.push(message) },
+    onNotice: (...args: unknown[]) => { notices.push(args) },
+  }
+  const params = { session_id: 'session', query: 'query', method: 'POST', url: '/api/v1/agent-chat' }
+  return { stream, recovery, params, restored, found, notices, base: transport.calls.length }
+}
+
+async function rejectStatus(call: Call, status: number) {
+  await call.options.onopen(new Response(null, { status })).then(
+    () => assert.fail(`expected HTTP ${status} to reject`),
+    call.reject,
+  )
 }
 
 async function overlapping() {
@@ -228,4 +255,174 @@ test('a silent broken proxy connection times out and resumes by GET; heartbeats 
   await run
   assert.equal(stream.isStreaming.value, false)
   assert.equal(stream.error.value, null)
+})
+
+test('before the first event, only the POST request ID can discover the assistant for a GET', async () => {
+  const answer = { id: 'this-answer', request_id: 'test-request', role: 'assistant', is_completed: false }
+  const unrelated = { id: 'newer-answer', request_id: 'another-request', role: 'assistant', is_completed: true }
+  const { stream, recovery, params, base, found, restored } = await webStream(async () => [answer, unrelated])
+  const run = stream.startStream(params, recovery)
+  const post = await nextCall(base + 1)
+  assert.equal(post.options.method, 'POST')
+  post.reject(new Error('connection lost before first event'))
+  const replay = await nextCall(base + 2)
+  assert.equal(stream.isRecovering.value, true)
+  assert.equal(replay.options.method, 'GET')
+  assert.equal(replay.options.body, null)
+  assert.match(replay.url, /continue-stream\/session\?message_id=this-answer$/)
+  assert.deepEqual(found, ['this-answer'])
+  assert.deepEqual(restored, [])
+  replay.options.onmessage({ data: JSON.stringify({ response_type: 'complete' }) })
+  assert.equal(stream.isRecovering.value, false)
+  replay.options.onclose()
+  replay.resolve()
+  await run
+})
+
+test('EOF before agent_query restores a completed answer by the original request ID', async () => {
+  const answer = { id: 'this-answer', request_id: 'test-request', role: 'assistant', is_completed: true, content: 'persisted' }
+  const { stream, recovery, params, base, restored, notices } = await webStream(async () => [answer])
+  const run = stream.startStream(params, recovery)
+  const post = await nextCall(base + 1)
+  assert.throws(() => post.options.onclose(), error => { post.reject(error); return true })
+  await run
+  assert.deepEqual(restored, [answer])
+  assert.deepEqual(notices, [])
+  assert.equal(transport.calls.length, base + 1)
+  assert.equal(stream.isStreaming.value, false)
+  assert.equal(stream.error.value, null)
+})
+
+test('when replay is unavailable, poll the exact assistant ID until it is persisted', async (t) => {
+  const answer = { id: 'this-answer', request_id: 'original-request', role: 'assistant', is_completed: false }
+  const other = { id: 'not-this-answer', request_id: 'test-request', role: 'assistant', is_completed: true }
+  let reads = 0
+  const { stream, recovery, params, base, restored, notices } = await webStream(async () => {
+    reads++
+    return [other, reads === 1 ? answer : { ...answer, is_completed: true, content: 'saved' }]
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const run = stream.startStream(params, recovery)
+  const post = transport.calls[base]
+  post.options.onmessage({ data: JSON.stringify({ response_type: 'agent_query', assistant_message_id: answer.id }) })
+  post.reject(new Error('connection interrupted'))
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(1000)
+  await new Promise(resolve => setImmediate(resolve))
+  const replay = transport.calls[base + 1]
+  assert.ok(replay)
+  assert.equal(replay.options.method, 'GET')
+  await rejectStatus(replay, 404)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(stream.isRecovering.value, true)
+  assert.deepEqual(restored, [])
+  t.mock.timers.tick(2500)
+  await run
+  assert.deepEqual(restored, [{ ...answer, is_completed: true, content: 'saved' }])
+  assert.deepEqual(notices, [])
+  assert.equal(reads, 2)
+  assert.equal(stream.error.value, null)
+})
+
+test('an unmatched turn times out as unknown without using someone else’s completed answer', async (t) => {
+  const unrelated = { id: 'other', request_id: 'other-request', role: 'assistant', is_completed: true }
+  const { stream, recovery, params, base, restored, notices } = await webStream(async () => [unrelated])
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
+  const run = stream.startStream(params, recovery)
+  transport.calls[base].reject(new Error('connection interrupted'))
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(120000)
+  await run
+  assert.deepEqual(restored, [])
+  assert.deepEqual(notices, [['', 'test-request', 'chat.agentStreamStatusUnknown']])
+  assert.equal(transport.calls.length, base + 1)
+  assert.equal(stream.isRecovering.value, false)
+})
+
+for (const replacement of ['stop', 'new stream']) {
+  test(`${replacement} cancels a pending history read and ignores its result`, async () => {
+    let signal: AbortSignal | undefined
+    let finish!: (batch: ChatHistoryMessage[]) => void
+    const { stream, recovery, params, base, restored, notices } = await webStream(activeSignal => {
+      signal = activeSignal
+      return new Promise(resolve => { finish = resolve })
+    })
+    const run = stream.startStream(params, recovery)
+    transport.calls[base].reject(new Error('connection interrupted'))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(stream.isRecovering.value, true)
+    let nextRun: Promise<void> | undefined
+    if (replacement === 'stop') stream.stopStream()
+    else nextRun = stream.startStream({ ...params, session_id: 'next-session' })
+    assert.equal(signal?.aborted, true)
+    finish([{ id: 'old', request_id: 'test-request', role: 'assistant', is_completed: true }])
+    await run
+    assert.deepEqual(restored, [])
+    assert.deepEqual(notices, [])
+    assert.equal(stream.error.value, null)
+    if (nextRun) {
+      const current = await nextCall(base + 2)
+      assert.equal(current.options.signal.aborted, false)
+      current.options.onclose()
+      current.resolve()
+      await nextRun
+    }
+  })
+}
+
+test('a 429 from the original POST is shown as a rate limit without polling or retrying', async () => {
+  let reads = 0
+  const { stream, recovery, params, base, notices } = await webStream(async () => { reads++; return [] })
+  const run = stream.startStream(params, recovery)
+  await rejectStatus(await nextCall(base + 1), 429)
+  await run
+  assert.deepEqual(notices, [['', 'test-request', 'chat.agentTurnRateLimited']])
+  assert.equal(reads, 0)
+  assert.equal(transport.calls.length, base + 1)
+})
+
+test('an execution error does not discard the later persisted completion event', async () => {
+  const { stream, recovery, params, base, notices } = await webStream(async () => assert.fail('unexpected read'))
+  const events: string[] = []
+  stream.onChunk(data => events.push(data.response_type))
+  const run = stream.startStream(params, recovery)
+  const post = await nextCall(base + 1)
+  post.options.onmessage({ data: JSON.stringify({ response_type: 'agent_query', assistant_message_id: 'answer' }) })
+  post.options.onmessage({ data: JSON.stringify({ response_type: 'error', done: true, data: { stage: 'agent_execution' } }) })
+  assert.equal(post.options.signal.aborted, false)
+  post.options.onmessage({ data: JSON.stringify({ response_type: 'complete', done: true }) })
+  post.options.onclose()
+  post.resolve()
+  await run
+  assert.deepEqual(events, ['agent_query', 'error', 'complete'])
+  assert.deepEqual(notices, [])
+})
+
+test('missing completion after suspension restores the same paused row without retrying the POST', async () => {
+  const answer = { id: 'answer', role: 'assistant', run_state: 'awaiting_input', is_completed: false }
+  const { stream, recovery, params, base, restored, notices } = await webStream(async () => [answer])
+  const run = stream.startStream(params, recovery)
+  const post = await nextCall(base + 1)
+  post.options.onmessage({ data: JSON.stringify({ response_type: 'agent_query', assistant_message_id: answer.id }) })
+  post.options.onmessage({ data: JSON.stringify({ response_type: 'run_suspended' }) })
+  post.reject(new Error('connection lost after suspension'))
+  await run
+  assert.deepEqual(restored, [answer])
+  assert.deepEqual(notices, [])
+  assert.equal(transport.calls.length, base + 1)
+})
+
+test('resume_pending_id keeps the official pending-segment attach path on 409', async () => {
+  let reads = 0
+  const { stream, recovery, params, base, notices } = await webStream(async () => { reads++; return [] })
+  const run = stream.startStream({
+    ...params, method: 'GET', query: 'answer', url: '/api/v1/sessions/continue-stream', resume_pending_id: 'approval-1',
+  }, recovery)
+  const attach = await nextCall(base + 1)
+  await rejectStatus(attach, 409)
+  await run
+  assert.match(attach.url, /message_id=answer&resume_pending_id=approval-1$/)
+  assert.match(String(stream.error.value), /409/)
+  assert.deepEqual(notices, [])
+  assert.equal(reads, 0)
 })
