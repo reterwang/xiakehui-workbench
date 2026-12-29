@@ -114,11 +114,10 @@ export async function updateSession(session_id: string, data: { title: string; d
   return put(`/api/v1/sessions/${session_id}`, data);
 }
 
-export async function forkSession(
-  session_id: string,
-  data: { message_id: string; title?: string },
-) {
-  return post(`/api/v1/sessions/${session_id}/fork`, data, { timeout: 180000 });
+export function inheritSessionHistory(sessionId: string, title: string) {
+  return post<{ success: boolean; data: { session_id: string } }>(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/fork`, { inherit_history: true, title },
+  );
 }
 
 export async function knowledgeChat(data: { session_id: string; query: string; }) {

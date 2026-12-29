@@ -16,10 +16,19 @@ import (
 )
 
 type stubForker struct {
-	result *service.ForkResult
-	err    error
-	gotMsg string
-	gotTit string
+	result  *service.ForkResult
+	err     error
+	gotMsg  string
+	gotTit  string
+	inherit bool
+}
+
+func (s *stubForker) InheritHistory(
+	_ context.Context, _ uint64, _, _, title string,
+) (*service.ForkResult, error) {
+	s.inherit = true
+	s.gotTit = title
+	return s.result, s.err
 }
 
 func (s *stubForker) Fork(
@@ -116,6 +125,23 @@ func TestForkSessionRejectsMissingMessageID(t *testing.T) {
 	w := performFork(t, forker, `{}`)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestForkSessionInheritsLatestCompletedTurn(t *testing.T) {
+	forker := &stubForker{result: &service.ForkResult{SessionID: "new-1"}}
+	w := performFork(t, forker, `{"inherit_history":true,"title":"我的分支"}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.True(t, forker.inherit)
+	require.Equal(t, "我的分支", forker.gotTit)
+	require.Contains(t, w.Body.String(), `"session_id":"new-1"`)
+
+	w = performFork(t, forker, `{"inherit_history":true,"message_id":"u-2"}`)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	forker.err = service.ErrForkNoCompletedTurn
+	w = performFork(t, forker, `{"inherit_history":true}`)
+	require.Equal(t, http.StatusConflict, w.Code)
+	require.Contains(t, w.Body.String(), `"code":"FORK_NO_COMPLETED_TURN"`)
 }
 
 func TestForkSessionMapsUnknownErrorTo500(t *testing.T) {

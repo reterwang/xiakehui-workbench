@@ -620,6 +620,62 @@ func newForkFixture(t *testing.T, port SessionForkSandboxPort, messages []*types
 	return NewSessionForkService(sessions, msgs, port), sessions, msgs
 }
 
+func TestForkInheritHistoryCopiesThroughLatestCompleteTurnWhileSourceRuns(t *testing.T) {
+	old := checkpointedTurn("old-question", "old-answer", "sandbox", "old", 0)
+	old[1].IsCompleted = true // legacy rows without a request ID
+	latest := checkpointedTurn("latest-question", "latest-answer", "sandbox", "latest", 2*time.Second)
+	latest[0].RequestID, latest[1].RequestID = "latest", "latest"
+	latest[1].IsCompleted = true
+	latest[1].CreatedAt = latest[0].CreatedAt
+	latest[0].ID, latest[1].ID = "1-latest-question", "2-latest-answer"
+	latest[1].Content = "latest complete answer"
+	failed := checkpointedTurn("failed-question", "failed-answer", "sandbox", "failed", 4*time.Second)
+	failed[0].RequestID, failed[1].RequestID = "failed", "failed"
+	failed[1].IsCompleted = true
+	failed[1].RunState = types.MessageRunStateAnswerFailed
+	active := checkpointedTurn("active-question", "active-answer", "sandbox", "active", 6*time.Second)
+	active[0].RequestID, active[1].RequestID = "active", "active"
+	messages := append(append(append(old, latest...), failed...), active...)
+	port := &fakeForkSandboxPort{activeTurn: true}
+	svc, sessions, _ := newForkFixture(t, port, messages)
+	source, err := sessions.GetByID(context.Background(), 1, "src")
+	require.NoError(t, err)
+	source.LastRequestState = &types.SessionLastRequestState{AgentID: "a1", KnowledgeBaseIDs: []string{"kb1"}}
+
+	result, err := svc.InheritHistory(context.Background(), 1, "u1", "src", "")
+	require.NoError(t, err)
+	require.Equal(t, sessions.created.ID, result.SessionID)
+	require.Equal(t, "原会话（分支）", sessions.created.Title)
+	require.Equal(t, "src", sessions.created.ParentSessionID)
+	require.Equal(t, latest[1].ID, sessions.created.ForkedFromMessageID)
+	require.Equal(t, source.LastRequestState, sessions.created.LastRequestState)
+	require.Empty(t, sessions.created.SandboxConfigID)
+	require.Nil(t, sessions.created.ForkBootstrap)
+	require.Zero(t, port.hasActiveCalls)
+	require.Zero(t, port.snapshotCalls)
+	require.Len(t, sessions.copiedMessages, 4)
+	question, answer := sessions.copiedMessages[2], sessions.copiedMessages[3]
+	require.Equal(t, "latest complete answer", answer.Content)
+	require.Less(t, question.ID, answer.ID)
+	require.Equal(t, question.RequestID, answer.RequestID)
+	require.NotEqual(t, latest[1].RequestID, answer.RequestID)
+	require.Nil(t, answer.SandboxCheckpoint)
+	require.NotNil(t, latest[1].SandboxCheckpoint)
+}
+
+func TestForkInheritHistoryRejectsMissingCompleteTurnAndOtherOwners(t *testing.T) {
+	messages := checkpointedTurn("question", "answer", "sandbox", "active", 0)
+	messages[0].RequestID, messages[1].RequestID = "question", "unpaired"
+	messages[1].IsCompleted = true
+	svc, sessions, _ := newForkFixture(t, nil, messages)
+
+	_, err := svc.InheritHistory(context.Background(), 1, "another-user", "src", "")
+	require.ErrorIs(t, err, ErrForkSessionNotFound)
+	_, err = svc.InheritHistory(context.Background(), 1, "u1", "src", "")
+	require.ErrorIs(t, err, ErrForkNoCompletedTurn)
+	require.Nil(t, sessions.created)
+}
+
 // hostForkSandboxPort is a fork sandbox that does not version the workspace.
 // Host backends share the user's real directory across sessions, so fork must
 // copy messages only — never snapshot or roll the tree back.

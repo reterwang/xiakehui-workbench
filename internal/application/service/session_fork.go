@@ -4,9 +4,8 @@
 // into a brand new session, and arranges for that new session's first sandbox
 // to boot from a snapshot of the source sandbox rolled back to the fork point.
 //
-// The whole operation is cheap and synchronous: it writes the database and
-// takes one provider snapshot. No sandbox is created here — provisioning stays
-// lazy, exactly as it is for ordinary sessions.
+// InheritHistory copies through the latest complete turn. The new session
+// provisions its own workspace on demand.
 package service
 
 import (
@@ -76,6 +75,8 @@ var (
 	// ErrForkMessageNotUser is returned when the fork point exists but is
 	// neither a user nor an assistant message. HTTP 400.
 	ErrForkMessageNotUser = errors.New("session fork: fork point must be a user or assistant message")
+
+	ErrForkNoCompletedTurn = errors.New("session fork: source has no completed question and answer")
 )
 
 // forkSnapshotTimeout bounds the provider snapshot plus the persist that
@@ -143,6 +144,7 @@ type forkSessionStore interface {
 
 type forkMessageStore interface {
 	GetMessage(ctx context.Context, sessionID, messageID string) (*types.Message, error)
+	GetMessagesBySession(ctx context.Context, sessionID string, page, pageSize int) ([]*types.Message, error)
 	ListMessagesBySessionUpTo(
 		ctx context.Context, sessionID string, boundary time.Time, boundaryID string,
 	) ([]*types.Message, error)
@@ -214,22 +216,9 @@ func (s *SessionForkService) Fork(
 	messageID string,
 	title string,
 ) (*ForkResult, error) {
-	source, err := s.sessions.GetByID(ctx, tenantID, sourceSessionID)
+	source, err := s.loadForkSource(ctx, tenantID, userID, sourceSessionID)
 	if err != nil {
-		if isForkNotFound(err) {
-			return nil, ErrForkSessionNotFound
-		}
-		return nil, fmt.Errorf("session fork: load source session: %w", err)
-	}
-	if source == nil {
-		return nil, ErrForkSessionNotFound
-	}
-	// Fork is a write. Empty user_id rows are tenant-level channel/legacy
-	// sessions: list/read scope still surfaces them, but copying history into
-	// a new session requires an exact owner match. Skipping that when UserID
-	// is empty would let any same-tenant caller fork the row.
-	if userID == "" || source.UserID != userID {
-		return nil, ErrForkSessionNotFound
+		return nil, err
 	}
 
 	forkPoint, err := s.messages.GetMessage(ctx, sourceSessionID, messageID)
@@ -335,6 +324,88 @@ func (s *SessionForkService) Fork(
 		Degraded:  reason != "",
 		Reason:    reason,
 	}, nil
+}
+
+// InheritHistory copies a persisted transcript without touching the source's live sandbox.
+func (s *SessionForkService) InheritHistory(
+	ctx context.Context, tenantID uint64, userID, sourceSessionID, title string,
+) (*ForkResult, error) {
+	source, err := s.loadForkSource(ctx, tenantID, userID, sourceSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if source.Kind != "" {
+		return nil, ErrForkSessionNotFound
+	}
+	history, err := s.messages.GetMessagesBySession(ctx, source.ID, 1, -1)
+	if err != nil {
+		return nil, fmt.Errorf("session fork: load history: %w", err)
+	}
+	history = historyThroughLastCompletedTurn(history)
+	if len(history) == 0 {
+		return nil, ErrForkNoCompletedTurn
+	}
+
+	newSession := &types.Session{
+		ID:                  uuid.NewString(),
+		TenantID:            source.TenantID,
+		UserID:              source.UserID,
+		OwnerAuthSource:     source.OwnerAuthSource,
+		Title:               forkTitle(title, source.Title),
+		Description:         source.Description,
+		LastRequestState:    source.LastRequestState,
+		ParentSessionID:     source.ID,
+		ForkedFromMessageID: history[len(history)-1].ID,
+	}
+	copied := copyMessagesInto(newSession.ID, history)
+	for _, message := range copied {
+		message.SandboxCheckpoint = nil
+	}
+	if err := s.sessions.CreateForked(ctx, newSession, copied); err != nil {
+		return nil, fmt.Errorf("session fork: persist inherited history: %w", err)
+	}
+	return &ForkResult{SessionID: newSession.ID}, nil
+}
+
+func (s *SessionForkService) loadForkSource(
+	ctx context.Context, tenantID uint64, userID, sourceSessionID string,
+) (*types.Session, error) {
+	source, err := s.sessions.GetByID(ctx, tenantID, sourceSessionID)
+	if err != nil {
+		if isForkNotFound(err) {
+			return nil, ErrForkSessionNotFound
+		}
+		return nil, fmt.Errorf("session fork: load source session: %w", err)
+	}
+	// Require an exact owner match even for legacy and channel sessions.
+	if source == nil || userID == "" || source.UserID != userID {
+		return nil, ErrForkSessionNotFound
+	}
+	return source, nil
+}
+
+func historyThroughLastCompletedTurn(history []*types.Message) []*types.Message {
+	var lastQuestion *types.Message
+	questions := make(map[string]bool)
+	end := 0
+	for i, message := range history {
+		switch message.Role {
+		case "user":
+			lastQuestion = message
+			if message.RequestID != "" {
+				questions[message.RequestID] = true
+			}
+		case "assistant":
+			if !message.IsCompleted || message.RunState != "" || lastQuestion == nil {
+				continue
+			}
+			// Older rows can lack request IDs. Pair those with the preceding question.
+			if message.RequestID == "" || lastQuestion.RequestID == "" || questions[message.RequestID] {
+				end = i + 1
+			}
+		}
+	}
+	return history[:end]
 }
 
 // loadForkHistory lists the source's messages through the fork point.
@@ -727,7 +798,9 @@ func copyMessagesInto(newSessionID string, history []*types.Message) []*types.Me
 	requestIDs := make(map[string]string, len(history))
 	for _, src := range history {
 		clone := *src
-		clone.ID = uuid.New().String()
+		// The repository sorts equal timestamps by ID. Assign ordered UUIDs so
+		// those messages stay in their original order in the new transcript.
+		clone.ID = uuid.Must(uuid.NewV7()).String()
 		clone.SessionID = newSessionID
 		// The parent already indexed these into the chat-history knowledge
 		// base. Clearing the link stops the copy from being re-indexed, which

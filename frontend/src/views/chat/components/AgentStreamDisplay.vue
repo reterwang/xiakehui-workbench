@@ -508,11 +508,6 @@
               </div>
               <div v-if="answerFullyRendered && event.done && event.content && event.content.trim()"
                 class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
-                <t-tooltip v-if="canFork" :content="forkTooltip">
-                  <t-button size="small" variant="outline" shape="round" @click.stop="emitFork">
-                    <ChatActionIcon name="git-branch" />
-                  </t-button>
-                </t-tooltip>
                 <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer(event)"
                   :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
                   <ChatActionIcon name="copy" />
@@ -1203,7 +1198,6 @@ const props = defineProps<{
   embedVisitorId?: string;
   ragMode?: boolean;
   followUpLoading?: boolean;
-  canFork?: boolean;
   // The main chat draws the approval above the composer. Embed and skill
   // install have no composer slot, so they render the MCP card inline.
   deferToolApprovals?: boolean;
@@ -1211,15 +1205,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'render-complete-change', ready: boolean): void;
-  (event: 'fork', messageId: string): void;
 }>();
-
-const canFork = computed(() => props.canFork === true && !props.embeddedMode)
-const forkTooltip = '从这条回答继续分叉'
-const emitFork = () => {
-  const messageId = persistedAssistantId(props.session) || String(props.session?.id || '')
-  if (messageId) emit('fork', messageId)
-}
 
 const embedAuthProps = computed(() => ({
   embeddedMode: props.embeddedMode,
