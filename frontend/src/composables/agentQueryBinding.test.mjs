@@ -12,7 +12,7 @@ const block = source.slice(start, source.indexOf('const isAgentOnlyResponse', st
 
 function agentQuery(messagesList) {
   const currentAssistantMessageId = { value: '' }
-  const process = vm.runInNewContext(ts.transpile(`(data) => { ${block} }`), {
+  const process = vm.runInNewContext(ts.transpile(`(data, webAgent = false) => { ${block} }`), {
     messagesList, replaySegments: new Map(), resetSteerTurnForReplay, currentAssistantMessageId,
     getTrailingIncompleteAssistant: () => [...messagesList].reverse().find(m => m.role === 'assistant' && !m.is_completed),
     findLastMessage: fn => [...messagesList].reverse().find(fn),

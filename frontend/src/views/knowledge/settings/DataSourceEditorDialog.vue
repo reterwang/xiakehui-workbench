@@ -22,6 +22,7 @@ import {
   type FeishuWikiAppInput,
   type FeishuWikiAuthorization,
   type FeishuWikiDeviceChallenge,
+  type FeishuWikiLinkMode,
   type Resource,
 } from '@/api/datasource'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
@@ -277,9 +278,13 @@ const driveRootLoaded = ref(false)
 const isDriveConnector = (type: string) => type === 'feishu_drive' || type === 'lark_drive'
 const isGitLabConnector = (type: string) => type === 'gitlab'
 const isFeishuWiki = computed(() => form.value.type === 'feishu')
-const wikiParentLink = ref('')
-const additionalWikiParentLinks = ref<string[]>([])
-const wikiParentLinks = computed(() => [wikiParentLink.value, ...additionalWikiParentLinks.value].map(link => link.trim()))
+const wikiLinkRows = ref<{ url: string; mode: FeishuWikiLinkMode }[]>([{ url: '', mode: 'children' }])
+const wikiParentLinks = computed(() => wikiLinkRows.value.map(row => row.url.trim()))
+const wikiLinkModes = computed(() => wikiLinkRows.value.map(row => row.mode))
+const wikiModeOptions = computed(() => [
+  { value: 'children', label: t('datasource.wikiParent.childrenMode') },
+  { value: 'single_page', label: t('datasource.wikiParent.singlePageMode') },
+])
 const validatedWikiParents = ref<Resource[]>([])
 const maxWikiParents = 20
 const feishuWikiApp = computed<FeishuWikiAppInput | null>(() => {
@@ -873,8 +878,7 @@ watch(editorScope, ([open], previous) => {
   driveFolderToken.value = ''
   driveFolderTokenError.value = ''
   driveRootLoaded.value = false
-  wikiParentLink.value = ''
-  additionalWikiParentLinks.value = []
+  wikiLinkRows.value = [{ url: '', mode: 'children' }]
   validatedWikiParents.value = []
   rssAuthHeaders.value = []
   gitlabProjects.value = []
@@ -905,10 +909,12 @@ watch(editorScope, ([open], previous) => {
     }
     selectedResourceIds.value = form.value.config?.resource_ids || []
     if (isFeishuWiki.value) {
-      const { wiki_parent_url, wiki_parent_urls } = form.value.config.settings
+      const { wiki_parent_url, wiki_parent_urls, wiki_link_modes } = form.value.config.settings
       const savedLinks = Array.isArray(wiki_parent_urls) ? wiki_parent_urls : [wiki_parent_url]
-      wikiParentLink.value = String(savedLinks[0] || '')
-      additionalWikiParentLinks.value = savedLinks.slice(1).map(String)
+      wikiLinkRows.value = savedLinks.map((link, index) => ({
+        url: String(link || ''),
+        mode: wiki_link_modes?.[index] === 'single_page' ? 'single_page' : 'children',
+      }))
       testResult.value = ''
     }
     if (isGitLabConnector(form.value.type)) {
@@ -953,7 +959,7 @@ function invalidateWikiParent() {
   testErrorMsg.value = ''
 }
 
-watch([wikiParentLinks, feishuWikiApp], () => {
+watch([wikiParentLinks, wikiLinkModes, feishuWikiApp], () => {
   if (isFeishuWiki.value) invalidateWikiParent()
 }, { flush: 'sync' })
 
@@ -1168,9 +1174,11 @@ async function testConnection() {
   try {
     if (checkWikiParent && wikiApp) {
       validatedWikiParents.value = []
-      const parents = parentLinks.length === 1
+      const modes = wikiLinkModes.value
+      const hasSinglePage = modes.includes('single_page')
+      const parents = parentLinks.length === 1 && !hasSinglePage
         ? [(await validateFeishuWikiParent(parentLinks[0], wikiApp))?.data]
-        : (await validateFeishuWikiParents(parentLinks, wikiApp))?.data
+        : (await validateFeishuWikiParents(parentLinks, wikiApp, hasSinglePage ? modes : undefined))?.data
       if (!isCurrent()) return
       if (!Array.isArray(parents) || parents.length !== parentLinks.length || parents.some(parent => !parent?.external_id || !parent.url)) {
         throw new Error(t('datasource.connectionFailed'))
@@ -1205,7 +1213,7 @@ async function testConnection() {
       if (e?.code === 'feishu_wiki_authorization_required') {
         feishuWikiAuthorization.value = { ...feishuWikiAuthorization.value, enabled: true, authorized: false }
       }
-      testErrorMsg.value = e?.code === 'feishu_wiki_scope_conflict' && e?.message
+      testErrorMsg.value = ['feishu_wiki_scope_conflict', 'feishu_wiki_export_denied'].includes(e?.code) && e?.message
         ? e.message
         : t(messages[e?.code] || 'datasource.wikiParent.checkFailed')
     } else {
@@ -1615,6 +1623,11 @@ async function handleSubmit() {
     } else {
       settings.wiki_parent_urls = parents.map(parent => parent.url)
       delete settings.wiki_parent_url
+    }
+    if (wikiLinkModes.value.includes('single_page')) {
+      settings.wiki_link_modes = wikiLinkModes.value
+    } else {
+      delete settings.wiki_link_modes
     }
     form.value.sync_deletions = false
     form.value.sync_mode = 'incremental'
@@ -2120,7 +2133,14 @@ const drawerConfirmText = computed(() => {
         </template>
         <div v-if="isFeishuWiki" class="form-item">
           <p class="form-desc">{{ t('feishuWikiUser.platformAppHint') }}</p>
+          <p class="form-desc">
+            {{ t('feishuConnection.reuse') }}
+            <router-link to="/platform/toolbox/feishu">{{ t('feishuConnection.title') }}</router-link>
+          </p>
           <p v-if="isEdit && !dataSource?.feishu_user_auth" class="form-desc">{{ t('feishuWikiUser.legacyHint') }}</p>
+          <p v-if="dataSource?.feishu_revalidation_required" class="form-desc" role="status">
+            {{ t('feishuWikiUser.revalidationHint') }}
+          </p>
           <div class="feishu-wiki-account">
             <t-button
               variant="outline"
@@ -2151,34 +2171,28 @@ const drawerConfirmText = computed(() => {
           <label for="datasource-wiki-parent-link" class="form-label required">
             {{ t('datasource.wikiParent.label') }}
           </label>
-          <div class="wiki-parent-row">
+          <div v-for="(row, index) in wikiLinkRows" :key="index" class="wiki-parent-row">
             <t-input
-              id="datasource-wiki-parent-link"
-              v-model="wikiParentLink"
+              :id="index === 0 ? 'datasource-wiki-parent-link' : undefined"
+              v-model="row.url"
+              :aria-label="`${t('datasource.wikiParent.label')} ${index + 1}`"
               placeholder="https://example.feishu.cn/wiki/…"
               :status="showWikiParentError ? 'error' : 'default'"
               autocomplete="off"
               spellcheck="false"
             />
-            <t-button v-if="additionalWikiParentLinks.length" variant="text" @click="wikiParentLink = additionalWikiParentLinks.shift() || ''">
-              {{ t('datasource.wikiParent.removeLink') }}
-            </t-button>
-          </div>
-          <div v-for="(_, index) in additionalWikiParentLinks" :key="index" class="wiki-parent-row">
-            <t-input
-              v-model="additionalWikiParentLinks[index]"
-              :aria-label="`${t('datasource.wikiParent.label')} ${index + 2}`"
-              placeholder="https://example.feishu.cn/wiki/…"
-              :status="showWikiParentError ? 'error' : 'default'"
-              autocomplete="off"
-              spellcheck="false"
+            <t-select
+              v-model="row.mode"
+              class="wiki-link-mode"
+              :options="wikiModeOptions"
+              :aria-label="`${t('datasource.wikiParent.syncScope')} ${index + 1}`"
             />
-            <t-button variant="text" @click="additionalWikiParentLinks.splice(index, 1)">
+            <t-button v-if="wikiLinkRows.length > 1" variant="text" @click="wikiLinkRows.splice(index, 1)">
               {{ t('datasource.wikiParent.removeLink') }}
             </t-button>
           </div>
-          <div v-if="wikiParentLinks.length < maxWikiParents" class="wiki-parent-row">
-            <t-button variant="outline" @click="additionalWikiParentLinks.push('')">
+          <div v-if="wikiLinkRows.length < maxWikiParents" class="wiki-parent-row">
+            <t-button variant="outline" @click="wikiLinkRows.push({ url: '', mode: 'children' })">
               {{ t('datasource.wikiParent.addLink') }}
             </t-button>
           </div>
@@ -2186,9 +2200,9 @@ const drawerConfirmText = computed(() => {
             {{ testErrorMsg }}
           </p>
           <p class="form-desc">{{ t('datasource.wikiParent.hint') }}</p>
-          <p v-for="parent in validatedWikiParents" :key="parent.external_id" class="form-desc" role="status">
+          <p v-for="(parent, index) in validatedWikiParents" :key="parent.external_id" class="form-desc" role="status">
             {{ t('datasource.wikiParent.resolved', { name: parent.name }) }}
-            {{ parent.has_children ? '' : t('datasource.wikiParent.empty') }}
+            {{ parent.has_children || wikiLinkModes[index] === 'single_page' ? '' : t('datasource.wikiParent.empty') }}
           </p>
         </div>
       </section>
@@ -3018,6 +3032,16 @@ const drawerConfirmText = computed(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.wiki-link-mode {
+  flex: 0 0 10rem;
+}
+
+@media (max-width: 560px) {
+  .wiki-parent-row {
+    flex-wrap: wrap;
+  }
 }
 
 .wiki-parent-row + .wiki-parent-row {

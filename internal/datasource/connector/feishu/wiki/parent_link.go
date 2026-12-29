@@ -52,13 +52,17 @@ func (c *Connector) ResolveParentResource(
 
 // ResolveParentResources validates the supplied Wiki parents as a non-overlapping sync scope.
 func (c *Connector) ResolveParentResources(
-	ctx context.Context, config *types.DataSourceConfig, links []string,
+	ctx context.Context, config *types.DataSourceConfig, links []string, modes ...string,
 ) ([]types.Resource, error) {
+	modes, err := types.NormalizeFeishuWikiLinkModes(modes, len(links))
+	if err != nil {
+		return nil, err
+	}
 	client, _, err := c.client(ctx, config)
 	if err != nil {
 		return nil, err
 	}
-	return c.resolveParentResources(ctx, client, links)
+	return c.resolveParentResources(ctx, client, links, modes)
 }
 
 type wikiParent struct {
@@ -80,15 +84,31 @@ func wikiParentCovered(index, covering int) error {
 }
 
 func (c *Connector) resolveParentResources(
-	ctx context.Context, client *core.Client, links []string,
+	ctx context.Context, client *core.Client, links, modes []string,
 ) ([]types.Resource, error) {
-	parents, err := resolveParentNodes(ctx, client, links)
+	parents, err := resolveParentNodes(ctx, client, links, modes)
 	if err != nil {
 		return nil, err
 	}
 	resources := make([]types.Resource, 0, len(parents))
 	for index, parent := range parents {
 		node := parent.node
+		resource := c.wikiNodeToResource(node.SpaceID, node)
+		resource.URL = parent.url
+		if modes[index] == types.FeishuWikiSinglePage {
+			if !core.IsSupportedDocType(node.ObjType) {
+				return nil, wikiParentRowError(index, len(links), &datasource.FeishuWikiScopeError{
+					Message: "此飞书页面的文件类型暂不支持单页面同步",
+				})
+			}
+			if client.UsesUserToken() && node.ObjType != "file" {
+				if err := client.CheckExportPermission(ctx, node.ObjToken, node.ObjType); err != nil {
+					return nil, wikiParentRowError(index, len(links), err)
+				}
+			}
+			resources = append(resources, resource)
+			continue
+		}
 		children, err := client.ListWikiNodes(ctx, node.SpaceID, node.NodeToken)
 		if err != nil {
 			return nil, wikiParentRowError(index, len(links),
@@ -100,8 +120,6 @@ func (c *Connector) resolveParentResources(
 				fmt.Errorf("the Feishu parent page has children but none are visible to %s",
 					wikiParentIdentity(client)))
 		}
-		resource := c.wikiNodeToResource(node.SpaceID, node)
-		resource.URL = parent.url
 		resource.HasChildren = len(children) > 0
 		resources = append(resources, resource)
 	}
@@ -115,7 +133,7 @@ func wikiParentIdentity(client *core.Client) string {
 	return "this app"
 }
 
-func resolveParentNodes(ctx context.Context, client *core.Client, links []string) ([]wikiParent, error) {
+func resolveParentNodes(ctx context.Context, client *core.Client, links, modes []string) ([]wikiParent, error) {
 	if len(links) == 0 || len(links) > types.MaxFeishuWikiParents {
 		return nil, fmt.Errorf("请填写 1 至 %d 条飞书父文档链接", types.MaxFeishuWikiParents)
 	}
@@ -138,7 +156,7 @@ func resolveParentNodes(ctx context.Context, client *core.Client, links []string
 		return nil, fmt.Errorf("connect to Feishu: %w", err)
 	}
 	nodes := make(map[string]core.WikiNode, len(links))
-	spaceCounts := make(map[string]int)
+	spaceDirectories := make(map[string]int)
 	for index, token := range tokens {
 		node, err := client.GetWikiNode(ctx, "", token)
 		if err != nil {
@@ -151,16 +169,22 @@ func resolveParentNodes(ctx context.Context, client *core.Client, links []string
 		}
 		parents[index].node = node
 		nodes[token] = node
-		spaceCounts[node.SpaceID]++
+		if modes[index] == types.FeishuWikiChildren {
+			spaceDirectories[node.SpaceID]++
+		}
 	}
 	for index, parent := range parents {
 		spaceID := parent.node.SpaceID
-		if spaceCounts[spaceID] < 2 {
+		directories := spaceDirectories[spaceID]
+		if modes[index] == types.FeishuWikiChildren {
+			directories--
+		}
+		if directories == 0 {
 			continue
 		}
 		visited := map[string]bool{parent.node.NodeToken: true}
 		for token := parent.node.ParentNodeID; token != ""; {
-			if covering, exists := selected[token]; exists && covering != index &&
+			if covering, exists := selected[token]; exists && covering != index && modes[covering] == types.FeishuWikiChildren &&
 				parents[covering].node.SpaceID == spaceID {
 				return nil, wikiParentCovered(index, covering)
 			}
@@ -188,6 +212,9 @@ func resolveParentNodes(ctx context.Context, client *core.Client, links []string
 	}
 	folders := make(map[string]int, len(parents))
 	for index, parent := range parents {
+		if modes[index] == types.FeishuWikiSinglePage {
+			continue
+		}
 		folder := types.NormalizeKnowledgeFolderPath(core.SanitizeFileName(parent.node.Title))
 		if folder == "" {
 			return nil, wikiParentRowError(index, len(links), &datasource.FeishuWikiScopeError{

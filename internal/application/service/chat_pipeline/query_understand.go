@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/chatimage"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -95,6 +96,10 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 
 	// --- Select the appropriate model ---
 	rewriteModel, useImages := p.selectModel(ctx, chatManage, hasImages)
+	strictImages := hasImages && chatManage.RequireImageUnderstanding
+	if strictImages && !useImages {
+		return ErrModelCall.WithError(chatimage.ErrUnderstanding)
+	}
 	if rewriteModel == nil {
 		pipelineError(ctx, "QueryUnderstand", "get_model", map[string]interface{}{
 			"session_id": chatManage.SessionID,
@@ -134,11 +139,17 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 			"session_id": chatManage.SessionID,
 			"error":      err.Error(),
 		})
+		if strictImages {
+			return ErrModelCall.WithError(chatimage.ErrUnderstanding)
+		}
 		return next()
 	}
 
 	// --- Parse structured output ---
 	p.parseOutput(chatManage, response.Content)
+	if strictImages && strings.TrimSpace(chatManage.ImageDescription) == "" {
+		return ErrModelCall.WithError(chatimage.ErrUnderstanding)
+	}
 
 	// Persist image description asynchronously — this DB write does not affect
 	// the current pipeline result, so it can run in the background.

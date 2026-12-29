@@ -5,6 +5,7 @@ import i18n from '@/i18n';
 import { getApiBaseUrl } from '@/utils/api-base';
 import type { ConversationLink } from '@/utils/sessionLinks';
 import type { AssistantAccessLevel } from '@/api/assistant';
+import type { ChatHistoryMessage } from './streamTypes';
 export type { CollaborationStatus, CollaborationTaskStatus, CollaborationProgress,
   CollaborationStatusStreamEvent, ProgressStreamEvent, AgentStepRecord, ChatHistoryMessage } from './streamTypes';
 import {
@@ -57,6 +58,31 @@ interface StreamOptions {
   chunkInterval?: number
 }
 
+type WebAgentTransportNotice = 'chat.agentTurnRateLimited' | 'chat.agentStreamStatusUnknown'
+
+interface WebAgentRecovery {
+  loadHistory: (signal: AbortSignal) => Promise<ChatHistoryMessage[]>
+  onAssistantFound: (id: string) => void
+  onRestored: (message: ChatHistoryMessage, batch: ChatHistoryMessage[]) => void
+  onNotice: (assistantId: string, requestId: string, notice: WebAgentTransportNotice) => void
+}
+
+const HISTORY_RECOVERY_WINDOW_MS = 120000;
+const HISTORY_POLL_INTERVAL_MS = 2500;
+
+function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (signal.aborted) done();
+    else signal.addEventListener('abort', done, { once: true });
+  });
+}
+
 export function useStream() {
   // 响应式状态
   const output = ref('')              // 显示内容
@@ -64,6 +90,8 @@ export function useStream() {
   const isLoading = ref(false)        // 初始加载
   const error = ref<string | null>(null)// 错误信息
   const lastStreamRequest = ref<StreamRequestMeta | null>(null)
+  const isRecovering = ref(false)
+  const isWebAgentStream = ref(false)
   let controller = new AbortController()
   let streamGeneration = 0
 
@@ -72,14 +100,20 @@ export function useStream() {
   let renderTimer: number | null = null
 
   // 启动流式请求
-  const startStream = async (params: { session_id: any; query: any; knowledge_base_ids?: string[]; knowledge_ids?: string[]; tag_ids?: string[]; agent_enabled?: boolean; agent_id?: string; agent_source_tenant_id?: string | number; zloop_business_id?: string; web_search_enabled?: boolean; local_browser_enabled?: boolean; summary_model_id?: string; reasoning_effort?: string; mcp_service_ids?: string[]; skill_names?: string[]; mentioned_items?: Array<{id: string; name: string; type: string; kb_type?: string; kb_id?: string; kb_name?: string; service_id?: string; skill_name?: string}>; images?: Array<{data: string}>; attachment_uploads?: Array<{data: string; file_name: string; file_size: number}>; attachment_ids?: string[]; suggestion_attribution?: { suggestion_set_id: string; question_id: string }; question_origin?: { knowledge_base_id: string; knowledge_id?: string }; page_context?: PageContextPayload; assistant_access?: AssistantAccessLevel; conversation_links?: ConversationLink[]; method: string; url: string; resume_pending_id?: string; embed_token?: string; embed_session_sig?: string; embed_visitor_id?: string }) => {
+  const startStream = async (params: { session_id: any; query: any; knowledge_base_ids?: string[]; knowledge_ids?: string[]; tag_ids?: string[]; agent_enabled?: boolean; agent_id?: string; agent_source_tenant_id?: string | number; zloop_business_id?: string; web_search_enabled?: boolean; local_browser_enabled?: boolean; summary_model_id?: string; reasoning_effort?: string; mcp_service_ids?: string[]; skill_names?: string[]; mentioned_items?: Array<{id: string; name: string; type: string; kb_type?: string; kb_id?: string; kb_name?: string; service_id?: string; skill_name?: string}>; images?: Array<{data: string}>; attachment_uploads?: Array<{data: string; file_name: string; file_size: number}>; attachment_ids?: string[]; suggestion_attribution?: { suggestion_set_id: string; question_id: string }; question_origin?: { knowledge_base_id: string; knowledge_id?: string }; page_context?: PageContextPayload; assistant_access?: AssistantAccessLevel; conversation_links?: ConversationLink[]; method: string; url: string; resume_pending_id?: string; embed_token?: string; embed_session_sig?: string; embed_visitor_id?: string }, recovery?: WebAgentRecovery, onAccepted?: () => void) => {
+    if (isRecovering.value) stopStream();
     const myGeneration = ++streamGeneration
     const streamAbort = controller
+    const isCurrent = () => myGeneration === streamGeneration && !streamAbort.signal.aborted
+    const agentEndpoint = params.url === '/api/v1/agent-chat' || params.url === '/api/v1/sessions/continue-stream';
+    const webRecovery = agentEndpoint && !params.embed_token && !params.resume_pending_id ? recovery : undefined;
     // 重置状态
     output.value = '';
     error.value = null;
     isStreaming.value = true;
     isLoading.value = true;
+    isRecovering.value = false;
+    isWebAgentStream.value = Boolean(webRecovery);
 
     // 获取API配置
     const apiUrl = getApiBaseUrl();
@@ -110,14 +144,16 @@ export function useStream() {
     const sentAt = performance.now();
     const requestID = generateRandomString(12);
     let firstAnswerLogged = false;
-    let receivedAssistantId = '';
+    let receivedAssistantId = webRecovery && params.method === 'GET' ? String(params.query || '') : '';
     let receivedTerminal = false;
+    let receivedSuspension = false;
+    let receivedFailure = false;
     let reconnectAttempts = 0;
     let streamMethod = params.method;
+    let httpStatus = 0;
     // Never repeat an accepted POST: recovery attaches to its persisted message.
-    const canReconnect = () => !embedToken && receivedAssistantId && !receivedTerminal &&
-      (params.url === '/api/v1/agent-chat' || params.url === '/api/v1/sessions/continue-stream') &&
-      myGeneration === streamGeneration && !streamAbort.signal.aborted;
+    const canReconnect = () => !embedToken && receivedAssistantId && !receivedTerminal && agentEndpoint && isCurrent();
+    const canRecover = () => Boolean(webRecovery && !receivedTerminal && isCurrent());
 
 
     try {
@@ -128,6 +164,35 @@ export function useStream() {
       if (params.method === "GET" && params.resume_pending_id) {
         url += `&resume_pending_id=${encodeURIComponent(params.resume_pending_id)}`;
       }
+      const attachById = () => {
+        streamMethod = 'GET';
+        url = `${apiUrl}/api/v1/sessions/continue-stream/${encodeURIComponent(params.session_id)}?message_id=${encodeURIComponent(receivedAssistantId)}`;
+      };
+      const recoverHistory = async () => {
+        if (!webRecovery) return false;
+        const deadline = Date.now() + HISTORY_RECOVERY_WINDOW_MS;
+        while (isCurrent() && Date.now() < deadline) {
+          const batch = await webRecovery.loadHistory(streamAbort.signal).catch(() => []);
+          if (!isCurrent()) return false;
+          const assistant = batch.find((message) => message.role === 'assistant' && typeof message.id === 'string' &&
+            (receivedAssistantId ? message.id === receivedAssistantId : message.request_id === requestID));
+          if (assistant) {
+            if (assistant.is_completed || assistant.run_state === 'awaiting_input') {
+              webRecovery.onRestored(assistant, batch);
+              return false;
+            }
+            if (!receivedAssistantId) {
+              receivedAssistantId = String(assistant.id);
+              webRecovery.onAssistantFound(receivedAssistantId);
+              attachById();
+              return true;
+            }
+          }
+          await waitForRetry(HISTORY_POLL_INTERVAL_MS, streamAbort.signal);
+        }
+        if (isCurrent()) webRecovery.onNotice(receivedAssistantId, requestID, 'chat.agentStreamStatusUnknown');
+        return false;
+      };
       console.log(`[TTFB] request:start request_id=${requestID} url=${url} sent_at=${Date.now()}`);
       
       // Prepare POST body with required fields for agent-chat
@@ -224,6 +289,7 @@ export function useStream() {
       // replayed once. Nothing has been streamed to the UI yet when the
       // handshake 401s, so the replay is invisible to the user.
       const runStream = async (authToken: string) => {
+        httpStatus = 0;
         const connection = new AbortController();
         const abortConnection = () => connection.abort();
         streamAbort.signal.addEventListener('abort', abortConnection, { once: true });
@@ -232,7 +298,7 @@ export function useStream() {
         const idle = new Promise<never>((_, reject) => { rejectIdle = reject; });
         const armIdle = () => {
           clearTimeout(idleTimer);
-          if (!canReconnect()) return;
+          if (!canReconnect() && !(canRecover() && httpStatus >= 200 && httpStatus < 300)) return;
           idleTimer = setTimeout(() => {
             rejectIdle(new Error('stream heartbeat timed out'));
             connection.abort();
@@ -259,6 +325,7 @@ export function useStream() {
         openWhenHidden: true,
 
         onopen: async (res) => {
+          httpStatus = res.status;
           // 401 is recoverable (refresh + replay); everything else is not.
           if (res.status === 401) throw new StreamAuthError(res.status);
           if (!res.ok) {
@@ -270,19 +337,32 @@ export function useStream() {
             }
             throw new Error(`HTTP ${res.status}`);
           }
+          if (webRecovery) armIdle();
+          if (streamMethod === 'POST' && isCurrent() && onAccepted) {
+            const accept = onAccepted;
+            onAccepted = undefined;
+            accept();
+          }
           console.log(`[TTFB] response:headers request_id=${requestID} elapsed_ms=${(performance.now() - sentAt).toFixed(1)}`);
           if (myGeneration === streamGeneration) isLoading.value = false;
         },
 
         onmessage: (ev) => {
-          if (myGeneration !== streamGeneration) return
+          if (!isCurrent()) return
           const parsed = JSON.parse(ev.data);
-          reconnectAttempts = 0;
-          if (parsed?.response_type === 'agent_query' && typeof parsed.assistant_message_id === 'string') {
+          if (!webRecovery || parsed?.response_type === 'heartbeat') reconnectAttempts = 0;
+          if (parsed?.response_type === 'agent_query' && typeof parsed.assistant_message_id === 'string' && parsed.assistant_message_id) {
             receivedAssistantId = parsed.assistant_message_id;
           }
-          if (['complete', 'stop', 'error'].includes(parsed?.response_type)) receivedTerminal = true;
-          armIdle();
+          const failedBefore = receivedFailure;
+          const streamError = parsed?.response_type === 'error' && !parsed.data?.tool_name;
+          const terminalError = parsed?.response_type === 'error' &&
+            (!webRecovery || (streamError && parsed.data?.stage === 'message_persistence'));
+          if (['complete', 'stop'].includes(parsed?.response_type) || terminalError) receivedTerminal = true;
+          if (parsed?.response_type === 'run_suspended') receivedSuspension = true;
+          if (webRecovery && streamError && !terminalError) receivedFailure = true;
+          isRecovering.value = false;
+          if (!failedBefore || receivedTerminal) armIdle();
           if (parsed?.response_type === 'heartbeat') return;
           // Log first answer chunk for end-to-end TTFB measurement.
           // Filter by event type so non-answer events (references, tool
@@ -294,8 +374,9 @@ export function useStream() {
           buffer.push(parsed); // 数据存入缓冲
           // 执行自定义处理
           if (chunkHandler) {
-            chunkHandler(parsed);
+            chunkHandler(parsed, Boolean(webRecovery));
           }
+          if (webRecovery && terminalError && isCurrent()) stopStream();
         },
 
         onerror: (err) => {
@@ -308,7 +389,7 @@ export function useStream() {
           // POST may still be open waiting for the session title. Both share one
           // controller, so only the current stream may stop it; otherwise the
           // old connection closing cuts the follow-up off mid-answer.
-          if (canReconnect()) throw new Error('stream closed before the turn completed');
+          if (canReconnect() || canRecover()) throw new Error('stream closed before the turn completed');
           if (myGeneration === streamGeneration) stopStream();
         },
           })]);
@@ -319,13 +400,13 @@ export function useStream() {
         }
       };
 
-      while (myGeneration === streamGeneration && !streamAbort.signal.aborted) {
+      while (isCurrent()) {
         try {
           await runStreamWithAuthRetry({
             run: runStream,
             initialToken: token,
             isEmbed: Boolean(embedToken),
-            isCurrent: () => myGeneration === streamGeneration && !streamAbort.signal.aborted,
+            isCurrent,
             refreshAccessToken: () => refreshAccessTokenShared({
               messages: {
                 pleaseRelogin: i18n.global.t('error.pleaseRelogin'),
@@ -336,22 +417,32 @@ export function useStream() {
           });
           break;
         } catch (err) {
+          if (webRecovery && isCurrent()) {
+            const clientError = httpStatus >= 400 && httpStatus < 500;
+            if (streamMethod === 'POST' && httpStatus === 429) {
+              webRecovery.onNotice('', requestID, 'chat.agentTurnRateLimited');
+              if (isCurrent()) stopStream();
+              return;
+            }
+            if (httpStatus === 401 || httpStatus === 403 || (streamMethod === 'POST' && clientError)) throw err;
+            if (receivedTerminal) {
+              stopStream();
+              return;
+            }
+            isRecovering.value = true;
+            if (!canReconnect() || receivedSuspension || receivedFailure || clientError || reconnectAttempts >= 8) {
+              if (await recoverHistory()) continue;
+              if (isCurrent()) stopStream();
+              return;
+            }
+          }
           if (!canReconnect() || isStreamAuthError(err) || reconnectAttempts >= 8) throw err;
           reconnectAttempts++;
           // The server may still be restarting. A stop/new turn invalidates
           // this retry before it can attach or change visible state.
-          await new Promise<void>((resolve) => {
-            const done = () => {
-              clearTimeout(timer);
-              streamAbort.signal.removeEventListener('abort', done);
-              resolve();
-            };
-            const timer = setTimeout(done, Math.min(1000 * 2 ** (reconnectAttempts - 1), 5000));
-            streamAbort.signal.addEventListener('abort', done, { once: true });
-          });
-          if (myGeneration !== streamGeneration || streamAbort.signal.aborted) return;
-          streamMethod = 'GET';
-          url = `${apiUrl}/api/v1/sessions/continue-stream/${encodeURIComponent(params.session_id)}?message_id=${encodeURIComponent(receivedAssistantId)}`;
+          await waitForRetry(Math.min(1000 * 2 ** (reconnectAttempts - 1), 5000), streamAbort.signal);
+          if (!isCurrent()) return;
+          attachById();
         }
       }
     } catch (err) {
@@ -363,9 +454,9 @@ export function useStream() {
     }
   }
 
-  let chunkHandler: ((data: any) => void) | null = null
+  let chunkHandler: ((data: any, webAgent: boolean) => void) | null = null
   // 注册块处理器
-  const onChunk = (handler: (data: any) => void) => {
+  const onChunk = (handler: (data: any, webAgent: boolean) => void) => {
     chunkHandler = handler
   }
 
@@ -377,6 +468,8 @@ export function useStream() {
     controller = new AbortController(); // 重置控制器（如需重新发起）
     isStreaming.value = false;
     isLoading.value = false;
+    isRecovering.value = false;
+    isWebAgentStream.value = false;
   }
 
   // 组件卸载时自动清理
@@ -386,6 +479,8 @@ export function useStream() {
     output,          // 显示内容
     isStreaming,     // 是否在流式传输中
     isLoading,       // 初始连接状态
+    isRecovering,
+    isWebAgentStream,
     error,
     lastStreamRequest,
     onChunk,

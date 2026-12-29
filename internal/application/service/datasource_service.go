@@ -53,7 +53,7 @@ func NewDataSourceService(
 	audit interfaces.AuditLogService,
 	feishuWikiOAuth *userauth.Service,
 ) interfaces.DataSourceService {
-	return &DataSourceService{
+	service := &DataSourceService{
 		dsRepo:            dsRepo,
 		syncLogRepo:       syncLogRepo,
 		knowledgeService:  knowledgeService,
@@ -66,6 +66,13 @@ func NewDataSourceService(
 		audit:             audit,
 		feishuWikiOAuth:   feishuWikiOAuth,
 	}
+	if scheduler != nil && feishuWikiOAuth != nil {
+		scheduler.SetSyncEligibility(func(ctx context.Context, ds *types.DataSource) bool {
+			service.applyFeishuBindingStatus(ctx, ds)
+			return feishuSyncAuthorizationError(ds) == nil
+		})
+	}
+	return service
 }
 
 // CreateDataSource creates a new data source configuration
@@ -136,6 +143,7 @@ func (s *DataSourceService) GetDataSource(ctx context.Context, id string) (*type
 	if err != nil {
 		return nil, err
 	}
+	s.applyFeishuBindingStatus(ctx, ds)
 	return ds, nil
 }
 
@@ -149,6 +157,7 @@ func (s *DataSourceService) ListDataSources(ctx context.Context, kbID string) ([
 
 	// Attach latest sync log to each data source
 	for _, ds := range dataSources {
+		s.applyFeishuBindingStatus(ctx, ds)
 		log, _ := s.syncLogRepo.FindLatest(ctx, ds.ID)
 		if log != nil {
 			ds.LatestSyncLog = log
@@ -273,6 +282,8 @@ func (s *DataSourceService) updateDataSource(
 
 	if before != nil {
 		err = s.dsRepo.PatchSyncSettings(ctx, ds, before.Config, fields)
+	} else if rebind {
+		err = s.dsRepo.UpdateFeishuBinding(ctx, ds, existing.FeishuGrantRevision)
 	} else {
 		err = s.dsRepo.Update(ctx, ds)
 	}
@@ -429,6 +440,9 @@ func (s *DataSourceService) ValidateConnection(ctx context.Context, dsID string)
 	if err != nil {
 		return err
 	}
+	if ds.FeishuRevalidationRequired {
+		return datasource.ErrFeishuDataSourceRevalidation
+	}
 
 	// Get connector
 	connector, err := s.connectorRegistry.Get(ds.Type)
@@ -444,6 +458,9 @@ func (s *DataSourceService) ValidateConnection(ctx context.Context, dsID string)
 
 	// Validate connection
 	if err := connector.Validate(s.dataSourceContext(ctx, ds, config), config); err != nil {
+		if errors.Is(err, datasource.ErrFeishuDataSourceRevalidation) {
+			return err
+		}
 		if ds.Type == types.ConnectorTypeFeishu && errors.Is(err, datasource.ErrFeishuUserReauthorization) {
 			s.pauseFeishuAuthorization(ds)
 			_ = s.dsRepo.UpdateSyncState(ctx, ds)
@@ -550,8 +567,8 @@ func (s *DataSourceService) ManualSync(ctx context.Context, dsID string) (*types
 		ds.Status != types.DataSourceStatusPaused {
 		return nil, datasource.ErrDataSourceNotActive
 	}
-	if feishuAuthorizationRequired(ds) {
-		return nil, datasource.ErrFeishuUserReauthorization
+	if err := feishuSyncAuthorizationError(ds); err != nil {
+		return nil, err
 	}
 
 	// Create sync log
@@ -612,7 +629,7 @@ func (s *DataSourceService) ManualSync(ctx context.Context, dsID string) (*types
 
 // PauseDataSource pauses a data source's scheduled syncs
 func (s *DataSourceService) PauseDataSource(ctx context.Context, id string) error {
-	ds, err := s.GetDataSource(ctx, id)
+	ds, err := s.dsRepo.FindByID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -641,8 +658,8 @@ func (s *DataSourceService) ResumeDataSource(ctx context.Context, id string) err
 	if err := datasource.ValidateSyncSchedule(ds.SyncSchedule); err != nil {
 		return err
 	}
-	if feishuAuthorizationRequired(ds) {
-		return datasource.ErrFeishuUserReauthorization
+	if err := feishuSyncAuthorizationError(ds); err != nil {
+		return err
 	}
 
 	ds.Status = types.DataSourceStatusActive
@@ -714,9 +731,11 @@ func (s *DataSourceService) ProcessSync(ctx context.Context, task *asynq.Task) e
 		logger.Errorf(ctx, "failed to get sync log: %v", err)
 		return nil
 	}
-	if feishuAuthorizationRequired(ds) {
-		s.pauseFeishuAuthorization(ds)
-		_ = s.dsRepo.UpdateSyncState(ctx, ds)
+	if feishuSyncAuthorizationError(ds) != nil {
+		if !ds.FeishuRevalidationRequired {
+			s.pauseFeishuAuthorization(ds)
+			_ = s.dsRepo.UpdateSyncState(ctx, ds)
+		}
 		syncLog.Status = types.SyncLogStatusCanceled
 		syncLog.FinishedAt = timePtr(time.Now().UTC())
 		syncLog.ErrorMessage = ds.ErrorMessage
@@ -1147,6 +1166,9 @@ func (s *DataSourceService) clearResyncMarker(ctx context.Context, ds *types.Dat
 		logger.Warnf(ctx, "failed to clear resync_required marker, re-read failed: ds=%s err=%v", ds.ID, err)
 		return
 	}
+	if fresh.FeishuGrantRevision != ds.FeishuGrantRevision {
+		return
+	}
 	cfg, err = fresh.ParseConfig()
 	if err != nil {
 		logger.Warnf(ctx, "failed to clear resync_required marker, config unreadable: ds=%s err=%v", ds.ID, err)
@@ -1171,12 +1193,13 @@ func (s *DataSourceService) clearResyncMarker(ctx context.Context, ds *types.Dat
 // Emit ingests each item as it arrives (bounding memory) and Checkpoint persists
 // the connector cursor plus live progress counts at page boundaries.
 type streamSyncHandler struct {
-	svc       *DataSourceService
-	ds        *types.DataSource
-	tagIDs    []string
-	result    *types.SyncResult
-	syncLog   *types.SyncLog
-	ingestErr error
+	svc          *DataSourceService
+	ds           *types.DataSource
+	tagIDs       []string
+	result       *types.SyncResult
+	syncLog      *types.SyncLog
+	ingestErr    error
+	checkBinding func(context.Context) error
 	// Count separately from the capped error samples; unsupported and oversized
 	// files must not disable future syncs, including runs with both failure types.
 	nonBlockingFailures int
@@ -1190,6 +1213,12 @@ func (h *streamSyncHandler) Emit(ctx context.Context, item types.FetchedItem) er
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if h.checkBinding != nil {
+		if err := h.checkBinding(ctx); err != nil {
+			h.ingestErr = err
+			return err
+		}
 	}
 	h.result.Total++
 	nonBlocking, err := h.svc.applyFetchedItem(withKBActivitySuppressed(ctx), h.ds, &item, h.tagIDs, h.result)
@@ -1293,6 +1322,9 @@ func (s *DataSourceService) processSyncStreaming(
 
 	result := &types.SyncResult{}
 	handler := &streamSyncHandler{svc: s, ds: ds, tagIDs: autoTagIDs, result: result, syncLog: syncLog}
+	if ds.Type == types.ConnectorTypeFeishu && ds.FeishuUserID != "" && s.feishuWikiOAuth != nil {
+		handler.checkBinding = func(ctx context.Context) error { return s.checkFeishuBinding(ctx, ds, config) }
+	}
 
 	fullBaseline := startCursor
 	if forceFull {
@@ -1313,11 +1345,19 @@ func (s *DataSourceService) processSyncStreaming(
 		// Do not publish a final cursor even if the connector ignored an Emit error.
 		fetchErr = handler.ingestErr
 	}
+	if fetchErr == nil && handler.checkBinding != nil {
+		fetchErr = handler.checkBinding(ctx)
+	}
 	if fetchErr != nil {
 		// Progress so far is already checkpointed onto ds.LastSyncCursor; leave
 		// it in place so the Asynq retry resumes from there. Persist counts.
 		logger.Errorf(ctx, "streaming fetch failed: %v", fetchErr)
 		resultJSON, _ := result.ToJSON()
+		if errors.Is(fetchErr, datasource.ErrFeishuDataSourceRevalidation) {
+			s.updateSyncRunResult(ctx, ds, syncLog, result, resultJSON,
+				types.SyncLogStatusCanceled, datasource.ErrFeishuDataSourceRevalidation.Error(), wasPaused)
+			return asynq.SkipRetry
+		}
 		if ds.Type == types.ConnectorTypeFeishu && errors.Is(fetchErr, datasource.ErrFeishuUserReauthorization) {
 			wasPaused = true
 			s.pauseFeishuAuthorization(ds)
@@ -1395,6 +1435,9 @@ func (s *DataSourceService) updateSyncRunResult(
 	syncLog.Result = resultJSON
 	if err := s.syncLogRepo.UpdateResult(ctx, syncLog); err != nil {
 		logger.Errorf(ctx, "failed to update sync log: %v", err)
+	}
+	if status == types.SyncLogStatusCanceled {
+		return
 	}
 
 	if status == types.SyncLogStatusFailed && ds.FeishuUserID == "" {
@@ -1494,7 +1537,7 @@ func (s *DataSourceService) ValidateFeishuWikiParent(
 
 // ValidateFeishuWikiParents checks a data source's proposed Wiki scope using the current user's grant.
 func (s *DataSourceService) ValidateFeishuWikiParents(
-	ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
+	ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{}, modes ...string,
 ) ([]types.Resource, error) {
 	tenantID, _ := types.TenantIDFromContext(ctx)
 	userID, err := feishuWikiWebUser(ctx, tenantID)
@@ -1525,7 +1568,7 @@ func (s *DataSourceService) ValidateFeishuWikiParents(
 	if _, err := s.feishuWikiApp(config.Credentials); err != nil {
 		return nil, err
 	}
-	return resolver.ResolveParentResources(s.feishuUserContext(ctx, tenantID, userID, config), config, links)
+	return resolver.ResolveParentResources(s.feishuUserContext(ctx, tenantID, userID, config, nil), config, links, modes...)
 }
 
 // Helper functions

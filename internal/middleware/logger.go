@@ -117,8 +117,7 @@ func readRequestBody(c *gin.Context) string {
 	// （router.go NewRouter），因此对所有请求执行，而任何路由的
 	// http.MaxBytesReader（limitJSONBody / limitUploadBody / browserskill 的 4 KiB
 	// 授权接口）都是在 handler 里才装上的：body 早已被整体读进内存，那些 cap 只剩
-	// 报错的意义，没有限住内存的作用。没有 cap 的路由（对话、检索、IM webhook、
-	// MCP 端点）则连上限都不存在。
+	// 报错的意义，没有限住内存的作用。
 	bodyBytes, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBodySize+1))
 	originalBody := c.Request.Body
 	c.Request.Body = &replayedBody{
@@ -192,7 +191,7 @@ func Logger() gin.HandlerFunc {
 		// Keep access metadata, but never read or buffer these request/response bodies.
 		browserTraffic := strings.HasPrefix(path, "/api/v1/local-browser/") ||
 			path == "/api/v1/me/browser" || strings.HasSuffix(path, "/local-browser")
-		privateBody := browserTraffic || strings.HasPrefix(path, "/api/v1/zloop/history/")
+		privateBody := browserTraffic || strings.HasPrefix(path, "/api/v1/zloop/history/") || strings.HasPrefix(path, "/mcp/")
 		// 读取请求体（在Next之前读取，因为Next会消费body）
 		var requestBody string
 		if !privateBody && (c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH") {

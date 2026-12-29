@@ -418,6 +418,15 @@ func formatToolGuidanceWithDesktop(
 			"Preserve it unless the user asks " +
 			"for summarization or other changes; keep local status outside that answer.\n")
 	}
+	if has("discover_feishu_cli") && has("call_feishu_cli") {
+		b.WriteString("Feishu CLI is enabled: prefer the Feishu tools when the user asks to read, summarize, " +
+			"create, or edit a Feishu/Lark document, Wiki page, or spreadsheet. First inspect the relevant " +
+			"command help with discover_feishu_cli, then execute the command with call_feishu_cli. " +
+			"Resolve Wiki links as Wiki nodes, not as raw document tokens. Do not use read_file, " +
+			"shell/curl, or web tools as substitutes for authenticated access. A login page or command help " +
+			"is not document content. If the tool reports missing authorization, insufficient permissions, " +
+			"or a required confirmation, follow its reported action; do not try another identity or bypass it.\n")
+	}
 	if has("read_file") {
 		b.WriteString("Use read_file for workspace files, saved web:// pages and listed skill:// resources. " +
 			"In older instructions, translate read_skill(skill_name, file_path) to " +

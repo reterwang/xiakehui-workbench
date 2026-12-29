@@ -47,6 +47,7 @@ function fixture() {
     '@/stores/ui': { useUIStore: () => ui },
     '@/stores/auth': { useAuthStore: () => ({ hasRole: () => true, isSystemAdmin: true }) },
     '@/api/zloop': { getZloopStatus: async () => ({ data: { connected: false } }), listZloopBusinesses: async () => ({ data: [] }) },
+    '@/api/feishu': { getFeishuConnection: async () => ({ enabled: false, cli_ready: false }) },
     '@/stores/organization': { useOrganizationStore: () => ({ sharedKnowledgeBases: [] }) },
     '@/stores/chatResources': { useChatResourcesStore: () => chat },
     '@/stores/editorResources': { useEditorResourcesStore: () => resources },

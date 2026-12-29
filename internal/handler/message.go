@@ -111,10 +111,11 @@ func (h *MessageHandler) attachPendingPrompts(ctx context.Context, sessionID str
 	}
 	var rows []*types.AgentPrompt
 	var err error
-	// Load only the prompts of this page; history covers every prompt status.
+	// Full history can exceed the database's parameter limit for a list of IDs.
+	// Fetch its prompts by session and use byMessage below to filter the results.
 	if byPage, ok := h.Prompts.(interface {
 		ListByMessages(context.Context, string, []string, []string) ([]*types.AgentPrompt, error)
-	}); ok {
+	}); ok && len(ids) <= maxMessagesPageSize {
 		rows, err = byPage.ListByMessages(ctx, sessionID, ids, types.AgentPromptHistoryStatuses)
 	} else {
 		rows, err = h.Prompts.ListBySession(ctx, sessionID, types.AgentPromptHistoryStatuses)
@@ -160,6 +161,39 @@ func (h *MessageHandler) resolveResourceRewriter(c *gin.Context) (*storageurl.Re
 		return nil, errors.NewBadRequestError(err.Error())
 	}
 	return storageurl.NewRequestRewriter(ctx, mode, h.FileService, h.StorageResolver), nil
+}
+
+// LoadPlatformMessages is mounted only behind the platform session read guards.
+func (h *MessageHandler) LoadPlatformMessages(c *gin.Context) {
+	if _, hasLimit := c.GetQuery("limit"); hasLimit || c.Query("before_time") != "" {
+		// Keep pagination available to clients that explicitly request it.
+		h.LoadMessages(c)
+		return
+	}
+
+	ctx := c.Request.Context()
+	sessionID := c.Param("session_id")
+	rewriter, err := h.resolveResourceRewriter(c)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	messages, err := h.MessageService.GetMessagesBySession(ctx, sessionID, 1, -1)
+	if stderrors.Is(err, errors.ErrSessionNotFound) {
+		_ = c.Error(errors.NewNotFoundError(err.Error()))
+		return
+	}
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, nil)
+		_ = c.Error(errors.NewInternalServerError(err.Error()))
+		return
+	}
+
+	h.attachPendingPrompts(ctx, sessionID, messages)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    rewriter.RewriteMessagesResponse(ctx, messages),
+	})
 }
 
 // LoadMessages godoc

@@ -20,6 +20,7 @@ from catalog import MAINTENANCE, argv, discover
 from remote_tasks import BUSINESS_CHAT_CALL_PREFIX, BUSINESS_READBACK_TIMEOUT, STATUS_DEFINITION, STATUS_TOOL
 from zloop_adapter import server
 from zloop_adapter.config import Config
+from zloop_adapter.runner import RunnerError
 from zloop_adapter.security import sign_request
 
 
@@ -292,6 +293,37 @@ class BusinessTests(unittest.TestCase):
         completed = call(STATUS_TOOL, {"task_id": task_id}, "alice", bindings["alice"])
         self.assertEqual(completed["data"]["final_answer"], "signed final")
         self.assertEqual(len(runner.calls), 1)
+
+    def test_remote_skill_revocation_blocks_new_turns_without_cancelling_a_running_task(self):
+        runner, service, _, call = self.signed_client()
+        binding = self.bind_users(service)["alice"]
+        public_id = str(uuid.uuid4())
+        allowed = True
+
+        async def check_reference(worker, selected):
+            self.assertEqual(selected, public_id)
+            if not allowed:
+                raise RunnerError("SKILL_FORBIDDEN")
+
+        async def remote(worker, workspace, command, collector):
+            runner.calls.append((worker, workspace, command, None))
+            await asyncio.sleep(.15)
+            collector.accept(b'{"ok":true,"data":{"type":"stream.done","final_text":"fixture answer"}}')
+            return collector.answer
+
+        runner.require_skill_reference = check_reference
+        runner.invoke_remote = remote
+        arguments = {"flags": {"message": "fixture query", "format": "jsonl",
+                               "referenced-skills": json.dumps([{"publicId": public_id}])}}
+        started = call(REMOTE, arguments, "alice", binding)
+        self.assertEqual(started["data"]["status"], "running")
+        allowed = False
+        self.assertEqual(call(REMOTE, arguments, "alice", binding)["error"]["code"], "SKILL_FORBIDDEN")
+        finished = self.wait_for_task(call, binding, started["data"]["task_id"])
+        self.assertEqual(finished["final_answer"], "fixture answer")
+        self.assertEqual(len(runner.calls), 1)
+        allowed = True
+        self.assertFalse(call(REMOTE, arguments, "alice", binding)["is_error"])
 
     def wait_for_task(self, call, binding, task_id):
         for _ in range(100):

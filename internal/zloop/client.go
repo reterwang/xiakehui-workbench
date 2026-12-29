@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -215,7 +216,7 @@ func (client *Client) send(ctx context.Context, actor Actor, method, path, opera
 	defer response.Body.Close()
 	limit := int64(maxResponseSize)
 	if path == skillArchivePath && operation == "skill_archive" {
-		limit = 12 << 20
+		limit = int64(base64.StdEncoding.EncodedLen(MaxSkillArchiveBytes) + 1024) // JSON envelope
 	}
 	content, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || int64(len(content)) > limit || (len(content) != 0 && !json.Valid(content)) {

@@ -11,6 +11,7 @@ import * as steering from '../utils/steerStreamFork.ts'
 import * as dataChange from '../utils/assistantDataChange.ts'
 import * as thinkBlocks from '../utils/thinkBlocks.ts'
 import * as hostApproval from '../views/chat/components/hostApproval.ts'
+import { isAgentAnswerUnavailable } from '../utils/finalAnswer.ts'
 import type { useChatStreamHandler as StreamHandler } from './useChatStreamHandler.ts'
 
 const source = readFileSync(new URL('./useChatStreamHandler.ts', import.meta.url), 'utf8')
@@ -445,4 +446,151 @@ test('approval resume keeps updates that arrived while approval was pending', as
   handler.processStreamChunk({ response_type: 'agent_query', id: 'r1', assistant_message_id: 'a1',
     data: { resume_pending_id: 'p1', resume_tool_call_id: 'call-1' } })
   assert.equal(m.agentEventStream.filter((e: any) => e.content === 'another child finished').length, 1)
+})
+
+test('web agent tool waits exclude ask_user and stop counting when an approval blocks the turn', () => {
+  const { handler, messagesList } = setup()
+  const send = (type: string, data = {}) => handler.processStreamChunk({
+    id: 'r1', assistant_message_id: 'a1', response_type: type, data,
+  }, true)
+  send('agent_query')
+  send('tool_call', { tool_call_id: 'user', tool_name: 'ask_user' })
+  assert.equal(handler.pendingWebAgentToolSince(), 0)
+  send('tool_call', { tool_call_id: 'tool', tool_name: 'mcp_x' })
+  const runningAt = handler.pendingWebAgentToolSince()
+  assert.ok(runningAt > 0)
+  send('tool_approval_required', { pending_id: 'p1', tool_call_id: 'tool' })
+  assert.equal(handler.pendingWebAgentToolSince(), 0)
+  assert.equal(cards(messagesList[0])[0].pending_id, 'p1')
+  send('tool_approval_resolved', { pending_id: 'p1', approved: true })
+  assert.equal(handler.pendingWebAgentToolSince(), runningAt)
+  send('tool_result', { tool_call_id: 'tool', tool_name: 'mcp_x', success: true })
+  assert.equal(handler.pendingWebAgentToolSince(), 0)
+})
+
+test('restoring a completed turn replaces only its existing segments and preserves injected and later questions', () => {
+  const { handler, messagesList, turns } = setup()
+  messagesList.push({ id: 'previous', role: 'assistant', content: 'previous', is_completed: true }, { role: 'user', content: 'same question' })
+  const optimistic = messagesList[1]
+  handler.processStreamChunk({ id: 'r1', assistant_message_id: 'a1', response_type: 'agent_query' }, true)
+  handler.processStreamChunk({ id: 'r1', response_type: 'user_message_injected', data: {
+    user_message_id: 'injected', steer_id: 'steer-1', content: '追加要求',
+  } }, true)
+  messagesList.push({ id: 'later', role: 'user', content: 'same question' }, { id: 'later-answer', role: 'assistant' })
+  const answer = { id: 'a1', request_id: 'r1', role: 'assistant', is_completed: true, content: '已保存',
+    agent_steps: [{ user_messages_before: ['injected'] }] }
+  handler.restoreWebAgentTurn(answer, [
+    { role: 'user', id: 'u1', request_id: 'r1', content: 'same question' }, answer,
+    { role: 'user', id: 'injected', request_id: 'r1', content: '追加要求' },
+    { role: 'assistant', id: 'later-answer', request_id: 'r2', content: 'unrelated' },
+  ], optimistic)
+  assert.deepEqual(messagesList.map(message => message.id), ['previous', 'u1', 'a1', 'injected', 'a1:steer:1', 'later', 'later-answer'])
+  assert.equal(messagesList[1], optimistic)
+  assert.equal(messagesList[3].isSteer, true)
+  assert.equal(messagesList[4].content, '已保存')
+  assert.equal(messagesList[4].is_completed, true)
+  assert.equal(messagesList[6].content, undefined)
+  assert.equal(turns[0], messagesList[4])
+})
+
+test('history can restore an empty result without discarding the partial answer already streamed', () => {
+  const { handler, messagesList } = setup()
+  handler.processStreamChunk({ id: 'r1', assistant_message_id: 'a1', response_type: 'agent_query' }, true)
+  handler.processStreamChunk({ id: 'r1', response_type: 'answer', content: 'partial', data: { event_id: 'answer' } }, true)
+  const answer = { id: 'a1', request_id: 'r1', role: 'assistant', is_completed: true, content: '' }
+  handler.restoreWebAgentTurn(answer, [answer])
+  assert.equal(messagesList[0].agentEventStream.find((event: any) => event.type === 'answer')?.content, 'partial')
+  assert.equal(isAgentAnswerUnavailable(messagesList[0]), true)
+})
+
+test('web execution errors keep partial output and only a confirmed 429 gets the rate-limit notice', () => {
+  const { handler, messagesList, isReplying } = setup()
+  const send = (type: string, content = '', data = {}) => handler.processStreamChunk({
+    id: 'r1', assistant_message_id: 'a1', response_type: type, content, data,
+  }, true)
+  isReplying.value = true
+  send('agent_query')
+  send('answer', 'partial answer', { event_id: 'answer' })
+  send('error', 'could not read item 429')
+  assert.equal(messagesList[0].webTurnNotice, 'chat.agentTurnFailed')
+  assert.equal(messagesList[0].content, 'partial answer')
+  send('error', 'API request failed with status 429: too many requests')
+  assert.equal(messagesList[0].webTurnNotice, 'chat.agentTurnRateLimited')
+  assert.equal(isReplying.value, true)
+  const artifacts = [{ id: 'file', name: 'result.pdf' }]
+  send('complete', '', { run_state: 'answer_failed', final_content: 'Unable to generate a complete answer.', artifacts })
+  assert.equal(messagesList[0].is_completed, true)
+  assert.equal(messagesList[0].content, 'partial answer')
+  assert.deepEqual(messagesList[0].artifacts, artifacts)
+  assert.equal(isReplying.value, false)
+})
+
+for (const kind of ['ask_user', 'tool_approval']) {
+  test(`recovery restores ${kind} without an error and allows the official continuation`, () => {
+    const { handler, messagesList, turns, isReplying } = setup()
+    isReplying.value = true
+    handler.processStreamChunk({ id: 'r1', assistant_message_id: 'a1', response_type: 'agent_query' }, true)
+    const row = awaitingRow()
+    row.pending_prompt.kind = kind
+    handler.restoreWebAgentTurn(row, [row])
+    const message = messagesList[0]
+    const card = (kind === 'ask_user' ? prompts(message) : cards(message))[0]
+    assert.equal(card.pending_id, 'p1')
+    assert.equal(card.suspended, true)
+    assert.equal(card.resolved, false)
+    assert.equal(message.webTurnNotice, undefined)
+    assert.equal(isAgentAnswerUnavailable(message), false)
+    assert.equal(isReplying.value, false)
+    assert.equal(turns.length, 0)
+    handler.prepareResumedMessage(message, 'p1')
+    handler.processStreamChunk({ id: 'r1', assistant_message_id: 'a1', response_type: 'agent_query',
+      data: { resume_pending_id: 'p1', resume_tool_call_id: 'call-1' } })
+    handler.processStreamChunk({ id: 'r1', response_type: kind === 'ask_user' ? 'agent_prompt_resolved' : 'tool_approval_resolved',
+      data: { pending_id: 'p1', answered: true, approved: true } })
+    handler.processStreamChunk({ id: 'r1', response_type: 'complete', data: { final_content: 'continued' } })
+    const resolved = (kind === 'ask_user' ? prompts(message) : cards(message))[0]
+    assert.equal(resolved.resolved, true)
+    assert.equal(message.content, 'continued')
+    assert.equal(message.is_completed, true)
+    assert.equal(messagesList.length, 1)
+  })
+}
+
+test('a status-unknown notice keeps partial output, and stopping an unmapped turn leaves the old answer unchanged', () => {
+  const { handler, messagesList, isReplying } = setup()
+  handler.processStreamChunk({ id: 'r1', assistant_message_id: 'a1', response_type: 'agent_query' }, true)
+  handler.processStreamChunk({ id: 'r1', response_type: 'answer', content: 'partial', data: { event_id: 'answer' } }, true)
+  handler.showWebAgentNotice('a1', 'r1', 'chat.agentStreamStatusUnknown')
+  handler.markInFlightAssistantStopped('unmapped', true)
+  assert.equal(messagesList[0].content, 'partial')
+  assert.equal(messagesList[0].webTurnNotice, 'chat.agentStreamStatusUnknown')
+  assert.equal(messagesList[0].agentEventStream.some((event: any) => event.type === 'stop'), false)
+  assert.equal(isReplying.value, false)
+})
+
+test('answering a suspended prompt can take over recovery of only that same run', async () => {
+  const view = readFileSync(new URL('../views/chat/index.vue', import.meta.url), 'utf8')
+  const source = view.slice(view.indexOf('let attachingResumedRun = false'), view.indexOf('provide(resumeSuspendedRunKey,'))
+  const message = { id: 'a1', role: 'assistant', agentEventStream: [{ type: 'agent_prompt_required', pending_id: 'p1' }] }
+  const currentAssistantMessageId = { value: 'other-run' }
+  const calls: Array<Record<string, string> | string> = []
+  const resume = vm.runInNewContext(`${source}\nresumeSuspendedRun`, {
+    currentAssistantMessageId, session_id: { value: 'session' }, error: { value: null },
+    isReplying: { value: true }, isRecovering: { value: true },
+    findLastMessage: (predicate: (row: typeof message) => boolean) => predicate(message) ? message : undefined,
+    isPromptCard: (event: { type: string }) => event.type === 'agent_prompt_required',
+    persistedAssistantId: steering.persistedAssistantId,
+    stopStream: () => calls.push('cancel history recovery'),
+    setTimeout: (callback: () => void) => callback(),
+    prepareResumedMessage: () => calls.push('prepare continuation'),
+    startStream: async (params: Record<string, string>) => { calls.push({ ...params }) },
+  })
+  await resume('p1')
+  assert.equal(calls.length, 0)
+  currentAssistantMessageId.value = 'a1'
+  await resume('p1')
+  assert.equal(calls[0], 'cancel history recovery')
+  assert.equal(calls[1], 'prepare continuation')
+  assert.equal((calls[2] as Record<string, string>).resume_pending_id, 'p1')
+  assert.equal((calls[2] as Record<string, string>).query, 'a1')
 })

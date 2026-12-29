@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from .commands import TOOL_NAMES, build_command
 from .config import Config, WorkspacePolicy
 from .history import candidates, list_command, messages, selection
-from .skill_import import candidates as skill_candidates, list_command as skill_list_command, skill_handle
+from .skill_import import candidates as skill_candidates, list_command as skill_list_command, shared_list_page, skill_handle
 from .runner import CliRunner, RunnerError
 from .security import Actor
 from .state_lock import StateLock
@@ -152,7 +152,9 @@ class AdapterService:
         binding = self.store.get_binding(actor.sub)
         attempt = self.store.get_pending_attempt(actor.sub)
         status = self._status(binding)
-        if status == "active" and binding["uid"] != self._expected_uid(actor, binding):
+        if status == "active" and (
+            binding["uid"] != self._expected_uid(actor, binding) or self._session_expired(binding)
+        ):
             status = "reauth_required"
         return {
             "execution_mode": self.config.execution_mode,
@@ -181,6 +183,15 @@ class AdapterService:
         if not self.config.verified_member_tools:
             return self.config.identities.get(actor.sub)
         return actor.expected_sso_uid or (binding["uid"] if binding else None)
+
+    def _session_expired(self, binding: dict) -> bool:
+        if not isinstance(self.runner, CliRunner) or not binding["worker_ref"] or not binding["uid"]:
+            return False
+        try:
+            worker = self._worker_path(binding["worker_ref"], create=False)
+        except (OSError, ValueError, ServiceError):
+            return False
+        return self.runner.session_expired(worker, binding["uid"])
 
     def _worker_path(self, worker_ref: str, create: bool = True) -> Path:
         if not re.fullmatch(r"[a-f0-9]{32}", worker_ref):
@@ -346,6 +357,8 @@ class AdapterService:
         if not binding["uid"] or binding["uid"] != self._expected_uid(actor, binding):
             self.store.mark_reauth(actor.sub, binding["binding_id"], binding["revision"])
             raise ServiceError("IDENTITY_MISMATCH", "The trusted identity mapping no longer matches this binding.", 403)
+        if self._session_expired(binding):
+            raise ServiceError("REAUTH_REQUIRED", "The personal zloop authorization has expired.", 409)
         return binding
 
     def _assert_current(self, actor: Actor, binding: dict) -> None:
@@ -478,26 +491,44 @@ class AdapterService:
                         raise ServiceError("INVALID_HANDLE", "Reload the skill list to refresh your selection.", 409)
                     upstream_id, encoded = stored
                     version_id, metadata = json.loads(encoded)
-                    if operation == "skill_resolve":
-                        outcome = "OK"
-                        return metadata
+                    reference = metadata.get("source", "mine") != "mine"
                 worker = self._worker_path(binding["worker_ref"])
                 current_task = asyncio.current_task()
                 self._running.setdefault(actor.sub, set()).add(current_task)
                 try:
                     if operation == "skill_list":
                         envelope = await self.runner.skill_list(worker, arguments)
-                        rows, next_page = skill_candidates(envelope["data"], binding["uid"], arguments["page"])
+                        page, keyword = arguments["page"], arguments.get("keyword", "")
+                        rows, next_page = skill_candidates(envelope["data"], binding["uid"], page,
+                                                           None if keyword else "mine")
+                        if not keyword:
+                            shared = await self.runner.skill_shared(worker, page)
+                            shared_rows, shared_next = skill_candidates(shared_list_page(shared["data"]),
+                                                                        binding["uid"], page, "shared")
+                            rows.extend(shared_rows)
+                            next_page = next_page or shared_next
                         self._assert_current(actor, binding)
                         items = []
+                        seen = set()
                         for upstream_id, version_id, metadata in rows:
+                            if metadata["origin"] in seen:
+                                continue
+                            seen.add(metadata["origin"])
                             handle = self.store.save_handle(
                                 *scope, upstream_id, ttl_seconds=self.config.handle_ttl,
                                 skill_metadata=json.dumps((version_id, metadata), ensure_ascii=False),
                             )
                             items.append({**metadata, "handle": handle})
                         result = {"items": items, "next_page": next_page}
+                    elif operation == "skill_resolve":
+                        result = metadata
+                        if reference:
+                            await self.runner.require_skill_reference(worker, upstream_id)
+                            self._assert_current(actor, binding)
+                            result = {**metadata, "reference_id": upstream_id.lower()}
                     elif operation == "skill_archive":
+                        if reference:
+                            raise ServiceError("SKILL_FORBIDDEN", "This skill is a remote reference.", 403)
                         archive = await self.skill_archive_runner.skill_archive(worker, upstream_id, version_id)
                         self._assert_current(actor, binding)
                         result = {"archive": base64.b64encode(archive).decode("ascii")}

@@ -90,12 +90,13 @@ func (skills zloopSkillImport) list(request *gin.Context, actor zloop.Actor) {
 		Description string `json:"description"`
 		Version     int    `json:"version"`
 		Status      string `json:"status"`
+		Source      string `json:"source,omitempty"`
 	}
 	items := make([]candidate, 0, len(page.Items))
 	for _, item := range page.Items {
 		status := states.status(item)
 		entry := candidate{
-			Key: item.Origin, Name: item.Name, Description: item.Description, Version: item.Version, Status: status,
+			Key: item.Origin, Name: item.Name, Description: item.Description, Version: item.Version, Status: status, Source: item.Source,
 		}
 		if status == zloopSkillAvailable {
 			entry.Handle = item.Handle
@@ -144,9 +145,16 @@ func (skills zloopSkillImport) importSelection(ctx context.Context, actor zloop.
 	case zloopSkillConflict:
 		return "", &zloop.Failure{Code: "SKILL_NAME_CONFLICT"}
 	}
-	archive, err := skills.source.ReadSkillArchive(ctx, actor, handle)
-	if err != nil {
-		return "", err
+	var archive []byte
+	if candidate.Remote() {
+		if !candidate.ValidReference() {
+			return "", &zloop.Failure{Code: "INVALID_ADAPTER_RESPONSE"}
+		}
+	} else {
+		archive, err = skills.source.ReadSkillArchive(ctx, actor, handle)
+		if err != nil {
+			return "", err
+		}
 	}
 	_, created, err := skills.writer.ImportZloopSkill(ctx, candidate, archive)
 	if errors.Is(err, service.ErrSkillBundleInvalid) {

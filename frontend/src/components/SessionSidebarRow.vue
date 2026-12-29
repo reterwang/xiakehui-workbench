@@ -55,7 +55,7 @@
         <template #content>
           <div class="card-menu" @click.stop>
             <button v-for="option in menuOptions" :key="option.value" type="button" class="card-menu-item"
-              @click="handleMenuClick(option)">
+              :disabled="option.disabled" @click="handleMenuClick(option)">
               <component :is="option.prefixIcon" v-if="option.prefixIcon" class="icon" />
               <span>{{ option.content }}</span>
             </button>
@@ -77,6 +77,7 @@ interface SessionMenuOption {
   content: string
   value: string
   prefixIcon?: any
+  disabled?: boolean
 }
 
 const props = withDefaults(defineProps<{

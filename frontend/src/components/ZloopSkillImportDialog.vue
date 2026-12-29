@@ -37,9 +37,13 @@
                 <td><input type="checkbox" :aria-label="copy('pick', { name: item.name })"
                   :disabled="disabled(item)" :checked="selected.has(item.key) && status(item) === 'available'"
                   @click.stop @change="toggle(item)" /></td>
-                <td><strong>{{ item.name }}</strong><small v-if="item.description">{{ item.description }}</small></td>
+                <td>
+                  <strong>{{ item.name }}</strong>
+                  <small>{{ copy(item.source || 'mine') }}</small>
+                  <small v-if="item.description">{{ item.description }}</small>
+                </td>
                 <td>v{{ item.version }}</td>
-                <td>{{ copy(status(item)) }}</td>
+                <td>{{ copy(status(item) === 'available' && isReference(item) ? 'addReference' : status(item)) }}</td>
               </tr>
               <tr v-if="items.length === 0"><td colspan="4">{{ copy('empty') }}</td></tr>
             </tbody>
@@ -73,7 +77,7 @@
           <span class="skill-import__spacer"></span>
           <t-button variant="outline" :disabled="importing" @click="close">{{ t('common.cancel') }}</t-button>
           <t-button :loading="importing" :disabled="importing || !selected.size || loading || !!error" @click="run">
-            {{ t('zloopConnection.history.confirm') }}
+            {{ hasSelectedReference ? copy('confirmSelection') : t('zloopConnection.history.confirm') }}
           </t-button>
         </div>
       </template>
@@ -116,6 +120,8 @@ const totals = computed(() => ({
 }))
 
 const status = (item: ZloopSkillItem) => settled.value.get(item.key) ?? item.status
+const isReference = (item: ZloopSkillItem) => item.source === 'shared' || item.source === 'plaza'
+const hasSelectedReference = computed(() => [...selected.value.values()].some(isReference))
 const disabled = (item: ZloopSkillItem) => importing.value || status(item) !== 'available' || !item.handle
   || (!selected.value.has(item.key) && selected.value.size >= limit)
 const needsConnection = (code?: string) => ['AUTH_REQUIRED', 'REAUTH_REQUIRED', 'IDENTITY_MISMATCH', 'STALE_BINDING', 'BINDING_REVOKED']
@@ -127,6 +133,7 @@ function errorText(code = 'IMPORT_FAILED') {
   if (needsConnection(code)) return copy('authRequired')
   if (code === 'INVALID_HANDLE') return copy('expired')
   if (code === 'SKILL_NAME_CONFLICT') return copy('conflict')
+  if (code === 'SKILL_FORBIDDEN') return copy('skillForbidden')
   if (code === 'SKILL_BUNDLE_INVALID') return copy('bundleInvalid')
   if (code === 'SKILL_IMPORT_UNAVAILABLE' || code === 'WORKSPACE_DISABLED') return copy('unavailable')
   return copy('error', { code })
@@ -200,7 +207,7 @@ async function run() {
         const code = codeOf(cause)
         if (needsConnection(code)) bindingError = code
         if (code === 'SKILL_NAME_CONFLICT') settled.value.set(item.key, 'name_conflict')
-        if (code === 'INVALID_HANDLE' || code === 'SKILL_NAME_CONFLICT' || code === 'SKILL_BUNDLE_INVALID') {
+        if (['INVALID_HANDLE', 'SKILL_NAME_CONFLICT', 'SKILL_BUNDLE_INVALID', 'SKILL_FORBIDDEN'].includes(code)) {
           selected.value.delete(item.key)
         }
         results.value.push({ item, state: 'failed', code })

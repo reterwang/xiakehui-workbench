@@ -77,6 +77,17 @@ const AWAITING_INPUT = 'awaiting_input'
 
 const PROMPT_CARD_TYPES = new Set(['tool_approval_required', 'agent_prompt_required'])
 
+function isRateLimitError(data: ChatMessage, metadata?: ChatMessage): boolean {
+  return [metadata?.status_code, metadata?.status].some(status => status === 429 || status === '429') ||
+    /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+|status(?:\s+code)?\s*[:=]?\s*)429\b|\b429\s+Too Many Requests\b/i
+      .test(String(metadata?.error || data.content || ''))
+}
+
+function hasOpenPrompt(events: ChatMessage[]): boolean {
+  return events.some(event => (isPromptCard(event) || event.type === 'mcp_oauth_required') &&
+    !event.resolved && !event.canceled && !event.abandoned)
+}
+
 /** Whether e is the card of a prompt the user answers (approval, question). */
 export function isPromptCard(e: ChatMessage | undefined): boolean {
   return PROMPT_CARD_TYPES.has(String(e?.type || ''))
@@ -220,6 +231,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
 
   const markAssistantStopped = (message: ChatMessage) => {
     if (!message) return
+    delete message.webTurnNotice
     message.run_state = ''
     message.is_completed = true
     if (message.isAgentMode) {
@@ -257,18 +269,15 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
   }
 
   /** Mark the assistant row being stopped without clearing its id (stop API still needs it). */
-  const markInFlightAssistantStopped = (messageId?: string) => {
+  const markInFlightAssistantStopped = (messageId?: string, exact = false) => {
     let target: ChatMessage | undefined
     if (messageId) {
-      target = messagesList.find(
-        (m) =>
-          m.role === 'assistant' &&
-          (m.id === messageId ||
-            m.assistant_message_id === messageId ||
-            m.request_id === messageId),
-      )
+      const matchesId = (m: ChatMessage) =>
+        m.role === 'assistant' &&
+        (m.id === messageId || m.assistant_message_id === messageId || m.request_id === messageId)
+      target = exact ? findLastMessage(matchesId) : messagesList.find(matchesId)
     }
-    if (!target) target = getTrailingIncompleteAssistant() || findLastMessage(m => m.role === 'assistant')
+    if (!target && !exact) target = getTrailingIncompleteAssistant() || findLastMessage(m => m.role === 'assistant')
     if (target) {
       const turnId = persistedAssistantId(target)
       for (const row of messagesList) {
@@ -398,10 +407,11 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
 
   const shouldRenderAssistantMessage = (session: ChatMessage) => {
     if (!session?.isAgentMode) return true
-    if (!session.is_completed || session.run_state === 'answer_failed') return true
+    if (!session.is_completed || session.run_state === 'answer_failed' || session.webTurnNotice) return true
     if (session.collaborationStatus?.tasks.length) return true
     const stream = session.agentEventStream
     if (Array.isArray(stream) && stream.length > 0) return true
+    if (Array.isArray(session.artifacts) && session.artifacts.some(artifact => artifact && !artifact.deleted_at)) return true
     if (Array.isArray(session.knowledge_references) && session.knowledge_references.length > 0) {
       return true
     }
@@ -623,24 +633,23 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     message._pendingToolCalls = new Map()
     message.run_state = ''
     message.is_completed = false
+    delete message.webTurnNotice
   }
 
-  const handleMsgList = async (
+  const restoreHistoryMessages = (
     data: ChatMessage[],
-    isScrollType = false,
-    newScrollHeight?: number,
+    existingIds: Set<unknown>,
+    webAgent = false,
   ) => {
-    const chatlist = [...data]
-    const existingIds = new Set(messagesList.map((m) => m.id).filter(Boolean))
     const processed: ChatMessage[] = []
 
-    for (const raw of chatlist) {
+    for (const raw of data) {
       const item = preserveIncompleteStreamReactive ? raw : { ...raw }
       if (item.collaboration_status) item.collaborationStatus = item.collaboration_status
       if (item.id && existingIds.has(item.id)) continue
       if (item.id) existingIds.add(item.id)
 
-      item.isAgentMode = false
+      item.isAgentMode = webAgent
       if (item.collaborationStatus) {
         item.isAgentMode = true
         item.hideContent = true
@@ -712,7 +721,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
         }
         item.agentEventStream = willContinueStream ? events : markRaw(events)
       }
-      restoreQuickAnswerFlags(item)
+      if (!webAgent) restoreQuickAnswerFlags(item)
 
       if (item.content) {
         const parsed = parseThinkBlocks(String(item.content))
@@ -730,6 +739,15 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
 
       processed.push(item)
     }
+    return processed
+  }
+
+  const handleMsgList = async (
+    data: ChatMessage[],
+    isScrollType = false,
+    newScrollHeight?: number,
+  ) => {
+    const processed = restoreHistoryMessages(data, new Set(messagesList.map((m) => m.id).filter(Boolean)))
 
     if (processed.length > 0) {
       if (isScrollType) {
@@ -793,7 +811,101 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     }
   }
 
-  const handleAgentChunk = (data: ChatMessage) => {
+  const settleWebAgentRun = () => {
+    isReplying.value = false
+    loading.value = false
+    fullContent.value = ''
+    currentAssistantMessageId.value = ''
+  }
+
+  const matchesWebAgentTurn = (message: ChatMessage, assistantId: string, requestId: string) =>
+    message.role === 'assistant' && ((assistantId !== '' && persistedAssistantId(message) === assistantId) ||
+      (requestId !== '' && message.request_id === requestId && (!assistantId || !message.id || message.id === requestId)))
+
+  const restoreWebAgentTurn = (assistant: ChatMessage, batch: ChatMessage[], optimisticUser?: ChatMessage) => {
+    const assistantId = String(assistant.id)
+    const requestId = String(assistant.request_id || '')
+    const related = (message: ChatMessage) => matchesWebAgentTurn(message, assistantId, requestId)
+    const current = findLastMessage(related)
+    const restored = restoreHistoryMessages([{ ...assistant, debugRequest: current?.debugRequest }], new Set(), true)[0]
+    if (restored.run_state === 'answer_failed' && current?.webTurnNotice !== 'chat.agentStreamStatusUnknown') {
+      restored.webTurnNotice = current?.webTurnNotice
+      if (restored.webTurnNotice && current?.content) applyFinalArtifactContent(restored, current.content)
+    }
+    if (!(restored.agentEventStream as ChatMessage[]).some(event => event.type === 'answer')) {
+      const text = restored.content || current?.content
+      if (typeof text === 'string' && text.trim()) {
+        restored.agentEventStream = [...(restored.agentEventStream as ChatMessage[]), { type: 'answer', content: text, done: true }]
+      }
+    }
+
+    const at = batch.indexOf(assistant)
+    const isUserOfTurn = (message: ChatMessage) => message.role === 'user' && requestId && message.request_id === requestId
+    const original = batch.slice(0, at).find(isUserOfTurn)
+    const injected = batch.slice(at + 1).filter(isUserOfTurn)
+    const injectedIds = new Set(injected.map(message => message.id).filter(Boolean))
+    const first = messagesList.findIndex(related)
+    const user = (original && messagesList.find(message => message.id === original.id)) || optimisticUser
+    if (original && user) Object.assign(user, original)
+    const userIndex = user ? messagesList.indexOf(user) : -1
+    let insertAt = first >= 0 ? first : userIndex >= 0 ? userIndex + 1 : messagesList.length
+    for (let index = messagesList.length - 1; index >= 0; index--) {
+      const message = messagesList[index]
+      const replacedUser = (message === optimisticUser && user !== optimisticUser) ||
+        (message.role === 'user' && injectedIds.has(message.id))
+      if (!related(message) && !replacedUser) continue
+      messagesList.splice(index, 1)
+      if (message.role === 'user' && typeof message.steer_id === 'string') onUserMessageInjected?.(message.steer_id)
+      if (index < insertAt) insertAt--
+    }
+    const replacement = expandSteerForksInHistory([restored, ...injected])
+    if (original && !user) replacement.unshift(original)
+    messagesList.splice(insertAt, 0, ...replacement)
+    consolidateCollaborationStatus()
+    replaySegments.delete(requestId)
+    settleWebAgentRun()
+    if (restored.run_state === 'stopped') onGenerationStopped?.()
+    else if (!isAwaitingInput(restored)) onTurnComplete?.(messagesList[insertAt + replacement.length - 1])
+    scrollToBottom()
+  }
+
+  const settleWebAgentNotice = (message: ChatMessage, notice: string, openPrompt: boolean) => {
+    if (isAwaitingInput(message)) {
+      message.is_completed = true
+    } else if (!openPrompt || notice === 'chat.agentStreamStatusUnknown') {
+      message.webTurnNotice ??= notice
+      message.is_completed = !openPrompt
+      message.artifactsCollecting = false
+      message.thinking = false
+    }
+    settleWebAgentRun()
+  }
+
+  const showWebAgentNotice = (assistantId: string, requestId: string, notice: string) => {
+    const segments = messagesList.filter(item => matchesWebAgentTurn(item, assistantId, requestId))
+    let message = segments.at(-1)
+    if (!message) {
+      message = { id: assistantId || requestId, request_id: requestId, role: 'assistant', isAgentMode: true }
+      messagesList.push(message)
+      message = messagesList[messagesList.length - 1]
+      emitMessageCreated(message)
+    }
+    settleWebAgentNotice(message, notice, hasOpenPrompt(segments.flatMap(row => (row.agentEventStream as ChatMessage[] | undefined) || [])))
+    scrollToBottom()
+  }
+
+  const pendingWebAgentToolSince = () => {
+    const assistantId = currentAssistantMessageId.value
+    if (!assistantId) return 0
+    const segments = messagesList.filter(message => matchesWebAgentTurn(message, assistantId, ''))
+    if (segments.some(isAwaitingInput)) return 0
+    const events = segments.flatMap(message => (message.agentEventStream as ChatMessage[] | undefined) || [])
+    if (hasOpenPrompt(events)) return 0
+    const tool = events.filter(event => event.type === 'tool_call' && event.tool_name !== 'ask_user' && event.pending).at(-1)
+    return Number(tool?.timestamp) || 0
+  }
+
+  const handleAgentChunk = (data: ChatMessage, webAgent = false) => {
     const dataId = data.id as string | undefined
     const dataPayload = data.data as ChatMessage | undefined
     let message = resolveActiveAssistantMessage(data)
@@ -829,7 +941,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
         role: 'assistant',
         content: '',
         isAgentMode: true,
-        isRagMode: !isAgentStreamSession(),
+        isRagMode: !webAgent && !isAgentStreamSession(),
         agentEventStream: [],
         _eventMap: new Map(),
         knowledge_references: [],
@@ -1087,6 +1199,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           card.expires_at = d.expires_at
         }
         message.run_state = AWAITING_INPUT
+        delete message.webTurnNotice
         break
       }
       case 'run_resumed': {
@@ -1283,6 +1396,13 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       break
       case 'tool_result':
       case 'error': {
+        if (webAgent && responseType === 'error' && !dataPayload?.tool_name) {
+          if (!isAwaitingInput(message) && !hasOpenPrompt(turnPromptEvents())) {
+            if (isRateLimitError(data, dataPayload)) message.webTurnNotice = 'chat.agentTurnRateLimited'
+            else message.webTurnNotice ??= 'chat.agentTurnFailed'
+          }
+          break
+        }
         if (dataPayload) {
           const toolCallId = dataPayload.tool_call_id as string | undefined
           const toolName = dataPayload.tool_name as string | undefined
@@ -1509,8 +1629,11 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       case 'complete': {
         if (dataId) replaySegments.delete(dataId)
         log('[Agent] Complete event received')
-        applyFinalArtifactContent(message, (dataPayload as any)?.final_content)
+        if (!(webAgent && message.webTurnNotice && message.content && dataPayload?.run_state === 'answer_failed')) {
+          applyFinalArtifactContent(message, (dataPayload as any)?.final_content)
+        }
         if (typeof dataPayload?.run_state === 'string') message.run_state = dataPayload.run_state
+        if (isAwaitingInput(message) || message.run_state === 'stopped') delete message.webTurnNotice
         loading.value = false
         isReplying.value = false
         message.is_completed = true
@@ -1565,7 +1688,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     scrollToBottom()
   }
 
-  const processStreamChunk = (data: ChatMessage) => {
+  const processStreamChunk = (data: ChatMessage, webAgent = false) => {
     log('[Agent Event Received]', {
       response_type: data.response_type,
       id: data.id,
@@ -1662,11 +1785,12 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
         }
         log('[Agent Query] Continuing stream for existing message')
       }
-      bindServerTurnTimestamps(
-        messagesList,
-        (data.data as Record<string, unknown> | undefined) || data,
-        existingMessage,
-      )
+      if (webAgent) existingMessage.isRagMode = false
+      const turnMetadata = (data.data as ChatMessage | undefined) || data
+      const matchingUser = webAgent && typeof turnMetadata.user_message_id === 'string'
+        ? messagesList.find(item => item.role === 'user' && item.id === turnMetadata.user_message_id)
+        : undefined
+      bindServerTurnTimestamps(matchingUser ? [matchingUser] : messagesList, turnMetadata, existingMessage)
       const zloopCall = resumeData.zloop_business_call as ChatMessage | undefined
       if (zloopCall && isZloopBusinessCall(zloopCall) && !existingMessage.is_completed) {
         handleAgentChunk({ ...data, response_type: 'tool_call', data: zloopCall })
@@ -1715,7 +1839,8 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       isAgentOnlyResponse ||
       isCurrentlyAgentMode ||
       isAgentAnswerChunk ||
-      isAgentCompleteChunk
+      isAgentCompleteChunk ||
+      (webAgent && data.response_type === 'error')
 
     if (data.response_type === 'references') {
       applyKnowledgeReferences(data)
@@ -1729,7 +1854,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     }
 
     if (shouldHandleAsAgent) {
-      handleAgentChunk(data)
+      handleAgentChunk(data, webAgent)
       if (data.response_type === 'stop') {
         log('[Stop Event] Generation stopped')
         const stoppedMessage = resolveActiveAssistantMessage(data)
@@ -1840,5 +1965,8 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     prepareForNewOutgoingMessage,
     prepareResumedMessage,
     markInFlightAssistantStopped,
+    restoreWebAgentTurn,
+    showWebAgentNotice,
+    pendingWebAgentToolSince,
   }
 }

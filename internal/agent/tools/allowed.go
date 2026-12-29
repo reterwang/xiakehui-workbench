@@ -11,7 +11,17 @@ func AgentAllowedTools(agent *types.CustomAgent) []string {
 	if agent.DefaultsToZloop() && !agent.Config.DisableDefaultZloop && !slices.Contains(allowed, ToolZloop) {
 		allowed = append(allowed, ToolZloop)
 	}
+	if agent.DefaultsToFeishuCLI() && !agent.Config.DisableDefaultFeishuCLI && !slices.Contains(allowed, ToolFeishuCLI) {
+		allowed = append(allowed, ToolFeishuCLI)
+	}
 	return allowed
+}
+
+func ApplyAgentToolDefaults(agent *types.CustomAgent) {
+	if (agent.DefaultsToZloop() && !agent.Config.DisableDefaultZloop) ||
+		(agent.DefaultsToFeishuCLI() && !agent.Config.DisableDefaultFeishuCLI) {
+		agent.Config.AllowedTools = AgentAllowedTools(agent)
+	}
 }
 
 // EffectiveAllowedTools returns the built-in tools an agent's allowed_tools

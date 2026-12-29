@@ -10,6 +10,7 @@ export interface DataSource {
   type: string
   config: any
   feishu_user_auth?: boolean
+  feishu_revalidation_required?: boolean
   sync_schedule: string
   sync_mode: 'incremental' | 'full'
   status: 'active' | 'paused' | 'error'
@@ -132,9 +133,14 @@ export function validateFeishuWikiParent(
   }, { timeout: 120000 })
 }
 
-export function validateFeishuWikiParents(parentUrls: string[], authorization: FeishuWikiAppInput) {
+export type FeishuWikiLinkMode = 'children' | 'single_page'
+
+export function validateFeishuWikiParents(
+  parentUrls: string[], authorization: FeishuWikiAppInput, linkModes?: FeishuWikiLinkMode[],
+) {
   return post<{ data: Resource[] }>('/api/v1/datasource/validate-feishu-wiki-parent', {
     parent_urls: parentUrls,
+    link_modes: linkModes,
     ...authorization,
   }, { timeout: 120000 })
 }

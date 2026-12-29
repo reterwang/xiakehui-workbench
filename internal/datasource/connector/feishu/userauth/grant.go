@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/datasource"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -21,9 +22,11 @@ type grant struct {
 	UserID            string `gorm:"primaryKey"`
 	ClientID          string `gorm:"primaryKey"`
 	ClientFingerprint string `json:"-"`
+	Revision          string `json:"-" gorm:"not null;default:''"`
 	TenantKey         string
 	OpenID            string
 	AccountName       string
+	GrantedScopes     string `gorm:"not null;default:''"`
 	AccessToken       string `json:"-"`
 	RefreshToken      string `json:"-"`
 	AccessExpiresAt   time.Time
@@ -34,9 +37,10 @@ func (grant) TableName() string { return "feishu_wiki_oauth_grants" }
 
 // Status describes whether the selected app has a usable grant for the workspace member.
 type Status struct {
-	Enabled     bool   `json:"enabled"`
-	Authorized  bool   `json:"authorized"`
-	AccountName string `json:"account_name,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	Authorized  bool     `json:"authorized"`
+	AccountName string   `json:"account_name,omitempty"`
+	Scopes      []string `json:"scopes,omitempty"`
 }
 
 func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) error {
@@ -47,11 +51,12 @@ func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) 
 		s.sqliteWrite.Lock()
 		defer s.sqliteWrite.Unlock()
 	}
+	row.Revision = uuid.NewString()
 	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "user_id"}, {Name: "client_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"client_fingerprint", "account_name", "access_token", "refresh_token",
-			"access_expires_at", "refresh_expires_at",
+			"access_expires_at", "refresh_expires_at", "granted_scopes",
 		}),
 		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr(
 			"feishu_wiki_oauth_grants.open_id = excluded.open_id AND " +
@@ -65,6 +70,75 @@ func (s *Service) saveGrant(ctx context.Context, row grant, tokens oauthTokens) 
 		return errors.New("请使用此前绑定的飞书账号重新授权")
 	}
 	return nil
+}
+
+func (s *Service) saveExpandedGrant(ctx context.Context, row grant, app App, tokens oauthTokens) error {
+	if s.db.Name() == "sqlite" {
+		s.sqliteWrite.Lock()
+		defer s.sqliteWrite.Unlock()
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		previous, err := s.load(tx.Clauses(clause.Locking{Strength: "UPDATE"}), row.TenantID, row.UserID, app)
+		if err != nil || !time.Now().Before(previous.RefreshExpiresAt) || previous.GrantedScopes == "" {
+			return errors.New("原飞书授权已失效或未核验，请在连接页更新授权")
+		}
+		if previous.OpenID != row.OpenID || previous.TenantKey != row.TenantKey {
+			return errors.New("请使用此前绑定的飞书账号重新授权")
+		}
+		if validateTokensFor(tokens, false, strings.Fields(previous.GrantedScopes)) != nil {
+			return errors.New("飞书返回的授权未保留原有权限，原连接未更改")
+		}
+		previous.AccountName = row.AccountName
+		if err := previous.setTokens(tokens); err != nil {
+			return err
+		}
+		return tx.Save(&previous).Error
+	})
+}
+
+func (s *Service) savePersonalGrant(ctx context.Context, row grant, tokens oauthTokens, allowUnverified bool) error {
+	if err := row.setTokens(tokens); err != nil {
+		return err
+	}
+	if s.db.Name() == "sqlite" {
+		s.sqliteWrite.Lock()
+		defer s.sqliteWrite.Unlock()
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var previous grant
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			"tenant_id = ? AND user_id = ? AND client_id = ?", row.TenantID, row.UserID, row.ClientID,
+		).Take(&previous).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			row.Revision = uuid.NewString()
+			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+			if result.Error != nil || result.RowsAffected != 1 {
+				return errors.New("无法保存飞书授权，请刷新连接后重试")
+			}
+			return nil
+		}
+		if err != nil {
+			return errors.New("无法核验原飞书授权，请联系管理员")
+		}
+		if previous.OpenID != row.OpenID || previous.TenantKey != row.TenantKey {
+			return errors.New("请使用此前绑定的飞书账号重新授权")
+		}
+		if previous.ClientFingerprint == row.ClientFingerprint && time.Now().Before(previous.RefreshExpiresAt) {
+			previousScopes := strings.Fields(previous.GrantedScopes)
+			if !allowUnverified && !hasVerifiedScopes(previousScopes) {
+				return errUnverifiedPersonalGrant
+			}
+			if validateTokensFor(tokens, false, previousScopes) != nil {
+				return errors.New("飞书返回的授权未保留原有权限，原连接未更改")
+			}
+		}
+		result := tx.Model(&previous).Select("client_fingerprint", "account_name", "granted_scopes", "access_token",
+			"refresh_token", "access_expires_at", "refresh_expires_at").Updates(row)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return errors.New("无法保存飞书授权，请刷新连接后重试")
+		}
+		return nil
+	})
 }
 
 func (row *grant) setTokens(tokens oauthTokens) error {
@@ -85,6 +159,9 @@ func (row *grant) setTokens(tokens oauthTokens) error {
 	now := time.Now().UTC()
 	row.AccessExpiresAt = now.Add(time.Duration(tokens.ExpiresIn) * time.Second)
 	row.RefreshExpiresAt = now.Add(time.Duration(tokens.RefreshExpiresIn) * time.Second)
+	if tokens.Scope != "" {
+		row.GrantedScopes = tokens.Scope
+	}
 	return nil
 }
 
@@ -102,6 +179,7 @@ func (s *Service) Status(ctx context.Context, tenantID uint64, userID string, ap
 		return status, err
 	}
 	status.AccountName = row.AccountName
+	status.Scopes = strings.Fields(row.GrantedScopes)
 	status.Authorized = time.Now().Before(row.RefreshExpiresAt)
 	return status, nil
 }
@@ -110,6 +188,28 @@ func (s *Service) Status(ctx context.Context, tenantID uint64, userID string, ap
 func (s *Service) AccessToken(
 	ctx context.Context, tenantID uint64, userID string, app App, rejected string,
 ) (string, time.Time, error) {
+	return s.accessToken(ctx, tenantID, userID, app, rejected, nil)
+}
+
+// GrantRevision identifies the binding across token refreshes and scope changes.
+func (s *Service) GrantRevision(ctx context.Context, tenantID uint64, userID string, app App) (string, error) {
+	if !s.Enabled() {
+		return "", datasource.ErrFeishuOAuthUnavailable
+	}
+	row, err := s.load(s.db.WithContext(ctx), tenantID, userID, app)
+	return row.Revision, err
+}
+
+// AccessTokenForRevision keeps a verified data source on its original binding.
+func (s *Service) AccessTokenForRevision(
+	ctx context.Context, tenantID uint64, userID string, app App, rejected, revision string,
+) (string, time.Time, error) {
+	return s.accessToken(ctx, tenantID, userID, app, rejected, &revision)
+}
+
+func (s *Service) accessToken(
+	ctx context.Context, tenantID uint64, userID string, app App, rejected string, revision *string,
+) (string, time.Time, error) {
 	if !s.Enabled() {
 		return "", time.Time{}, datasource.ErrFeishuOAuthUnavailable
 	}
@@ -117,8 +217,14 @@ func (s *Service) AccessToken(
 		return "", time.Time{}, err
 	}
 	row, err := s.load(s.db.WithContext(ctx), tenantID, userID, app)
+	if revision != nil && errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+		return "", time.Time{}, datasource.ErrFeishuDataSourceRevalidation
+	}
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	if revision != nil && row.Revision != *revision {
+		return "", time.Time{}, datasource.ErrFeishuDataSourceRevalidation
 	}
 	if token, err := row.reusableToken(rejected); err != nil || token != "" {
 		return token, row.AccessExpiresAt, err
@@ -137,8 +243,14 @@ func (s *Service) AccessToken(
 	err = s.db.WithContext(refreshCtx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		row, err = s.load(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID, userID, app)
+		if revision != nil && errors.Is(err, datasource.ErrFeishuUserReauthorization) {
+			return datasource.ErrFeishuDataSourceRevalidation
+		}
 		if err != nil {
 			return err
+		}
+		if revision != nil && row.Revision != *revision {
+			return datasource.ErrFeishuDataSourceRevalidation
 		}
 		if token, err = row.reusableToken(rejected); err != nil || token != "" {
 			return err
@@ -157,7 +269,8 @@ func (s *Service) AccessToken(
 		}
 		if tokens.Error == "invalid_grant" || tokens.Error == "invalid_client" || tokens.Error == "access_denied" ||
 			slices.Contains([]int{20008, 20009, 20010, 20026, 20037, 20064, 20066, 20068, 20069, 20073}, tokens.Code) ||
-			(status == http.StatusOK && tokens.Code == 0 && tokens.Error == "" && validateTokens(tokens, true) != nil) {
+			(status == http.StatusOK && tokens.Code == 0 && tokens.Error == "" &&
+				validateTokensFor(tokens, true, strings.Fields(row.GrantedScopes)) != nil) {
 			authorizationErr = datasource.ErrFeishuUserReauthorization
 			now := time.Now().UTC()
 			return tx.Model(&row).Updates(map[string]any{"refresh_expires_at": now, "access_expires_at": now}).Error

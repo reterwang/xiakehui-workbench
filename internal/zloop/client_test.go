@@ -143,6 +143,29 @@ func TestZloopSignedApprovalCall(t *testing.T) {
 	require.Equal(t, "status", requests[len(requests)-1])
 }
 
+func TestReadSkillArchiveAbovePreviousResponseLimit(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	pilot := Actor{UserID: "pilot-user", WorkspaceID: 123}
+	const archiveSize = 10 << 20
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != skillArchivePath {
+			t.Errorf("unexpected adapter request: %s %s", request.Method, request.URL.Path)
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		response := map[string]any{"data": map[string][]byte{"archive": make([]byte, archiveSize)}}
+		if err := json.NewEncoder(writer).Encode(response); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := &Client{baseURL: server.URL, keyID: "test", key: key, pilot: pilot, http: server.Client()}
+	archive, err := client.ReadSkillArchive(t.Context(), pilot, strings.Repeat("a", 43))
+	require.NoError(t, err)
+	require.Len(t, archive, archiveSize)
+}
+
 func TestZloopAdapterIntegration(t *testing.T) {
 	if os.Getenv("WEKNORA_ZLOOP_MOCK_TEST") != "1" {
 		t.Skip("requires a dedicated synthetic adapter")

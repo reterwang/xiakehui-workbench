@@ -76,6 +76,7 @@ import (
 	seafileConnector "github.com/Tencent/WeKnora/internal/datasource/connector/seafile"
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/feishucli"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
 	imPkg "github.com/Tencent/WeKnora/internal/im"
@@ -550,6 +551,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(initConnectorRegistry))
 	must(container.Provide(datasource.NewScheduler))
 	must(container.Provide(userauth.NewConfiguredService))
+	must(container.Provide(feishucli.NewService))
 	must(container.Provide(service.NewDataSourceService))
 	must(container.Invoke(startDataSourceScheduler))
 	logger.Debugf(ctx, "[Container] Data source sync framework registered")
@@ -786,6 +788,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))
 	must(container.Provide(handler.NewFeishuWikiOAuthHandler))
+	must(container.Provide(handler.NewFeishuConnectionHandler))
 	// Wiki page handler
 	must(container.Provide(handler.NewWikiPageHandler))
 	// IM integration
@@ -816,6 +819,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// persistence succeeded immediately before trigger enqueue failed). Re-arm
 	// them only after the matching handlers are ready.
 	must(container.Invoke(recoverPendingWikiTasks))
+	must(container.Invoke(func(agent interfaces.AgentService, connection *feishucli.Service) {
+		if target, ok := agent.(interface{ BindFeishuCLI(*feishucli.Service) }); ok {
+			target.BindFeishuCLI(connection)
+		}
+	}))
 
 	// BrowserSkill is registered when its manager is constructed, which is
 	// early, so reverse-order cleanup would run it last. Force the manager

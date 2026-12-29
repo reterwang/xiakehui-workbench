@@ -40,6 +40,8 @@ func modelMaxOutputTokens(m *types.Model) int {
 	return resolved.Capabilities().MaxOutputTokens
 }
 
+const agentTurnPreparationTimeout = 2 * time.Minute
+
 // AgentQA performs agent-based question answering with conversation history and streaming support
 // customAgent is optional - if provided, uses custom agent configuration instead of tenant defaults
 // summaryModelID is optional - if provided, overrides the model from customAgent config
@@ -47,7 +49,7 @@ func (s *sessionService) AgentQA(
 	ctx context.Context,
 	req *types.QARequest,
 	eventBus *event.EventBus,
-) error {
+) (runErr error) {
 	sessionID := req.Session.ID
 	if req.Session.Kind == types.SessionKindAgentDelegated {
 		b := collaboration.FromContext(ctx)
@@ -310,6 +312,52 @@ func (s *sessionService) AgentQA(
 		Agent: req.CustomAgent, ModelID: effectiveModelID, SandboxConfigID: pin.ConfigID,
 	})
 
+	var preparation *agent.TurnPreparation
+	phase := "engine_setup"
+	if binder, ok := s.agentService.(interface {
+		agentCollaborationBinding(context.Context, *types.AgentConfig, string, string) (*collaboration.Binding, error)
+	}); ok {
+		binding, err := binder.agentCollaborationBinding(ctx, agentConfig, sessionID, req.AssistantMessageID)
+		if err != nil {
+			return err
+		}
+		if binding != nil && binding.ParentOwner != "" {
+			requestCtx := ctx
+			started := time.Now()
+			ctx, preparation = agent.WithTurnPreparation(collaboration.WithBinding(ctx, binding), agentTurnPreparationTimeout)
+			var stop func()
+			ctx, stop = binding.Start(ctx)
+			defer stop()
+			defer func() {
+				cause := context.Cause(ctx)
+				preparation.Close()
+				if preparation.Ready() {
+					return
+				}
+				binding.End(false)
+				data := event.AgentCompleteData{MessageID: req.AssistantMessageID}
+				switch {
+				case errors.Is(context.Cause(requestCtx), context.Canceled):
+					data.RunState = types.MessageRunStateStopped
+					runErr = context.Canceled
+				case errors.Is(cause, agent.ErrPreparationTimeout):
+					data.RunState = types.MessageRunStateAnswerFailed
+					data.FinalAnswer = agent.ErrPreparationTimeout.Error()
+					runErr = agent.ErrPreparationTimeout
+				default:
+					return
+				}
+				logger.Infof(ctx, "Agent preparation ended: session=%s message=%s phase=%s elapsed=%s cause=%v",
+					sessionID, req.AssistantMessageID, phase, time.Since(started), runErr)
+				if err := eventBus.Emit(context.WithoutCancel(ctx), event.Event{
+					Type: event.EventAgentComplete, SessionID: sessionID, Data: data,
+				}); err != nil {
+					logger.Warnf(ctx, "Failed to emit agent preparation completion: %v", err)
+				}
+			}()
+		}
+	}
+
 	// Create agent engine with EventBus
 	logger.Info(ctx, "Creating agent engine")
 	engine, err := s.agentService.CreateAgentEngine(
@@ -325,9 +373,13 @@ func (s *sessionService) AgentQA(
 		logger.Errorf(ctx, "Failed to create agent engine: %v", err)
 		return err
 	}
+	if err := context.Cause(ctx); preparation != nil && err != nil {
+		return err
+	}
 
 	// Recall long-term memory for this turn. Like the RAG path this is a
 	// no-model read, and an agent may opt out of it entirely.
+	phase = "memory_recall"
 	memoryCtx := types.ApplyAgentMemoryPreference(ctx, agentConfig.MemoryEnabled)
 	if s.memoryService != nil {
 		recall := s.memoryService.Recall(memoryCtx, req.Query)
@@ -343,6 +395,9 @@ func (s *sessionService) AgentQA(
 			}
 			logger.Infof(ctx, "Injected %d long-term memories into agent context", len(used))
 		}
+	}
+	if err := context.Cause(ctx); preparation != nil && err != nil {
+		return err
 	}
 
 	// Mid-run steering: when the caller supplied a sink, the engine will drain
@@ -388,8 +443,16 @@ func (s *sessionService) AgentQA(
 	var agentQuery string
 	var agentImageURLs []string
 	if req.Resume == nil {
+		phase = "input_preparation"
+		imageDescription := req.ImageDescription
+		if req.RequireImageUnderstanding && len(req.ImageURLs) > 0 && !agentModelSupportsVision {
+			imageDescription, err = requireQAImageDescription(ctx, req, s.modelService)
+			if err != nil {
+				return err
+			}
+		}
 		agentQuery, agentImageURLs = composeAgentImageQuery(
-			ctx, req.Query, req.ImageDescription, agentModelSupportsVision, req.ImageURLs,
+			ctx, req.Query, imageDescription, agentModelSupportsVision, req.ImageURLs,
 			agentImageDescriber(engine),
 		)
 		if agentModelSupportsVision && len(agentImageURLs) > 0 {
@@ -420,6 +483,10 @@ func (s *sessionService) AgentQA(
 
 	// Execute agent with streaming (asynchronously)
 	// Events will be emitted to EventBus and handled by the Handler layer
+	if err := context.Cause(ctx); preparation != nil && err != nil {
+		return err
+	}
+	phase = "model_context"
 	logger.Info(ctx, "Executing agent with streaming")
 	if req.Resume != nil {
 		_, err = engine.Resume(ctx, sessionID, req.AssistantMessageID, llmContext,
@@ -428,6 +495,9 @@ func (s *sessionService) AgentQA(
 		_, err = engine.Execute(ctx, sessionID, req.AssistantMessageID, agentQuery, llmContext, agentImageURLs)
 	}
 	if err != nil {
+		if preparation != nil && !preparation.Ready() {
+			return err
+		}
 		logger.Errorf(ctx, "Agent execution failed: %v", err)
 		// Emit error event to the EventBus used by this agent
 		eventBus.Emit(ctx, event.Event{

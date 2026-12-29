@@ -7,6 +7,7 @@ import ts from 'typescript'
 import { TOOLBOX_ITEMS, canAccessToolboxSection, isToolboxSection, toolboxLocation } from './toolbox'
 import zhCN from '../i18n/locales/zh-CN'
 import { zloopConnectionMessages } from '../i18n/zloopConnection'
+import { feishuConnectionMessages } from '../i18n/feishuConnection'
 
 const roles = ['viewer', 'contributor', 'admin', 'owner']
 const access = (role: string | null, unsupported: string[] = [], superuser = false) => ({
@@ -17,8 +18,8 @@ const access = (role: string | null, unsupported: string[] = [], superuser = fal
 })
 
 test('toolbox contains only the agreed tools; infrastructure and secrets stay in settings', () => {
-  assert.deepEqual(TOOLBOX_ITEMS.map((item) => item.key), ['skills', 'mcp', 'browserconnection', 'zloop'])
-  const messages = { ...zhCN, zloopConnection: zloopConnectionMessages.zh }
+  assert.deepEqual(TOOLBOX_ITEMS.map((item) => item.key), ['skills', 'mcp', 'browserconnection', 'zloop', 'feishu'])
+  const messages = { ...zhCN, zloopConnection: zloopConnectionMessages.zh, feishuConnection: feishuConnectionMessages.zh }
   const lookup = (key: string) => key.split('.').reduce<any>((node, part) => node?.[part], messages)
   for (const item of TOOLBOX_ITEMS) {
     for (const key of [item.title, item.description, 'help' in item ? item.help : undefined,

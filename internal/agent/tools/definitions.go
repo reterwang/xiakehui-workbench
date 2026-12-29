@@ -28,6 +28,7 @@ const (
 	ToolDataAnalysis        = "data_analysis"
 	ToolDataSchema          = "data_schema"
 	ToolZloop               = "zloop"
+	ToolFeishuCLI           = "feishu_cli"
 	ToolCreatePersonalSkill = "create_personal_skill"
 	ToolWebSearch           = "web_search"
 	ToolWebFetch            = "web_fetch"
@@ -100,6 +101,7 @@ const (
 	ToolGroupWikiIssue   = "wiki_issue"
 	ToolGroupData        = "data"
 	ToolGroupZloop       = "zloop"
+	ToolGroupFeishuCLI   = "feishu_cli"
 	ToolGroupSkillCreate = "skill_create"
 )
 
@@ -174,6 +176,7 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolDataAnalysis, Label: "数据分析", Description: "理解数据文件并进行数据分析", Group: ToolGroupData},
 		{Name: ToolDataSchema, Label: "查看数据元信息", Description: "获取表格文件的元信息", Group: ToolGroupData},
 		{Name: ToolZloop, Label: "Zloop", Description: "通过本人授权使用 Zloop 业务工具", Group: ToolGroupZloop},
+		{Name: ToolFeishuCLI, Label: "飞书 CLI", Description: "使用本人扫码授权操作飞书文档、云空间、知识库和表格", Group: ToolGroupFeishuCLI},
 		{
 			Name: ToolCreatePersonalSkill, Label: "创建与更新 Skill",
 			Description: "根据对话创建个人技能，或更新有维护权限的已有技能并保留历史版本",

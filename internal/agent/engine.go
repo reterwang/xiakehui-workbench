@@ -383,6 +383,11 @@ func (e *AgentEngine) Execute(
 	llmContext []chat.Message,
 	imageURLs ...[]string,
 ) (*types.AgentState, error) {
+	if e.collaboration != nil {
+		var stop func()
+		ctx, stop = e.collaboration.Start(ctx)
+		defer stop()
+	}
 	logger.Infof(ctx, "[Agent] Starting execution: session=%s, message=%s, query_len=%d, context_msgs=%d",
 		sessionID, messageID, len(query), len(llmContext))
 	// Ensure tools are cleaned up after execution
@@ -471,6 +476,10 @@ func (e *AgentEngine) Execute(
 		"tools":      toolListStr,
 	})
 
+	if err := finishTurnPreparation(ctx); err != nil {
+		finishAgentSpan(agentSpan, state, err)
+		return nil, err
+	}
 	_, err := e.executeLoop(ctx, state, query, messages, tools, sessionID, messageID)
 	if err != nil {
 		logger.Errorf(ctx, "[Agent] Execution failed: %v", err)
@@ -766,6 +775,15 @@ func (e *AgentEngine) executeLoop(
 				return nil
 			}); err != nil {
 			return state, err
+		}
+	}
+
+	// Route only a new user turn. Delegated and resumed runs keep their
+	// existing tool selection and approval workflow.
+	if state.CurrentRound == 0 && len(state.RoundSteps) == 0 &&
+		(e.collaboration == nil || e.collaboration.Child == nil) {
+		if links := feishuReadLinks(query); len(links) > 0 {
+			return state, e.readFeishuDocuments(ctx, state, query, messages, sessionID, messageID, links)
 		}
 	}
 

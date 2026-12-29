@@ -253,6 +253,26 @@ func (s *AgentCollaboration) resolveDelegated(
 	return string(data), err
 }
 
+func (s *AgentCollaboration) bindingForTurn(
+	ctx context.Context,
+	cfg *types.AgentConfig,
+	sessionID, messageID string,
+) (*collaboration.Binding, error) {
+	if b := collaboration.FromContext(ctx); b != nil {
+		return b, nil
+	}
+	if cfg.SharedAgentReadOnly || cfg.SkillInstallMode() {
+		return nil, nil
+	}
+	if _, ok := tools.OperationIdentityFromContext(ctx); !ok {
+		return nil, nil
+	}
+	caller := types.CallerFromContext(ctx)
+	return s.Runtime.AcquireParent(ctx, collaboration.Scope{
+		TenantID: caller.TenantID, UserID: caller.UserID, SessionID: sessionID, ID: messageID,
+	})
+}
+
 func (s *AgentCollaboration) attach(
 	ctx context.Context,
 	engine *agent.AgentEngine,
@@ -260,26 +280,9 @@ func (s *AgentCollaboration) attach(
 	cfg *types.AgentConfig,
 	sessionID, messageID string,
 ) error {
-	b := collaboration.FromContext(ctx)
-	if b == nil {
-		if cfg.SharedAgentReadOnly || cfg.SkillInstallMode() {
-			return nil
-		}
-		if _, ok := tools.OperationIdentityFromContext(ctx); !ok {
-			return nil
-		}
-		caller := types.CallerFromContext(ctx)
-		scope := collaboration.Scope{
-			TenantID:  caller.TenantID,
-			UserID:    caller.UserID,
-			SessionID: sessionID,
-			ID:        messageID,
-		}
-		var err error
-		b, err = s.Runtime.AcquireParent(ctx, scope)
-		if err != nil {
-			return err
-		}
+	b, err := s.bindingForTurn(ctx, cfg, sessionID, messageID)
+	if err != nil || b == nil {
+		return err
 	}
 	engine.SetCollaboration(b)
 	if s.artifactFiles != nil {

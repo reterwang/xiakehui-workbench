@@ -130,39 +130,40 @@ func (s *sessionService) KnowledgeQA(
 
 	chatManage := &types.ChatManage{
 		PipelineRequest: types.PipelineRequest{
-			Query:                   req.Query,
-			SessionID:               req.Session.ID,
-			UserID:                  types.SessionOwnerIDFromContext(ctx),
-			MaxRounds:               s.cfg.Conversation.MaxRounds,
-			KnowledgeBaseIDs:        knowledgeBaseIDs,
-			KnowledgeIDs:            knowledgeIDs,
-			SearchTargets:           searchTargets,
-			VectorThreshold:         s.cfg.Conversation.VectorThreshold,
-			KeywordThreshold:        s.cfg.Conversation.KeywordThreshold,
-			EmbeddingTopK:           s.cfg.Conversation.EmbeddingTopK,
-			RerankTopK:              s.cfg.Conversation.RerankTopK,
-			RerankThreshold:         s.cfg.Conversation.RerankThreshold,
-			ChatModelID:             chatModelID,
-			ChatModelTenantID:       chatModelTenantID,
-			SummaryConfig:           summaryConfig,
-			FallbackStrategy:        fallbackStrategy,
-			FallbackResponse:        s.cfg.Conversation.FallbackResponse,
-			FallbackPrompt:          s.cfg.Conversation.FallbackPrompt,
-			EnableRewrite:           s.cfg.Conversation.EnableRewrite,
-			EnableQueryExpansion:    s.cfg.Conversation.EnableQueryExpansion,
-			RewritePromptSystem:     s.cfg.Conversation.RewritePromptSystem,
-			RewritePromptUser:       s.cfg.Conversation.RewritePromptUser,
-			WebSearchEnabled:        webSearchEnabled,
-			WebSearchProviderID:     s.resolveWebSearchProviderID(ctx, req, retrievalTenantID),
-			WebSearchMaxResults:     s.resolveWebSearchMaxResults(ctx, req),
-			WebFetchEnabled:         s.resolveWebFetchEnabled(req),
-			WebFetchTopN:            s.resolveWebFetchTopN(req),
-			TenantID:                retrievalTenantID,
-			Images:                  req.ImageURLs,
-			VLMModelID:              vlmModelID,
-			ChatModelSupportsVision: chatModelSupportsVision,
-			Attachments:             req.Attachments,
-			Language:                types.LanguageNameFromContext(ctx),
+			Query:                     req.Query,
+			SessionID:                 req.Session.ID,
+			UserID:                    types.SessionOwnerIDFromContext(ctx),
+			MaxRounds:                 s.cfg.Conversation.MaxRounds,
+			KnowledgeBaseIDs:          knowledgeBaseIDs,
+			KnowledgeIDs:              knowledgeIDs,
+			SearchTargets:             searchTargets,
+			VectorThreshold:           s.cfg.Conversation.VectorThreshold,
+			KeywordThreshold:          s.cfg.Conversation.KeywordThreshold,
+			EmbeddingTopK:             s.cfg.Conversation.EmbeddingTopK,
+			RerankTopK:                s.cfg.Conversation.RerankTopK,
+			RerankThreshold:           s.cfg.Conversation.RerankThreshold,
+			ChatModelID:               chatModelID,
+			ChatModelTenantID:         chatModelTenantID,
+			SummaryConfig:             summaryConfig,
+			FallbackStrategy:          fallbackStrategy,
+			FallbackResponse:          s.cfg.Conversation.FallbackResponse,
+			FallbackPrompt:            s.cfg.Conversation.FallbackPrompt,
+			EnableRewrite:             s.cfg.Conversation.EnableRewrite,
+			EnableQueryExpansion:      s.cfg.Conversation.EnableQueryExpansion,
+			RewritePromptSystem:       s.cfg.Conversation.RewritePromptSystem,
+			RewritePromptUser:         s.cfg.Conversation.RewritePromptUser,
+			WebSearchEnabled:          webSearchEnabled,
+			WebSearchProviderID:       s.resolveWebSearchProviderID(ctx, req, retrievalTenantID),
+			WebSearchMaxResults:       s.resolveWebSearchMaxResults(ctx, req),
+			WebFetchEnabled:           s.resolveWebFetchEnabled(req),
+			WebFetchTopN:              s.resolveWebFetchTopN(req),
+			TenantID:                  retrievalTenantID,
+			Images:                    req.ImageURLs,
+			VLMModelID:                vlmModelID,
+			ChatModelSupportsVision:   chatModelSupportsVision,
+			RequireImageUnderstanding: req.RequireImageUnderstanding,
+			Attachments:               req.Attachments,
+			Language:                  types.LanguageNameFromContext(ctx),
 		},
 		PipelineState: types.PipelineState{
 			RewriteQuery:     req.Query,
@@ -202,8 +203,14 @@ func (s *sessionService) KnowledgeQA(
 	if !needsRAG {
 		// Pure chat — no retrieval needed.
 		userContent := req.Query
-		if req.ImageDescription != "" && !chatModelSupportsVision {
-			userContent += "\n\n[用户上传图片内容]\n" + req.ImageDescription
+		if req.RequireImageUnderstanding && len(req.ImageURLs) > 0 && !chatModelSupportsVision {
+			chatManage.ImageDescription, err = requireQAImageDescription(ctx, req, s.modelService)
+			if err != nil {
+				return err
+			}
+		}
+		if chatManage.ImageDescription != "" && !chatModelSupportsVision {
+			userContent += "\n\n[用户上传图片内容]\n" + chatManage.ImageDescription
 		}
 		if req.QuotedContext != "" {
 			userContent += "\n\n" + req.QuotedContext

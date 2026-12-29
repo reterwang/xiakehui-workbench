@@ -116,11 +116,9 @@
                                     :session-id="session_id"
                                     :message-id="session.id"
                                     :created-at="session.created_at"
-                                    :can-fork="!embeddedMode && forkAffordanceOf(session.id).canFork"
                                     :steer-failed="Boolean(session._steerFailed)"
                                     @retry-steer="handleRetrySteer(session.steer_id)"
-                                    @remove-steer="handleRemoveSteer(session.steer_id)"
-                                    @fork="handleFork">
+                                    @remove-steer="handleRemoveSteer(session.steer_id)">
                                 </usermsg>
                             </div>
                             <div v-if="session.role == 'assistant' && (shouldRenderAssistantMessage(session) || isAgentAnswerUnavailable(session))"
@@ -130,13 +128,14 @@
                                     :user-query="getUserQuery(index)" @scroll-bottom="scrollToBottom"
                                     :isFirstEnter="isFirstEnter" :embeddedMode="embeddedMode"
                                     :follow-up-loading="Boolean(session.suggestionLoading && !session.suggestionSet?.questions?.length)"
-                                    :can-fork="!embeddedMode && forkAffordanceOf(session.id).canFork"
                                     :can-ask-assistant="!embeddedMode"
-                                    @fork="handleFork"
                                     @ask-assistant="handleAskAssistant"
                                     @render-complete-change="(ready) => handleAnswerRenderComplete(session, ready)">
                                 </botmsg>
-                                <div v-if="isAgentAnswerUnavailable(session)" class="chat-answer-unavailable" role="status">
+                                <div v-if="session.webTurnNotice" class="chat-answer-unavailable" role="status">
+                                    {{ t(session.webTurnNotice) }}
+                                </div>
+                                <div v-else-if="isAgentAnswerUnavailable(session)" class="chat-answer-unavailable" role="status">
                                     <span>{{ $t('chat.agentAnswerUnavailable') }}</span>
                                     <t-button v-if="!embeddedMode && !isAutomationSession && !session.isZloopBusinessTurn && retrySourceAt(index)"
                                         size="small" variant="outline" theme="default"
@@ -155,7 +154,13 @@
                                     @dismiss="(set) => dismissSuggestions(session, set)" />
                             </div>
                         </div>
-                        <div v-if="showGlobalTypingIndicator" class="chat-global-wait" role="status"
+                        <div v-if="isRecovering" class="chat-answer-unavailable" role="status">
+                            {{ t('chat.agentStreamRecovering') }}
+                        </div>
+                        <div v-else-if="toolWaitStartedAt" class="chat-answer-unavailable">
+                            {{ t('chat.agentToolWaiting', { seconds: toolWaitSeconds }) }}
+                        </div>
+                        <div v-else-if="showGlobalTypingIndicator" class="chat-global-wait" role="status"
                             :aria-label="t('chat.thinkingAlt')">
                             <span class="chat-global-wait__spinner" aria-hidden="true"></span>
                         </div>
@@ -185,9 +190,9 @@
                         <t-icon name="time" size="14px" />
                         <span>{{ t('automation.conversationNotice') }}</span>
                     </div>
-                    <InputField v-else-if="embeddedMode || currentSession" ref="inputFieldRef" :auto-focus="focusComposerOnMount" compact
+                    <InputField v-else-if="embeddedMode || currentSession" :key="composerDraftKey" :draft-key="composerDraftKey" ref="inputFieldRef" :auto-focus="focusComposerOnMount" compact
                         @send-msg="(query, modelId, mentionedItems, imageFiles, attachmentFiles, options) => sendMsg(query, modelId, mentionedItems, imageFiles, attachmentFiles, options)"
-                        @steer-msg="(query, mentionedItems, delivery) => handleSteerMsg(query, mentionedItems, delivery)"
+                        @steer-msg="sendComposerSteer"
                         @promote-steer="handlePromoteSteer"
                         @remove-steer="handleRemoveSteer"
                         @retry-steer="handleRetrySteer"
@@ -252,8 +257,7 @@ import {
 } from './components/hostApproval';
 import botmsg from './components/botmsg.vue';
 import usermsg from './components/usermsg.vue';
-import { getMessageList, getSession, forkSession } from "@/api/chat/index";
-import { resolveForkAffordance } from './forkPoint';
+import { getMessageList, getSession } from "@/api/chat/index";
 import { getSuggestedQuestions } from "@/api/agent/index";
 import { questionOriginFromSuggestion } from '@/utils/questionOrigin';
 import { deleteTemporaryAttachment, uploadTemporaryAttachment } from '@/api/chat/temporary-attachments';
@@ -263,6 +267,8 @@ import { listSteerSession, promoteSteerSession, removeSteerSession, steerSession
 import { persistedAssistantId, previewSteerMessage, discardSteerPreview, reconcileSteerMessageId } from '@/utils/steerStreamFork';
 import { resumeSuspendedRunKey } from '@/utils/suspendedRun';
 import { useMenuStore } from '@/stores/menu';
+import { useAuthStore } from '@/stores/auth';
+import { chatDraftKey, writeChatDraft } from '@/stores/chatDrafts';
 import { useSettingsStore } from '@/stores/settings';
 import { useBrowserConnectionStore } from '@/stores/browserConnection';
 import { MessagePlugin } from 'tdesign-vue-next';
@@ -347,10 +353,13 @@ const isAgentStreamSession = () => {
 const uiStore = useUIStore();
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
 const { t } = useI18n();
-const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin, firstZloopQuery } = storeToRefs(usemenuStore);
+const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin, firstZloopQuery, firstDraft } = storeToRefs(usemenuStore);
+const draftAuth = useAuthStore();
+const composerDraftKey = computed(() => props.embeddedMode || !session_id.value ? '' :
+    chatDraftKey(draftAuth.currentUserId, draftAuth.effectiveTenantId, String(session_id.value)));
 // Capture before the initial send consumes firstQuery; the child focuses after mounting.
 const focusComposerOnMount = Boolean(props.embeddedMode ? props.initialQuery : firstQuery.value);
-const { onChunk, error, isStreaming, startStream, stopStream, lastStreamRequest } = useStream();
+const { onChunk, error, isStreaming, isRecovering, isWebAgentStream, startStream, stopStream, lastStreamRequest } = useStream();
 /** Snapshot of the in-flight HTTP request for attaching to the next assistant message. */
 const pendingStreamDebug = ref(null);
 
@@ -502,105 +511,11 @@ watch(backgroundWorkStamp, (stamp, previous) => {
     refreshBackgroundWork().catch(() => {});
 });
 
-function forkAffordanceOf(messageId) {
-    if (isAutomationSession.value || !messageId) return { canFork: false }
-    return resolveForkAffordance(messagesList, messageId)
-}
-
-const FORK_PREFILL_KEY = 'weknora:fork-prefill'
-let forkInFlight = false
 const composerApprovals = computed(() =>
     pendingComposerApprovals.value.filter((item) => item && !item.resolved && isHostApprovalEvent(item))
 )
 
 const composerLocked = isAutomationSession
-
-function stashForkLanding(sessionId, text) {
-    const payload = JSON.stringify({ sessionId, text })
-    try {
-        sessionStorage.setItem(FORK_PREFILL_KEY, payload)
-    } catch {
-        // sessionStorage can throw in private mode; landing still navigates.
-    }
-}
-
-function readForkLanding() {
-    try {
-        const raw = sessionStorage.getItem(FORK_PREFILL_KEY)
-        if (!raw) return null
-        const parsed = JSON.parse(raw)
-        if (!parsed || typeof parsed !== 'object') return null
-        return {
-            sessionId: String(parsed.sessionId || ''),
-            text: String(parsed.text || ''),
-        }
-    } catch {
-        return null
-    }
-}
-
-function clearForkLanding() {
-    try {
-        sessionStorage.removeItem(FORK_PREFILL_KEY)
-    } catch {
-        // ignore
-    }
-}
-
-function applyForkLanding() {
-    const landed = readForkLanding()
-    if (!landed || landed.sessionId !== String(session_id.value || '')) {
-        return false
-    }
-    clearForkLanding()
-    inputFieldRef.value?.prefill(landed.text)
-    return true
-}
-
-async function handleFork(messageId) {
-    if (props.embeddedMode) return
-    if (forkInFlight || composerLocked.value) return
-    if (!messageId || !session_id.value) return
-    const source = messagesList.find((m) => m.id === messageId)
-    if (!source) return
-    const sourceSessionId = session_id.value
-
-    forkInFlight = true
-    try {
-        const res = await forkSession(sourceSessionId, { message_id: messageId })
-        const data = res?.data
-        if (!data?.session_id) return
-
-        // Carry the question across navigation in sessionStorage: the chat view
-        // is reused across chat/:chatid, and history reload / composer reset
-        // would clobber an in-memory prefill if we applied it too early.
-        const prefill = source.role === 'user' ? String(source.content ?? '') : ''
-        stashForkLanding(data.session_id, prefill)
-
-        const now = new Date().toISOString()
-        const sourceTitle = currentSession.value?.title || t('menu.newSession')
-        usemenuStore.updataMenuChildren({
-            id: data.session_id,
-            path: `chat/${data.session_id}`,
-            title: `${sourceTitle}（分支）`,
-            parent_session_id: sourceSessionId,
-            isMore: false,
-            isNoTitle: false,
-            created_at: now,
-            updated_at: now,
-        })
-
-        await router.push(`/platform/chat/${data.session_id}`)
-    } catch (err) {
-        if (err?.status === 409 || err?.$httpStatus === 409) {
-            MessagePlugin.warning('请等本轮回答结束后再分叉')
-            return
-        }
-        MessagePlugin.error('分叉失败，请重试')
-    } finally {
-        forkInFlight = false
-    }
-}
 
 const sessionArtifacts = computed(() => collectSessionArtifacts(messagesList));
 // The panel already deleted the file server side; flag it in the loaded
@@ -617,7 +532,7 @@ const currentAssistantMessageId = ref(''); // 当前正在生成的 assistant me
 // True only while attaching to an in-flight *IM-originated* reply via continue-stream.
 // Such replies are generated on the IM side and never stream through this server, so
 // continue-stream always fails even though the answer is coming — recover by polling
-// instead of erroring. Web/api replies are left on the original error path.
+// instead of erroring.
 const isAttachingImStream = ref(false);
 
 // A session change drops the stack; continue-stream replay adds back the
@@ -653,13 +568,6 @@ watch(activitySessionId, (id) => {
 const historyLoadingMore = ref(false);
 const hasMoreHistory = ref(true);
 
-// Prefill after THIS session's history load settles. A messagesList watch
-// would fire on the splice-to-empty that starts a session switch and then
-// get clobbered by composer reset / history mount.
-watch(historyLoading, (loading) => {
-    if (loading) return
-    applyForkLanding()
-}, { flush: 'post' })
 let fullContent = ref('')
 const scrollContainer = ref(null)
 const composerElement = ref(null)
@@ -774,7 +682,7 @@ const handleAnswerRenderComplete = (message, ready) => {
 };
 
 const loadFollowUpSuggestions = async (message, ensure = false, regenerate = false) => {
-    if (isAutomationSession.value || isAgentAnswerUnavailable(message)) return;
+    if (isAutomationSession.value || message.webTurnNotice || isAgentAnswerUnavailable(message)) return;
     const messageId = resolveAssistantMessageId(message);
     const targetSessionId = session_id.value;
     if (!messageId || !targetSessionId || message.suggestionsDismissed) return;
@@ -1009,6 +917,9 @@ const {
     prepareForNewOutgoingMessage,
     prepareResumedMessage,
     markInFlightAssistantStopped,
+    restoreWebAgentTurn,
+    showWebAgentNotice,
+    pendingWebAgentToolSince,
 } = useChatStreamHandler({
     messagesList,
     loading,
@@ -1028,6 +939,7 @@ const {
     scrollContainer,
     debug: import.meta.env.DEV,
     onAfterMsgList: async () => {
+        const historySession = session_id.value;
         activitySessionId.value = String(session_id.value);
         for (const message of messagesList) {
             if (message.role === 'assistant' && message.is_completed && message.suggestionSet === undefined) {
@@ -1037,13 +949,17 @@ const {
         if (!steerQueue.value.length) {
             await hydrateSteerQueue();
         }
+        if (session_id.value !== historySession) return;
         // Resume the trailing *assistant*, not simply the last row: a turn
         // that absorbed a mid-run message ends with the injected user bubble
         // in some orderings, and keying off that row would skip the resume
         // entirely, leaving a running agent with no visible output.
-        const lastMessage = findLastMessage(
+        const incomplete = findLastMessage(
             (message) => message.role === 'assistant' && !message.is_completed
         );
+        const recoverWebAgent = isWebAgentHistory(incomplete);
+        const lastMessage = recoverWebAgent && incomplete !== findLastMessage(message => message.role === 'assistant')
+            ? undefined : incomplete;
         const locallyRunning = isReplying.value || isImRecovering.value;
         // History reload can finish after sendMsg already marked this session
         // running. Do not clear that marker just because the snapshot's last
@@ -1053,7 +969,7 @@ const {
         if (!props.embeddedMode && !locallyRunning && !lastMessage) {
             sessionActivity.update(activitySessionId.value, false);
         }
-        if (lastMessage) {
+        if (lastMessage && !(recoverWebAgent && locallyRunning)) {
             isReplying.value = true;
             // Such a turn renders as several assistant segments; only the
             // persisted id addresses the row continue-stream and stop
@@ -1061,21 +977,16 @@ const {
             const resumeId = persistedAssistantId(lastMessage);
             currentAssistantMessageId.value = resumeId;
             console.log('[Continue Stream] Set assistant message ID:', resumeId);
-            // Only IM-originated replies (channel === 'im') get the quiet poll-to-recover
-            // path: their answer is generated on the IM side and never streams through
-            // this server, so continue-stream always 404s even though the reply *is*
-            // coming. Web/api replies keep the original behaviour (a real failure to
-            // resume the stream still surfaces as an error) — we don't touch them.
             isAttachingImStream.value = lastMessage.channel === 'im';
             await startStream({
-                session_id: session_id.value,
+                session_id: historySession,
                 query: resumeId,
                 method: 'GET',
                 url: '/api/v1/sessions/continue-stream',
-            });
+            }, recoverWebAgent ? webAgentRecovery(historySession) : undefined);
             // On success the stream resumed normally; on failure the error watcher
             // already took over (quiet recovery for IM), so only clear the flag here.
-            if (!error.value) isAttachingImStream.value = false;
+            if (session_id.value === historySession && !recoverWebAgent && !error.value) isAttachingImStream.value = false;
         }
     },
     onAgentQuery: (data, existingMessage) => {
@@ -1106,6 +1017,29 @@ const {
         void loadFollowUpSuggestions(message, true);
         void flushSteerAfterTurn(persistedAssistantId(message));
     },
+});
+
+const isWebAgentHistory = (message) => !props.embeddedMode && !isAutomationSession.value &&
+    message?.channel === 'web' && !message.isZloopBusinessTurn && message.agent_id !== 'builtin-quick-answer' &&
+    (isAgentStreamSession() || Boolean(message.agent_id));
+
+const webAgentRecovery = (targetSession, optimisticUser) => ({
+    loadHistory: async (signal) => (await getMessageList({ session_id: targetSession, limit: limit.value, created_at: '' }, signal))?.data || [],
+    onAssistantFound: (id) => { currentAssistantMessageId.value = id; },
+    onRestored: (message, batch) => restoreWebAgentTurn(message, batch, optimisticUser),
+    onNotice: showWebAgentNotice,
+});
+
+const toolWaitStartedAt = computed(() => isWebAgentStream.value && isReplying.value && !isRecovering.value
+    ? pendingWebAgentToolSince() : 0,
+);
+const toolWaitSeconds = ref(0);
+watch(toolWaitStartedAt, (startedAt, _, onCleanup) => {
+    if (!startedAt) return;
+    const update = () => { toolWaitSeconds.value = Math.max(0, Math.floor((Date.now() - startedAt) / 1000)); };
+    update();
+    const timer = setInterval(update, 1000);
+    onCleanup(() => clearInterval(timer));
 });
 
 const showGlobalTypingIndicator = computed(() =>
@@ -1169,12 +1103,13 @@ const getmsgList = (data, isScrollType = false, scrollHeight) => {
 // 处理停止生成事件 - 立即清除 loading 状态
 const handleStopGeneration = () => {
     console.log('[Stop Generation] Immediately clearing loading state');
+    const exactAssistant = isWebAgentStream.value;
     stopStream();
     loading.value = false;
     isReplying.value = false;
     if (recoverPollTimer) { clearTimeout(recoverPollTimer); recoverPollTimer = null; }
     isImRecovering.value = false;
-    markInFlightAssistantStopped(currentAssistantMessageId.value);
+    markInFlightAssistantStopped(currentAssistantMessageId.value, exactAssistant);
 };
 
 const handleStopConfirmed = () => {
@@ -1197,13 +1132,21 @@ const findSteerQueueItem = (steerId) =>
     steerQueue.value.find((item) => item.steer_id === steerId);
 
 // Enter queues a follow-up; an explicit inject appears in the transcript immediately.
-const handleSteerMsg = async (value, mentionedItems = [], delivery = 'after', retryId = '') => {
+const sendComposerSteer = async (value, mentionedItems, delivery, options = {}) => {
+    try {
+        await handleSteerMsg(value, mentionedItems, delivery, '', options);
+    } finally {
+        options.onDraftSettled?.();
+    }
+};
+
+const handleSteerMsg = async (value, mentionedItems = [], delivery = 'after', retryId = '', options = {}) => {
     if (composerLocked.value) return
     if (!session_id.value || !value?.trim()) return;
     if (!isReplying.value && !retryId) {
         // 空闲时没有运行中的 turn 可排队：直接走正常发送，而不是把
         // steering（服务端为 handleSteer/指定事务）当隐形 sendMsg 用。
-        await sendMsg(value, '', mentionedItems);
+        await sendMsg(value, '', mentionedItems, [], [], options);
         return;
     }
     const requestSessionId = session_id.value;
@@ -1227,6 +1170,7 @@ const handleSteerMsg = async (value, mentionedItems = [], delivery = 'after', re
     }
     try {
         const res = await steerSession(requestSessionId, value, mentionedItems, delivery, expectedId, clientId);
+        options.onDraftAccepted?.();
         if (session_id.value !== requestSessionId) return;
         const serverId = res?.steer_id || clientId;
         const received = reconcileSteerMessageId(messagesList, clientId, serverId);
@@ -1445,7 +1389,7 @@ const attachSteerFollowUp = async (completedAssistantId) => {
                     query: newAssistant.id,
                     method: 'GET',
                     url: '/api/v1/sessions/continue-stream',
-                });
+                }, isWebAgentHistory(newAssistant) ? webAgentRecovery(sessionId) : undefined);
                 attached = true;
                 return;
             }
@@ -1472,9 +1416,20 @@ const attachSteerFollowUp = async (completedAssistantId) => {
 };
 
 const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = [], attachmentFiles = [], options = {}) => {
+    try {
+        await startComposerMessage(value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
+    } finally {
+        options.onDraftSettled?.();
+    }
+};
+
+const startComposerMessage = async (value, modelId, mentionedItems, imageFiles, attachmentFiles, options) => {
+    const requestSessionId = session_id.value;
+    const requestDraftKey = composerDraftKey.value;
+    const stillCurrent = () => session_id.value === requestSessionId && composerDraftKey.value === requestDraftKey;
     if (!props.embeddedMode && !currentSession.value) {
-        await loadSessionAndHydrate(session_id.value);
-        if (!currentSession.value) return;
+        await loadSessionAndHydrate(requestSessionId);
+        if (!currentSession.value || !stillCurrent()) return;
     }
     if (composerLocked.value) return
     const zloopBusinessId = props.embeddedMode ? undefined : options?.zloopBusinessDomain?.id;
@@ -1504,10 +1459,12 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
                 dataURI = await fileToBase64(file);
             } catch (e) {
                 console.error('[Image] Failed to read images:', e);
+                if (!stillCurrent()) return;
                 loading.value = false;
                 isReplying.value = false;
                 return;
             }
+            if (!stillCurrent()) return;
             userImages.push({ url: dataURI });
             if (props.embeddedMode) {
                 imageAttachments.push({ data: dataURI });
@@ -1515,7 +1472,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
             }
             try {
                 const upload = await uploadTemporaryAttachment(
-                    session_id.value, file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
+                    requestSessionId, file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
                 );
                 imageAttachmentIds.push(upload.data.id);
             } catch (e) {
@@ -1525,28 +1482,28 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         }
     }
 
-    // The create-chat page cannot upload before its session exists. Once it
-    // navigates here, move those local files through the same asynchronous
-    // upload/parse flow before starting the first stream.
+    if (!stillCurrent()) {
+        await Promise.all(imageAttachmentIds.map(id => deleteTemporaryAttachment(requestSessionId, id).catch(() => undefined)));
+        return;
+    }
+    // Draft attachments are uploaded for the current send and parsed asynchronously.
+    attachmentFiles = attachmentFiles.map(attachment => ({ ...attachment }));
     const localAttachments = (attachmentFiles || []).filter(attachment => !attachment.documentId);
     if (!props.embeddedMode && localAttachments.length > 0) {
-        try {
-            // Only upload to obtain a document ID; parsing continues in the
-            // background and is awaited by the backend (shown on the timeline).
-            await Promise.all(localAttachments.map(async (attachment) => {
+        const uploads = await Promise.allSettled(localAttachments.map(async (attachment) => {
                 attachment.status = 'uploading';
                 const upload = await uploadTemporaryAttachment(
-                    session_id.value, attachment.file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
+                    requestSessionId, attachment.file, selectedAgentId, selectedAgentSourceTenantId, 'auto'
                 );
                 attachment.documentId = upload.data.id;
                 attachment.status = upload.data.status;
-            }));
-        } catch (error) {
-            console.error('[Attachment] Temporary document upload failed:', error);
-            await Promise.all(localAttachments
-                .filter(attachment => attachment.documentId)
-                .map(attachment => deleteTemporaryAttachment(session_id.value, attachment.documentId).catch(() => undefined)));
-            MessagePlugin.error(error?.message || t('chat.attachmentParseFailed'));
+        }));
+        const failed = uploads.find(upload => upload.status === 'rejected');
+        if (failed || !stillCurrent()) {
+            const uploadedIds = [...imageAttachmentIds, ...localAttachments.map(item => item.documentId).filter(Boolean)];
+            await Promise.all(uploadedIds.map(id => deleteTemporaryAttachment(requestSessionId, id).catch(() => undefined)));
+            if (!stillCurrent()) return;
+            MessagePlugin.error(failed.reason?.message || t('chat.attachmentParseFailed'));
             loading.value = false;
             isReplying.value = false;
             return;
@@ -1596,6 +1553,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
 
     // 将@提及的知识库和文件信息存入用户消息
     messagesList.push({ content: value, role: 'user', mentioned_items: mentionedItems, images: userImages, attachments: attachmentFiles.map(a => ({ id: a.documentId, file_name: a.name, file_size: a.size, file_type: '.' + a.name.split('.').pop()?.toLowerCase() })), channel: 'web', created_at: new Date().toISOString() });
+    const optimisticUser = messagesList.at(-1);
     userHasScrolledUp.value = false;
     scrollToBottom(true);
 
@@ -1667,7 +1625,8 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         assistant_access: agentEnabled ? (hostScope?.assistantAccess || undefined) : undefined,
         method: 'POST',
         url: endpoint,
-    });
+    }, !props.embeddedMode && agentEnabled && !zloopBusinessId ? webAgentRecovery(session_id.value, optimisticUser) : undefined,
+    options.onDraftAccepted);
 }
 
 // Quietly recover an in-flight IM reply we couldn't attach to (it's generated on
@@ -1717,7 +1676,6 @@ const recoverIncompleteMessage = () => {
     recoverPollTimer = setTimeout(poll, RECOVER_POLL_INTERVAL);
 };
 
-// Watch for stream errors and show message
 // Answering a suspended prompt resumes its run on the server; follow it on
 // the same assistant message. The resumed stream may not exist yet when the
 // answer returns, so attaching retries briefly.
@@ -1727,8 +1685,11 @@ const resumeSuspendedRun = async (pendingId) => {
     const message = findLastMessage((m) => m.role === 'assistant' && (m.agentEventStream || []).some(
         (e) => isPromptCard(e) && e.pending_id === pendingId,
     ));
-    if (!message || !sessionId || isReplying.value) return;
+    if (!message || !sessionId) return;
     const resumeId = persistedAssistantId(message);
+    const recoveringThisRun = isRecovering.value && currentAssistantMessageId.value === resumeId;
+    if (isReplying.value && !recoveringThisRun) return;
+    if (recoveringThisRun) stopStream();
     prepareResumedMessage(message, pendingId);
     isReplying.value = true;
     currentAssistantMessageId.value = resumeId;
@@ -1795,7 +1756,7 @@ watch(error, (newError) => {
     currentAssistantMessageId.value = '';
 });
 
-onChunk((data) => {
+onChunk((data, webAgent) => {
     if (data.response_type === 'session_title') {
         const title = data.content || data.data?.title;
         if (title && data.data?.session_id) {
@@ -1812,7 +1773,7 @@ onChunk((data) => {
         }
         return;
     }
-    processStreamChunk(data);
+    processStreamChunk(data, webAgent);
 });
 
 const handleSessionMutation = (event) => {
@@ -1857,7 +1818,8 @@ onMounted(async () => {
         scrollLock.value = true;
         historyLoading.value = false;
         sendMsg(props.initialQuery, inputFieldRef.value?.getComposerModelId?.() || props.modelId);
-    } else if (!props.embeddedMode && firstQuery.value && (!firstZloopQuery.value || firstZloopQuery.value.sessionId === session_id.value)) {
+    } else if (!props.embeddedMode && firstQuery.value && (!firstZloopQuery.value || firstZloopQuery.value.sessionId === session_id.value)
+        && (!firstDraft.value || firstDraft.value.key === composerDraftKey.value)) {
         scrollLock.value = true;
         historyLoading.value = false;
         if (firstModelId.value) {
@@ -1867,12 +1829,26 @@ onMounted(async () => {
                 rerankModelId: '',
             });
         }
+        const landingDraft = firstDraft.value;
         sendMsg(firstQuery.value, firstModelId.value || '', firstMentionedItems.value || [], firstImageFiles.value || [], firstAttachmentFiles.value || [], {
             questionOrigin: firstQuestionOrigin.value || undefined, zloopBusinessDomain: firstZloopQuery.value?.domain,
+            onDraftAccepted: landingDraft ? () => {
+                if (composerDraftKey.value === landingDraft.key && inputFieldRef.value) {
+                    inputFieldRef.value.acceptDraft(landingDraft.revision);
+                    if (landingDraft.sourceKey !== landingDraft.key) {
+                        void writeChatDraft(landingDraft.sourceKey, undefined, landingDraft.revision).catch(() => undefined);
+                    }
+                } else {
+                    void writeChatDraft(landingDraft.key, undefined, landingDraft.revision).catch(() => undefined);
+                    if (landingDraft.sourceKey !== landingDraft.key) {
+                        void writeChatDraft(landingDraft.sourceKey, undefined, landingDraft.revision).catch(() => undefined);
+                    }
+                }
+            } : undefined,
         });
         usemenuStore.changeFirstQuery('', [], '', [], []);
     } else {
-        if (!props.embeddedMode && firstZloopQuery.value) usemenuStore.changeFirstQuery('');
+        if (!props.embeddedMode && (firstZloopQuery.value || firstDraft.value)) usemenuStore.changeFirstQuery('');
         scrollLock.value = false;
         hasMoreHistory.value = true;
         historyLoadingMore.value = false;

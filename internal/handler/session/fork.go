@@ -22,6 +22,7 @@ type sessionForker interface {
 		tenantID uint64,
 		userID, sourceSessionID, messageID, title string,
 	) (*service.ForkResult, error)
+	InheritHistory(ctx context.Context, tenantID uint64, userID, sourceSessionID, title string) (*service.ForkResult, error)
 }
 
 // ForkSessionRequest is the fork endpoint's body.
@@ -29,14 +30,16 @@ type ForkSessionRequest struct {
 	// MessageID is the message to branch at. A user message copies history
 	// strictly before it (the client prefills that question). An assistant
 	// message copies history through that answer so the branch continues after it.
-	MessageID string `json:"message_id" binding:"required"`
+	MessageID string `json:"message_id"`
+	// InheritHistory selects the latest completed question and answer. It is mutually exclusive with MessageID.
+	InheritHistory bool `json:"inherit_history"`
 	// Title is optional. Empty falls back to the source title plus a suffix.
 	Title string `json:"title"`
 }
 
 // ForkSession godoc
 // @Summary      分叉会话
-// @Description  从指定的用户或助手消息处分叉出一个新会话。用户消息：复制其之前的历史并预填该问题；助手消息：复制含该回答在内的历史，从该轮沙箱状态继续。
+// @Description  指定 message_id 从该消息分叉，或设置 inherit_history 继承截至最近一轮完整问答的对话记录。两种参数互斥。
 // @Tags         会话
 // @Accept       json
 // @Produce      json
@@ -45,7 +48,7 @@ type ForkSessionRequest struct {
 // @Success      200         {object}  map[string]interface{}  "新会话"
 // @Failure      400         {object}  errors.AppError         "请求参数错误 / 分叉点角色不支持"
 // @Failure      404         {object}  errors.AppError         "会话或消息不存在"
-// @Failure      409         {object}  errors.AppError         "源会话正在生成中"
+// @Failure      409         {object}  errors.AppError         "源会话正在生成中 / 没有完整问答"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/fork [post]
@@ -63,11 +66,12 @@ func (h *Handler) ForkSession(c *gin.Context) {
 
 	var req ForkSessionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		_ = c.Error(errors.NewBadRequestError("message_id is required"))
+		_ = c.Error(errors.NewBadRequestError("invalid fork request"))
 		return
 	}
-	if strings.TrimSpace(req.MessageID) == "" {
-		_ = c.Error(errors.NewBadRequestError("message_id is required"))
+	messageID := strings.TrimSpace(req.MessageID)
+	if (messageID != "") == req.InheritHistory {
+		_ = c.Error(errors.NewBadRequestError("choose either message_id or inherit_history"))
 		return
 	}
 
@@ -79,11 +83,23 @@ func (h *Handler) ForkSession(c *gin.Context) {
 	tenantID, _ := types.TenantIDFromContext(ctx)
 	userID := types.SessionOwnerIDFromContext(ctx)
 
-	result, err := h.forkService.Fork(
-		ctx, tenantID, userID, sessionID,
-		strings.TrimSpace(req.MessageID), strings.TrimSpace(req.Title),
-	)
+	title := strings.TrimSpace(req.Title)
+	var result *service.ForkResult
+	var err error
+	if req.InheritHistory {
+		result, err = h.forkService.InheritHistory(ctx, tenantID, userID, sessionID, title)
+	} else {
+		result, err = h.forkService.Fork(ctx, tenantID, userID, sessionID, messageID, title)
+	}
 	if err != nil {
+		if stderrors.Is(err, service.ErrForkNoCompletedTurn) {
+			c.JSON(http.StatusConflict, gin.H{
+				"success": false,
+				"error":   "source session has no completed question and answer",
+				"code":    "FORK_NO_COMPLETED_TURN",
+			})
+			return
+		}
 		// A busy source is a retryable, user-actionable state, not a fault:
 		// snapshotting would pause the sandbox and interrupt the running turn.
 		if stderrors.Is(err, service.ErrForkSourceBusy) {

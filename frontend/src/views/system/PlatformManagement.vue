@@ -43,7 +43,9 @@
         </template>
         <template #owner="{ row }">{{ row.user_id || '未知归属' }}<div class="muted">{{ row.kind || '普通／渠道会话' }}{{ row.parent_session_id ? ' · 子会话' : '' }}</div></template>
         <template #role="{ row }">{{ roleNames[row.role] || row.role }}</template>
-        <template #updated="{ row }">{{ row.updated_at ? new Date(row.updated_at).toLocaleString() : '—' }}</template>
+        <template #updated="{ row }">
+          {{ tab === 'sessions' ? formatSessionTime(row.updated_at) : (row.updated_at ? new Date(row.updated_at).toLocaleString() : '—') }}
+        </template>
         <template #operation="{ row }">
           <t-button v-if="tab === 'knowledge-bases'" variant="text" theme="primary" :loading="switching === row.platformRowKey" :disabled="!!switching" @click="switchToKnowledgeBase(row)">切换</t-button>
           <t-button v-else variant="text" theme="primary" @click="openResource(row)">{{ tab === 'sessions' ? '只读查看' : '管理' }}</t-button>
@@ -61,10 +63,10 @@
       <TenantMembers v-if="membersVisible" :platform-tenant-id="target" />
     </t-drawer>
     <t-drawer v-model:visible="sessionVisible" :header="`只读会话 · ${selectedSession?.title || '未命名'} · ${tenantName(selectedSession?.tenant_id)}`" size="75%" :footer="false" destroy-on-close>
-      <t-alert theme="info" message="仅查看已有记录。此页面不会发送消息或执行任务；附件与产物仍按关联权限访问。" />
+      <t-alert theme="info" message="仅查看已有记录。此页面不会发送消息或执行任务；附件与产物仍按关联权限访问。消息时间为北京时间。" />
       <t-loading :loading="messageLoading">
         <article v-for="message in messages" :key="message.id" class="history-message">
-          <div class="message-heading">{{ message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : message.role }}<span>{{ new Date(message.created_at).toLocaleString() }}</span></div>
+          <div class="message-heading">{{ message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : message.role }}<span>{{ formatSessionTime(message.created_at) }}</span></div>
           <ReadonlyMessageContent :content="message.content" :role="message.role" :tenant-id="String(selectedSession.tenant_id)" :knowledge-references="message.knowledge_references" />
           <details v-if="message.agent_steps?.length"><summary>工具与执行步骤（历史记录）</summary><div v-for="(step, index) in message.agent_steps" :key="index" class="history-step"><strong>{{ step.tool_name || step.type || '步骤' }}</strong><pre>{{ JSON.stringify(step, null, 2) }}</pre></div></details>
           <details v-if="message.knowledge_references?.length"><summary>引用来源</summary><p v-for="(ref, index) in message.knowledge_references" :key="index">{{ ref.title || ref.knowledge_title || ref.knowledge_id || '引用' }}<t-button v-if="ref.knowledge_id" variant="text" @click="previewReference(ref)">查看原文</t-button></p></details>
@@ -72,8 +74,7 @@
           <t-button v-if="message.role === 'assistant'" variant="text" @click="loadArtifacts(message)">查看产物</t-button>
           <p v-for="artifact in message.platformArtifacts || []" :key="artifact.index">{{ artifact.file_name }}<t-button variant="text" @click="downloadFile(`${sessionBase()}/messages/${encodeURIComponent(message.id)}/artifacts/${artifact.index}/download`, artifact.file_name)">下载</t-button></p>
         </article>
-        <t-button v-if="hasMoreMessages" theme="default" variant="outline" :loading="messageLoading" @click="loadMessages">加载更早消息</t-button>
-        <t-empty v-if="!messageLoading && !messages.length" description="暂无历史消息" />
+        <t-empty v-if="!messageLoading && !messages.length" :description="messageLoadFailed ? '读取历史消息失败，请重新打开会话' : '暂无历史消息'" />
       </t-loading>
     </t-drawer>
   </div>
@@ -109,8 +110,25 @@ const tab = ref('knowledge-bases'), tenant = ref(''), user = ref(''), search = r
 const tenants = ref<any[]>([]), rows = ref<any[]>([]), page = ref(1), total = ref(0)
 const loading = ref(false), tenantLoading = ref(false), error = ref('')
 const target = ref(''), editing = ref<any>(null), kbEditor = ref(false), agentEditor = ref(false), membersVisible = ref(false)
-const sessionVisible = ref(false), selectedSession = ref<any>(null), messages = ref<any[]>([]), messageLoading = ref(false), hasMoreMessages = ref(false)
+const sessionVisible = ref(false), selectedSession = ref<any>(null), messages = ref<any[]>([]), messageLoading = ref(false), messageLoadFailed = ref(false)
 const roleNames: Record<string, string> = { owner: '所有者', admin: '管理员', contributor: '编辑', viewer: '访客' }
+const sessionTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+})
+
+function formatSessionTime(value?: string | null): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) ? sessionTimeFormatter.format(date) : '—'
+}
+
 const tenantOptions = computed(() => tenants.value.map(t => ({ label: `${t.name}（${t.id}）`, value: String(t.id) })))
 const tenantName = (id: unknown) => tenants.value.find(t => String(t.id) === String(id))?.name || `空间 ${id ?? ''}`
 const columns = computed(() => [
@@ -118,7 +136,9 @@ const columns = computed(() => [
   { colKey: 'name', title: tab.value === 'sessions' ? '会话标题' : '名称', ellipsis: true },
   ...(tab.value === 'knowledge-bases' ? [{ colKey: 'ownership', title: '归属信息', width: 300 }] : []),
   ...(tab.value === 'sessions' ? [{ colKey: 'owner', title: '所属用户／类型', width: 220 }] : []),
-  ...(tab.value === 'members' ? [{ colKey: 'role', title: '角色', width: 100 }] : [{ colKey: 'updated', title: '更新时间', width: 180 }]),
+  ...(tab.value === 'members' ? [{ colKey: 'role', title: '角色', width: 100 }] : [
+    { colKey: 'updated', title: tab.value === 'sessions' ? '更新时间（北京时间）' : '更新时间', width: 180 },
+  ]),
   { colKey: 'operation', title: '操作', width: tab.value === 'knowledge-bases' ? 200 : 150 },
 ])
 type OwnershipUser = { id?: string; username?: string; display_name?: string }
@@ -172,8 +192,11 @@ async function createResource() {
 }
 async function openResource(row: any) {
   if (tab.value === 'sessions') {
-    selectedSession.value = row; messages.value = []; hasMoreMessages.value = true; sessionVisible.value = true
-    ++messageRequest; await loadMessages(); return
+    selectedSession.value = row
+    messages.value = []
+    sessionVisible.value = true
+    await loadMessages()
+    return
   }
   await setTarget(row.tenant_id)
   if (tab.value === 'knowledge-bases') { editing.value = row; kbEditor.value = true }
@@ -212,18 +235,17 @@ async function removeResource(row: any) {
   catch { MessagePlugin.error('删除失败，请检查引用和资源状态') }
 }
 async function loadMessages() {
-  const session = selectedSession.value; if (!session) return
-  const request = ++messageRequest; messageLoading.value = true
+  const request = ++messageRequest
+  messageLoading.value = true
+  messageLoadFailed.value = false
   try {
-    const query = new URLSearchParams({ limit: '20' })
-    if (messages.value.length) query.set('before_time', messages.value[0].created_at)
-    const result = await get(`${base}/tenants/${session.tenant_id}/sessions/${encodeURIComponent(session.id)}/messages?${query}`)
-    if (request !== messageRequest) return
-    const incoming = result.data || []
-    messages.value = [...incoming, ...messages.value].filter((m, i, list) => list.findIndex(v => v.id === m.id) === i).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-    hasMoreMessages.value = incoming.length >= 20
-  } catch { if (request === messageRequest) MessagePlugin.error('读取历史消息失败') }
-  finally { if (request === messageRequest) messageLoading.value = false }
+    const result = await get(`${sessionBase()}/messages`)
+    if (request === messageRequest) messages.value = result.data || []
+  } catch {
+    if (request === messageRequest) messageLoadFailed.value = true
+  } finally {
+    if (request === messageRequest) messageLoading.value = false
+  }
 }
 async function downloadFile(url: string, name: string) {
   try {

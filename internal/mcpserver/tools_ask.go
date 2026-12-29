@@ -10,8 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/chatimage"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
+	modelapi "github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -85,17 +87,18 @@ func startAskProgress(ctx context.Context, interval time.Duration, report func(f
 
 func askTool() mcp.Tool {
 	return mcp.NewTool(types.MCPEndpointToolAsk,
-		mcp.WithDescription("Ask the workspace a question and get a synthesized answer with citations. "+
+		mcp.WithDescription("Ask the workspace a question and get an answer with citations and image content when available. "+
 			"WeKnora retrieves from the knowledge bases in scope and runs the agent configured on this "+
 			"endpoint. Pass the returned session_id on follow-up questions to keep the conversation going. "+
 			"This can take up to a few minutes for agentic runs; prefer search_knowledge when you only need "+
 			"raw passages."),
-		mcp.WithString("question", mcp.Required(), mcp.Description("The question to answer")),
+		mcp.WithString("question", mcp.Description("The question to answer; required when images are not provided")),
 		mcp.WithString("session_id",
 			mcp.Description("Session id returned by a previous ask call, to continue that conversation")),
 		mcp.WithArray("knowledge_base_ids", mcp.WithStringItems(),
 			mcp.Description("Optional knowledge base ids or names to retrieve from; defaults to the "+
 				"endpoint scope or the agent's own configuration")),
+		askImageSchema(),
 		// Not read-only: it creates a session and messages, and the configured
 		// agent may run its own tools. Clients must not auto-approve it.
 		mcp.WithReadOnlyHintAnnotation(false),
@@ -103,12 +106,14 @@ func askTool() mcp.Tool {
 }
 
 type askReference struct {
-	KnowledgeID    string     `json:"knowledge_id"`
-	KnowledgeTitle string     `json:"knowledge_title,omitempty"`
-	ChunkID        string     `json:"chunk_id"`
-	Score          float64    `json:"score,omitempty"`
-	Excerpt        string     `json:"excerpt"`
-	Images         []askImage `json:"images,omitempty"`
+	KnowledgeID     string     `json:"knowledge_id"`
+	KnowledgeBaseID string     `json:"knowledge_base_id,omitempty"`
+	KnowledgeTitle  string     `json:"knowledge_title,omitempty"`
+	ChunkID         string     `json:"chunk_id"`
+	Score           float64    `json:"score,omitempty"`
+	Excerpt         string     `json:"excerpt"`
+	Content         string     `json:"content"`
+	Images          []askImage `json:"images,omitempty"`
 }
 
 // Keep image references separate from the truncated excerpt. OriginalURL is
@@ -124,11 +129,22 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if err != nil {
 		return mcp.NewToolResultError("unauthorized"), nil
 	}
-	question, err := req.RequireString("question")
-	if err != nil || strings.TrimSpace(question) == "" {
-		return mcp.NewToolResultError("question is required"), nil
+	question, ok := req.GetArguments()["question"].(string)
+	if _, supplied := req.GetArguments()["question"]; supplied && !ok {
+		return mcp.NewToolResultError("question must be a string"), nil
 	}
 	question = strings.TrimSpace(question)
+	uploads, err := parseAskImages(req)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if question == "" && len(uploads) == 0 {
+		return mcp.NewToolResultError("question is required when no images are provided"), nil
+	}
+	query := question
+	if query == "" {
+		query = types.UploadOnlyQuestion(types.LanguageFromContextOrDefault(ctx))
+	}
 
 	selectors, err := optionalKnowledgeBaseSelectors(req)
 	if err != nil {
@@ -138,11 +154,14 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
+	if len(uploads) > 0 && !agent.Config.ImageUploadEnabled {
+		return mcp.NewToolResultError("images_unsupported: image upload is not enabled for the endpoint's agent"), nil
+	}
 	kbIDs, err := s.resolveAskKnowledgeBases(ctx, ep, agent, selectors)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	session, err := s.resolveAskSession(ctx, ep, req.GetString("session_id", ""), question)
+	session, err := s.resolveAskSession(ctx, ep, req.GetString("session_id", ""), query)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -162,10 +181,11 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 			}
 		}
 	}
-	answer, refs, err := s.runQA(ctx, session, agent, question, kbIDs, reportProgress)
+	message, err := s.runQA(ctx, session, agent, question, query, kbIDs, uploads, reportProgress)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to answer", err), nil
 	}
+	answer, refs := message.Content, summarizeReferences(message.KnowledgeReferences)
 	structured := map[string]any{
 		"answer":     answer,
 		"session_id": session.ID,
@@ -194,7 +214,9 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	} else {
 		text = fmt.Sprintf("%s\n\nsession_id: %s", answer, session.ID)
 	}
-	return mcp.NewToolResultStructured(structured, text), nil
+	result := mcp.NewToolResultStructured(structured, text)
+	s.appendAskReplyImages(ctx, ep, kbIDs, message, refs, result, structured)
+	return result, nil
 }
 
 // resolveAskAgent picks the agent configured on the endpoint. Callers cannot
@@ -288,27 +310,34 @@ func (s *Server) resolveAskSession(
 	return created, nil
 }
 
-// runQA executes one turn synchronously and returns the final answer and
-// the references it cited. It mirrors the IM channel's non-streaming path.
+// runQA executes one turn and returns the completed assistant message.
 func (s *Server) runQA(
-	ctx context.Context, session *types.Session, agent *types.CustomAgent, question string, kbIDs []string,
-	reportProgress func(float64),
-) (string, []askReference, error) {
+	ctx context.Context, session *types.Session, agent *types.CustomAgent, question, query string,
+	kbIDs []string, uploads []askImageUpload, reportProgress func(float64),
+) (*types.Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, askTimeoutFromEnv())
 	defer cancel()
+	if len(uploads) > 0 {
+		ctx = modelapi.WithRequiredImageInput(ctx)
+	}
 
+	images, imageDataURIs, err := s.saveAskImages(ctx, session, agent, uploads)
+	if err != nil {
+		return nil, err
+	}
 	requestID := uuid.New().String()
 	userMsg, err := s.messageService.CreateMessage(ctx, &types.Message{
 		SessionID:   session.ID,
 		Role:        "user",
 		Content:     question,
+		Images:      images,
 		RequestID:   requestID,
 		CreatedAt:   time.Now(),
 		IsCompleted: true,
 		Channel:     askChannel,
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to create user message: %w", err)
+		return nil, fmt.Errorf("failed to create user message: %w", err)
 	}
 	assistantMsg, err := s.messageService.CreateMessage(ctx, &types.Message{
 		SessionID:   session.ID,
@@ -319,21 +348,27 @@ func (s *Server) runQA(
 		Channel:     askChannel,
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to create assistant message: %w", err)
+		return nil, fmt.Errorf("failed to create assistant message: %w", err)
 	}
+	messageID := assistantMsg.ID
+	persisted := make(chan struct{})
+	defer close(persisted)
 	stopProgress := startAskProgress(ctx, askProgressInterval, reportProgress)
 	defer stopProgress()
 
 	var (
-		mu       sync.Mutex
-		answer   strings.Builder
-		final    string
-		refs     []*types.SearchResult
-		qaErr    error
-		done     = make(chan struct{})
-		complete = make(chan struct{})
-		doneOnce sync.Once
-		compOnce sync.Once
+		mu              sync.Mutex
+		answer          strings.Builder
+		final           string
+		refs            []*types.SearchResult
+		qaErr           error
+		fallback        bool
+		agentIncomplete bool
+		artifacts       types.MessageArtifacts
+		done            = make(chan struct{})
+		complete        = make(chan struct{})
+		doneOnce        sync.Once
+		compOnce        sync.Once
 	)
 	closeDone := func() { doneOnce.Do(func() { close(done) }) }
 	closeComplete := func() { compOnce.Do(func() { close(complete) }) }
@@ -346,6 +381,7 @@ func (s *Server) runQA(
 		}
 		mu.Lock()
 		answer.WriteString(data.Content)
+		fallback = fallback || data.IsFallback
 		mu.Unlock()
 		if data.Done {
 			closeDone()
@@ -367,10 +403,23 @@ func (s *Server) runQA(
 		if !ok {
 			return nil
 		}
+		incomplete := data.RunState == types.MessageRunStateAnswerFailed ||
+			data.RunState == types.MessageRunStateStopped || data.Suspended != nil
 		mu.Lock()
-		if data.FinalAnswer != "" {
-			final = data.FinalAnswer
+		completed := &types.Message{Content: data.FinalAnswer}
+		if completed.Content == "" {
+			completed.Content = answer.String()
 		}
+		mu.Unlock()
+		if !incomplete {
+			delegated, _ := data.Artifacts.(types.MessageArtifacts)
+			s.artifactCollector.CompleteMessageArtifacts(ctx, session.ID, messageID, session.TenantID,
+				completed, delegated, false, nil)
+		}
+		mu.Lock()
+		final = completed.Content
+		artifacts = completed.Artifacts
+		agentIncomplete = incomplete
 		if len(data.KnowledgeRefs) > 0 {
 			var completeRefs []*types.SearchResult
 			collectReferences(&completeRefs, data.KnowledgeRefs)
@@ -380,6 +429,15 @@ func (s *Server) runQA(
 		}
 		mu.Unlock()
 		closeComplete()
+		closeDone()
+		// AgentQA holds the sandbox lease while emitting completion. Keep it
+		// through persistence so a follow-up can see the files we just collected.
+		if len(completed.Artifacts) > 0 {
+			select {
+			case <-persisted:
+			case <-ctx.Done():
+			}
+		}
 		return nil
 	})
 	bus.On(event.EventError, func(_ context.Context, evt event.Event) error {
@@ -402,12 +460,14 @@ func (s *Server) runQA(
 			defer closeComplete()
 		}
 		req := &types.QARequest{
-			Session:            session,
-			Query:              question,
-			AssistantMessageID: assistantMsg.ID,
-			UserMessageID:      userMsg.ID,
-			CustomAgent:        agent,
-			KnowledgeBaseIDs:   kbIDs,
+			Session:                   session,
+			Query:                     query,
+			AssistantMessageID:        assistantMsg.ID,
+			UserMessageID:             userMsg.ID,
+			CustomAgent:               agent,
+			KnowledgeBaseIDs:          kbIDs,
+			ImageURLs:                 imageDataURIs,
+			RequireImageUnderstanding: len(imageDataURIs) > 0,
 			// Web search is never enabled from the MCP surface: the builtin
 			// quick-answer agent turns it on by default, which would make an
 			// otherwise read-only endpoint reach the public internet.
@@ -448,38 +508,53 @@ func (s *Server) runQA(
 		if updateErr := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); updateErr != nil {
 			logger.Warnf(ctx, "[mcpserver] failed to finalize interrupted message: %v", updateErr)
 		}
-		return "", nil, fmt.Errorf("answer timed out: %w", ctx.Err())
+		return nil, fmt.Errorf("answer timed out: %w", ctx.Err())
 	}
 
 	mu.Lock()
 	text := answer.String()
-	if strings.TrimSpace(text) == "" && final != "" {
+	if final != "" {
 		text = final
 	}
 	collected := append([]*types.SearchResult(nil), refs...)
 	runErr := qaErr
+	isFallback := fallback
+	incomplete := agentIncomplete
+	completedArtifacts := artifacts
 	mu.Unlock()
 
-	if strings.TrimSpace(text) == "" && runErr != nil {
+	if len(uploads) > 0 {
+		if modelapi.IsMultimodalNotSupportedError(runErr) {
+			runErr = chatimage.ErrUnderstanding
+		} else if runErr == nil && (incomplete || strings.TrimSpace(text) == "" || ctx.Err() != nil) {
+			runErr = fmt.Errorf("image_answer_failed: the request did not produce a complete answer")
+		}
+	}
+	if runErr != nil && (strings.TrimSpace(text) == "" || len(uploads) > 0) {
 		assistantMsg.Content = "The answer failed: " + runErr.Error()
 		assistantMsg.IsCompleted = true
 		if updateErr := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); updateErr != nil {
 			logger.Warnf(ctx, "[mcpserver] failed to finalize failed message: %v", updateErr)
 		}
-		return "", nil, runErr
+		return nil, runErr
 	}
 	if strings.TrimSpace(text) == "" {
 		text = "No answer could be produced for this question."
 	}
+	var evidence []*types.SearchResult
+	if !isFallback && !incomplete && runErr == nil {
+		evidence = s.resolveAskEvidence(ctx, text, kbIDs, collected)
+	}
 	assistantMsg.Content = text
 	assistantMsg.IsCompleted = true
-	if len(collected) > 0 {
-		assistantMsg.KnowledgeReferences = types.References(collected)
+	assistantMsg.Artifacts = completedArtifacts
+	if len(evidence) > 0 {
+		assistantMsg.KnowledgeReferences = types.References(evidence)
 	}
 	if err := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); err != nil {
 		logger.Warnf(ctx, "[mcpserver] failed to persist assistant message: %v", err)
 	}
-	return text, summarizeReferences(collected), nil
+	return assistantMsg, nil
 }
 
 func collectReferences(dst *[]*types.SearchResult, raw interface{}) {
@@ -514,12 +589,14 @@ func summarizeReferences(refs []*types.SearchResult) []askReference {
 		}
 		seen[key] = len(out)
 		out = append(out, askReference{
-			KnowledgeID:    r.KnowledgeID,
-			KnowledgeTitle: r.KnowledgeTitle,
-			ChunkID:        r.ID,
-			Score:          r.Score,
-			Excerpt:        truncateExcerpt(strings.TrimSpace(r.Content)),
-			Images:         summarizeReferenceImages(r.ImageInfo, nil),
+			KnowledgeID:     r.KnowledgeID,
+			KnowledgeBaseID: r.KnowledgeBaseID,
+			KnowledgeTitle:  r.KnowledgeTitle,
+			ChunkID:         r.ID,
+			Score:           r.Score,
+			Excerpt:         truncateExcerpt(strings.TrimSpace(r.Content)),
+			Content:         r.Content,
+			Images:          summarizeReferenceImages(r.ImageInfo, nil),
 		})
 	}
 	return out

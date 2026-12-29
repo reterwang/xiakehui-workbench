@@ -1213,6 +1213,9 @@
               <router-link v-if="zloopAvailability === 'unbound'" to="/platform/toolbox/zloop">
                 {{ $t('zloopConnection.connect') }}
               </router-link>
+              <router-link v-if="['unbound', 'incomplete', 'app_limited'].includes(feishuAvailability)" to="/platform/toolbox/feishu">
+                {{ $t('feishuConnection.authorizeAll') }}
+              </router-link>
             </div>
           </div>
 
@@ -1875,6 +1878,7 @@
 import { useAssistantDataChange } from '@/utils/assistantDataChange';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { getZloopStatus } from '@/api/zloop';
+import { getFeishuConnection } from '@/api/feishu';
 import { useRouter } from 'vue-router';
 import AgentCreateContextualGuide from '@/components/AgentCreateContextualGuide.vue';
 import {
@@ -2524,6 +2528,7 @@ const storedToolNames = ref<string[]>([]);
 // 列表未被修改则保存时原样发送 null。
 const keepAllowedToolsUnset = ref(false);
 const zloopAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'ready'>('checking');
+const feishuAvailability = ref<'checking' | 'unavailable' | 'unbound' | 'incomplete' | 'app_limited' | 'ready'>('checking');
 const toolTexts = computed<Record<string, ToolText>>(() => ({
   thinking: { label: t('agentEditor.tools.thinking'), description: t('agentEditor.tools.thinkingDesc') },
   todo_write: { label: t('agentEditor.tools.todoWrite'), description: t('agentEditor.tools.todoWriteDesc') },
@@ -2546,8 +2551,11 @@ const toolTexts = computed<Record<string, ToolText>>(() => ({
   data_analysis: { label: t('agentEditor.tools.dataAnalysis'), description: t('agentEditor.tools.dataAnalysisDesc') },
   data_schema: { label: t('agentEditor.tools.dataSchema'), description: t('agentEditor.tools.dataSchemaDesc') },
   zloop: { label: 'Zloop', description: t('zloopConnection.agentTool') },
+  feishu_cli: { label: t('feishuConnection.label'), description: t('feishuConnection.agentTool') },
   create_personal_skill: { label: t('personalSkillCreate.label'), description: t('personalSkillCreate.description') },
 }));
+
+const platformDefaultToolNames = ['zloop', 'feishu_cli'];
 
 // 工具分组元信息
 const toolGroups = computed(() => [
@@ -2558,6 +2566,7 @@ const toolGroups = computed(() => [
   { key: 'wiki_issue', label: t('agentEditor.tools.groupWikiIssue') },
   { key: 'data', label: t('agentEditor.tools.groupData') },
   { key: 'zloop', label: 'Zloop' },
+  { key: 'feishu_cli', label: t('feishuConnection.group') },
   { key: 'skill_create', label: t('personalSkillCreate.group') },
 ]);
 
@@ -2664,6 +2673,10 @@ const availableTools = computed(() => {
     (name) => toolTexts.value[name],
   );
   return options.map(tool => {
+    if (tool.value === 'feishu_cli' && feishuAvailability.value !== 'ready') {
+      const reasons = { checking: 'feishuConnection.checking', unavailable: 'feishuConnection.offline', unbound: 'feishuConnection.unbound', incomplete: 'feishuConnection.partialConnected', app_limited: 'feishuConnection.appLimited' } as const;
+      return { ...tool, unmet: true, disabled: false, disabledReason: t(reasons[feishuAvailability.value]) };
+    }
     if (tool.value === 'zloop' && zloopAvailability.value !== 'ready') {
       const reasons = {
         checking: 'zloopConnection.checking',
@@ -3502,8 +3515,8 @@ const applyAgentTypePreset = (preset: AgentTypePreset | null) => {
   if (typeof c.temperature === 'number') target.temperature = c.temperature;
   if (typeof c.max_iterations === 'number') target.max_iterations = c.max_iterations;
   if (Array.isArray(c.allowed_tools)) target.allowed_tools = normalizeLegacyToolNames(c.allowed_tools);
-  if (props.mode === 'create' && authStore.isSystemAdmin && !target.allowed_tools.includes('zloop')) {
-    target.allowed_tools.push('zloop');
+  if (props.mode === 'create' && authStore.isSystemAdmin) {
+    target.allowed_tools = [...new Set([...target.allowed_tools, ...platformDefaultToolNames])];
   }
   if (typeof c.retain_retrieval_history === 'boolean') target.retain_retrieval_history = c.retain_retrieval_history;
   if (typeof c.faq_priority_enabled === 'boolean') target.faq_priority_enabled = c.faq_priority_enabled;
@@ -3627,6 +3640,22 @@ const needsRerankModel = computed(() => {
 });
 
 let editorInitializationGeneration = 0;
+
+watch([() => props.visible, currentSection, () => authStore.user?.id, () => authStore.effectiveTenantId], async ([visible, section], _, onCleanup) => {
+  if (!visible || section !== 'tools') return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  feishuAvailability.value = 'checking';
+  try {
+    const status = await getFeishuConnection(controller.signal);
+    if (controller.signal.aborted) return;
+    feishuAvailability.value = !status.enabled || !status.cli_ready ? 'unavailable'
+      : !status.authorized ? 'unbound' : status.application_missing_scopes?.length ? 'app_limited'
+      : status.authorization_complete ? 'ready' : 'incomplete';
+  } catch {
+    if (!controller.signal.aborted) feishuAvailability.value = 'unavailable';
+  }
+}, { immediate: true });
 
 watch([() => props.visible, currentSection], async ([visible, section], _, onCleanup) => {
   if (!visible || section !== 'tools') return;
@@ -3803,8 +3832,10 @@ watch(() => props.visible, async (val) => {
       if (newFormData.config.agent_mode === 'smart-reasoning') {
         const defaultTypeId = newFormData.config.agent_type as AgentType;
         const preset = agentTypePresets.value.find(p => p.id === defaultTypeId) || null;
-        if (defaultTypeId && defaultTypeId !== 'custom') {
+        if (preset && defaultTypeId !== 'custom') {
           applyAgentTypePreset(preset);
+        } else if (authStore.isSystemAdmin) {
+          formData.value.config.allowed_tools.push(...platformDefaultToolNames);
         }
         // 给新建表单补上"我的 XXX"默认名 + 预设描述，让用户可直接保存；
         // 用户输入过的值不会被覆盖（此处是新建场景，字段必定为空）。
@@ -4024,7 +4055,7 @@ watch(agentMode, (val, _oldVal) => {
     if (!isInitializing.value) keepAllowedToolsUnset.value = false;
     if (!isInitializing.value && formData.value.config.allowed_tools.length === 0) {
       const tools: string[] = ['ask_user'];
-      if (props.mode === 'create' && authStore.isSystemAdmin) tools.push('zloop');
+      if (props.mode === 'create' && authStore.isSystemAdmin) tools.push(...platformDefaultToolNames);
       if (hasRagKnowledgeBase.value) {
         tools.push(...knowledgeBaseTools);
       }

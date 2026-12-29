@@ -5,6 +5,18 @@
       <ChildAgentStream :key="selectedChild.id + ':' + selectedChild.runId" :task="selectedChild" />
     </t-drawer>
 
+    <div v-if="feishuNotices.length" class="feishu-permission-notices" aria-live="polite">
+      <div v-for="notice in feishuNotices" :key="notice.key" class="feishu-permission-notice">
+        <div>
+          <strong>{{ t(`feishuConnection.notice.${notice.kind}`) }}<template v-if="notice.scope"> · {{ feishuScopeLabel(notice.scope, t) }}</template></strong>
+          <div>{{ t(`feishuConnection.notice.${notice.kind}Hint`) }}</div>
+        </div>
+        <RouterLink v-if="notice.href" :to="notice.href" target="_blank" rel="noopener noreferrer">
+          {{ t('feishuConnection.requestAuthorize') }}
+        </RouterLink>
+      </div>
+    </div>
+
     <!-- Collapsed intermediate steps (tree root) -->
     <div v-if="shouldShowCollapsedSteps" class="tree-container">
       <div class="tool-event">
@@ -289,7 +301,7 @@
             </div>
           </div>
         </template>
-        <div v-if="isConversationDone" class="tree-child tree-child-last agent-step-done">
+        <div v-if="isConversationDone && !session.webTurnNotice" class="tree-child tree-child-last agent-step-done">
           <div class="tree-branch"></div>
           <div class="tree-child-content">
             <div class="action-card">
@@ -496,11 +508,6 @@
               </div>
               <div v-if="answerFullyRendered && event.done && event.content && event.content.trim()"
                 class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
-                <t-tooltip v-if="canFork" :content="forkTooltip">
-                  <t-button size="small" variant="outline" shape="round" @click.stop="emitFork">
-                    <ChatActionIcon name="git-branch" />
-                  </t-button>
-                </t-tooltip>
                 <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer(event)"
                   :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
                   <ChatActionIcon name="copy" />
@@ -742,6 +749,7 @@
 
 <script setup lang="ts">
 import { readDocumentReferences } from '@/utils/readDocumentReferences';
+import { feishuPermissionNotices, feishuScopeLabel } from '@/utils/feishuPermissions';
 import { isAssistantTurnComplete } from '@/utils/steerStreamFork';
 import { isAwaitingInput } from '@/composables/useChatStreamHandler';
 import { inject, ref, computed, watch, onMounted, onBeforeUnmount, onUpdated, nextTick } from 'vue';
@@ -1190,7 +1198,6 @@ const props = defineProps<{
   embedVisitorId?: string;
   ragMode?: boolean;
   followUpLoading?: boolean;
-  canFork?: boolean;
   // The main chat draws the approval above the composer. Embed and skill
   // install have no composer slot, so they render the MCP card inline.
   deferToolApprovals?: boolean;
@@ -1198,15 +1205,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'render-complete-change', ready: boolean): void;
-  (event: 'fork', messageId: string): void;
 }>();
-
-const canFork = computed(() => props.canFork === true && !props.embeddedMode)
-const forkTooltip = '从这条回答继续分叉'
-const emitFork = () => {
-  const messageId = persistedAssistantId(props.session) || String(props.session?.id || '')
-  if (messageId) emit('fork', messageId)
-}
 
 const embedAuthProps = computed(() => ({
   embeddedMode: props.embeddedMode,
@@ -1667,6 +1666,7 @@ configureMarkedForChatMarkdown();
 
 // Event stream
 const eventStream = computed(() => props.session?.agentEventStream || []);
+const feishuNotices = computed(() => props.embedToken || props.embeddedMode ? [] : feishuPermissionNotices(eventStream.value));
 const childAgentTabs = inject(childAgentTabsKey, null);
 const lookupChildTask = inject(childAgentTaskLookupKey, null);
 const openChildTask = (task: ReturnType<typeof collaborationTasks>[number]) => {
@@ -3494,6 +3494,21 @@ const handleAddToKnowledge = (answerEvent: any) => {
 @import '../../../components/css/chat-message-shared.less';
 @import '../../../components/css/chat-citations.less';
 @import '../../../components/css/chat-timeline-loading.less';
+
+.feishu-permission-notices { display: grid; gap: 8px; margin-bottom: 12px; }
+.feishu-permission-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  color: var(--td-text-color-secondary);
+  strong { color: var(--td-text-color-primary); overflow-wrap: anywhere; }
+  a { color: var(--td-brand-color); font-weight: 600; }
+}
 
 .agent-stream-display {
   display: flex;

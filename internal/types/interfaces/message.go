@@ -15,7 +15,7 @@ type MessageService interface {
 	// GetMessage gets a message
 	GetMessage(ctx context.Context, sessionID string, id string) (*types.Message, error)
 
-	// GetMessagesBySession gets all messages of a session
+	// GetMessagesBySession gets messages in chronological order. A page size of -1 gets all messages.
 	GetMessagesBySession(ctx context.Context, sessionID string, page int, pageSize int) ([]*types.Message, error)
 
 	// GetRecentMessagesBySession gets recent messages of a session
@@ -84,7 +84,7 @@ type MessageRepository interface {
 	CreateMessage(ctx context.Context, message *types.Message) (*types.Message, error)
 	// GetMessage gets a message
 	GetMessage(ctx context.Context, sessionID string, id string) (*types.Message, error)
-	// GetMessagesBySession gets all messages of a session
+	// GetMessagesBySession gets messages in chronological order. A page size of -1 gets all messages.
 	GetMessagesBySession(ctx context.Context, sessionID string, page int, pageSize int) ([]*types.Message, error)
 	// GetRecentMessagesBySession gets recent messages of a session
 	GetRecentMessagesBySession(ctx context.Context, sessionID string, limit int) ([]*types.Message, error)

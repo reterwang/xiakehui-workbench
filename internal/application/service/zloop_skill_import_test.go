@@ -11,6 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBoundedZloopSkillArchive(t *testing.T) {
+	const maxFiles = 1024
+	const maxBytes = 32 << 20
+	require.True(t, boundedZloopSkillArchive(zipBundleWithNFiles(t, maxFiles-1)))
+	require.False(t, boundedZloopSkillArchive(zipBundleWithNFiles(t, maxFiles)))
+
+	// The archive size check includes the manifest as well as the declared asset size.
+	const assetSize = maxBytes - uint64(len(validSkillMD))
+	require.True(t, boundedZloopSkillArchive(zipBundleWithDeclaredSize(t, "assets/logo.bin", assetSize)))
+	require.False(t, boundedZloopSkillArchive(zipBundleWithDeclaredSize(t, "assets/logo.bin", assetSize+1)))
+}
+
 func TestZloopSkillUsesNativePersonalCatalogAndVersion(t *testing.T) {
 	svc, db, ctx := revisionFixture(t)
 	ctx = context.WithValue(ctx, types.SystemAdminContextKey, true)
@@ -61,6 +73,26 @@ func TestZloopSkillUsesNativePersonalCatalogAndVersion(t *testing.T) {
 		Name: "different-name", Origin: candidate.Origin, Version: 1,
 	}, archive)
 	require.ErrorIs(t, err, ErrSkillBundleInvalid)
+}
+
+func TestZloopSkillReferenceStoresOnlyLocalUsageInstructions(t *testing.T) {
+	svc, _, ctx := revisionFixture(t)
+	reference := zloop.SkillCandidate{
+		Name: "public-report", Source: "plaza", ReferenceID: "15b83e19-e1bb-430a-8675-ba4a331f05b0",
+		Origin: strings.Repeat("c", 64), Version: 2,
+	}
+	cat, created, err := svc.ImportZloopSkill(ctx, reference, nil)
+	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, "Zloop", cat.Version)
+	require.Contains(t, cat.Instructions, `[{"publicId":"`+reference.ReferenceID+`"}]`)
+	require.Contains(t, cat.Instructions, "zloop_chat_remote")
+	archive, err := svc.catalogBundleArchive(ctx, 1, cat)
+	require.NoError(t, err)
+	bundle, err := ParseSkillBundle(archive)
+	require.NoError(t, err)
+	require.Len(t, bundle.Files, 1)
+	require.Contains(t, bundle.Files, "SKILL.md")
 }
 
 func TestZloopSkillConcurrentImportKeepsOneActiveRevision(t *testing.T) {

@@ -276,7 +276,7 @@
 import { storeToRefs } from 'pinia';
 import { onMounted, onUnmounted, watch, computed, ref, h, nextTick, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getSessionsList, getSession, listSessionFolders, saveSessionFolder, updateSessionFolderState, type SessionFolder } from '@/api/chat';
+import { getSessionsList, getSession, inheritSessionHistory, listSessionFolders, saveSessionFolder, updateSessionFolderState, type SessionFolder } from '@/api/chat';
 import { getZloopStatus } from '@/api/zloop';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { listAllIMChannels } from '@/api/agent/index';
@@ -818,6 +818,36 @@ const copyPrivateLink = async (sessionId: string) => {
     else MessagePlugin.error(t('sessionManagement.linkCopyFailed'));
 };
 
+const inheritingHistory = ref(false);
+const inheritHistory = async (item: SessionForGrouping) => {
+    if (inheritingHistory.value) return;
+    inheritingHistory.value = true;
+    const token = bucketRequestToken;
+    const title = t('sessionManagement.inheritedTitle', { title: item.title || t('menu.newSession') });
+    try {
+        const result = await inheritSessionHistory(item.id, title);
+        if (token !== bucketRequestToken) return;
+        const id = result.data?.session_id;
+        if (!result.success || !id) throw new Error('Inherited session ID is missing');
+        const now = new Date().toISOString();
+        webFilters.value = { archived: false, keyword: '' };
+        usemenuStore.updataMenuChildren(mapSessionRow({
+            id, title, created_at: now, updated_at: now, parent_session_id: item.id,
+            tenant_id: item.tenant_id, user_id: item.user_id, owner_auth_source: item.owner_auth_source,
+        }));
+        await router.push({ name: 'chat', params: { chatid: id } });
+    } catch (error) {
+        if (token !== bucketRequestToken) return;
+        if ((error as { code?: string })?.code === 'FORK_NO_COMPLETED_TURN') {
+            MessagePlugin.warning(t('sessionManagement.noCompletedTurn'));
+        } else {
+            MessagePlugin.error(t('sessionManagement.inheritFailed'));
+        }
+    } finally {
+        inheritingHistory.value = false;
+    }
+};
+
 const handleSessionMenuClick = ({ value }: { value: string }, item: SessionForGrouping) => {
     if (value === 'pin' || value === 'unpin') {
         togglePin(item, value === 'pin');
@@ -825,6 +855,7 @@ const handleSessionMenuClick = ({ value }: { value: string }, item: SessionForGr
         void copyMarkdown(item);
     } else if (canManageWebSession(item)) {
         if (value === 'copyPrivateLink') void copyPrivateLink(item.id);
+        else if (value === 'inheritHistory') void inheritHistory(item);
         else if (value === 'share') shareSession.value = item;
         else if (value === 'move' && !folderBusy.value) {
             folderDraft.value = folderMoveOptions.value.some((option) => option.value === item.folder_id) ? item.folder_id! : 'unfiled';
@@ -845,6 +876,10 @@ const buildSessionMenuOptions = (item: SessionForGrouping) => {
         }
     }
     if (canManageWebSession(item)) {
+        options.push({
+            ...option('sessionManagement.inheritHistory', 'inheritHistory', 'git-branch'),
+            disabled: inheritingHistory.value,
+        });
         options.push(option('sessionManagement.copyPrivateLink', 'copyPrivateLink', 'link'));
         options.push(option('sessionManagement.share', 'share', 'share'));
         options.push(option('sessionManagement.moveToFolder', 'move', 'folder-move'));

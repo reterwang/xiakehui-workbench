@@ -18,6 +18,10 @@ type feishuWikiUserTokens interface {
 	AccessToken(
 		ctx context.Context, tenantID uint64, userID string, app userauth.App, rejected string,
 	) (string, time.Time, error)
+	GrantRevision(ctx context.Context, tenantID uint64, userID string, app userauth.App) (string, error)
+	AccessTokenForRevision(
+		ctx context.Context, tenantID uint64, userID string, app userauth.App, rejected, revision string,
+	) (string, time.Time, error)
 }
 
 func (s *DataSourceService) feishuWikiApp(credentials map[string]interface{}) (userauth.App, error) {
@@ -47,7 +51,7 @@ func feishuWikiWebUser(ctx context.Context, tenantID uint64) (string, error) {
 }
 
 func (s *DataSourceService) feishuUserContext(
-	ctx context.Context, tenantID uint64, userID string, config *types.DataSourceConfig,
+	ctx context.Context, tenantID uint64, userID string, config *types.DataSourceConfig, revision *string,
 ) context.Context {
 	return core.WithUserTokenProvider(ctx, func(ctx context.Context, rejected string) (string, time.Time, error) {
 		if userID == "" || config == nil {
@@ -60,6 +64,9 @@ func (s *DataSourceService) feishuUserContext(
 		if s.feishuWikiOAuth == nil {
 			return "", time.Time{}, datasource.ErrFeishuOAuthUnavailable
 		}
+		if revision != nil {
+			return s.feishuWikiOAuth.AccessTokenForRevision(ctx, tenantID, userID, app, rejected, *revision)
+		}
 		return s.feishuWikiOAuth.AccessToken(ctx, tenantID, userID, app, rejected)
 	})
 }
@@ -68,7 +75,8 @@ func (s *DataSourceService) dataSourceContext(
 	ctx context.Context, ds *types.DataSource, config *types.DataSourceConfig,
 ) context.Context {
 	if ds.Type == types.ConnectorTypeFeishu {
-		return s.feishuUserContext(ctx, ds.TenantID, ds.FeishuUserID, config)
+		revision := ds.FeishuGrantRevision
+		return s.feishuUserContext(ctx, ds.TenantID, ds.FeishuUserID, config, &revision)
 	}
 	return ctx
 }
@@ -96,7 +104,18 @@ func (s *DataSourceService) prepareFeishuUserSource(
 	if err != nil || len(parents) == 0 {
 		return errors.New("请在数据源第二步授权并验证飞书父文档链接")
 	}
+	modes, err := cfg.FeishuWikiLinkModes(len(parents))
+	if err != nil {
+		return err
+	}
 	app, err := s.feishuWikiApp(cfg.Credentials)
+	if err != nil {
+		return err
+	}
+	if s.feishuWikiOAuth == nil {
+		return datasource.ErrFeishuOAuthUnavailable
+	}
+	ds.FeishuGrantRevision, err = s.feishuWikiOAuth.GrantRevision(ctx, ds.TenantID, userID, app)
 	if err != nil {
 		return err
 	}
@@ -109,14 +128,17 @@ func (s *DataSourceService) prepareFeishuUserSource(
 		ds.Status, ds.ErrorMessage = existing.Status, existing.ErrorMessage
 		ds.LastSyncAt, ds.LastSyncCursor, ds.LastSyncResult = nil, nil, nil
 		var oldParents []string
+		var oldModes []string
 		var oldAppID string
 		if oldCfg != nil {
 			oldParents, _ = oldCfg.FeishuWikiParentURLs()
+			oldModes, _ = oldCfg.FeishuWikiLinkModes(len(oldParents))
 			if oldApp, err := s.feishuWikiApp(oldCfg.Credentials); err == nil {
 				oldAppID = oldApp.ID
 			}
 		}
-		if existing.FeishuUserID == "" || !slices.Equal(parents, oldParents) || app.ID != oldAppID {
+		if existing.FeishuUserID == "" || existing.FeishuGrantRevision != ds.FeishuGrantRevision || !slices.Equal(parents, oldParents) ||
+			!slices.Equal(modes, oldModes) || app.ID != oldAppID {
 			cfg.Settings[feishuSettingResyncRequired] = true
 		}
 	}
@@ -132,9 +154,46 @@ func (s *DataSourceService) prepareFeishuUserSource(
 	return nil
 }
 
-func feishuAuthorizationRequired(ds *types.DataSource) bool {
-	return ds.Type == types.ConnectorTypeFeishu &&
-		(ds.FeishuUserID == "" || ds.ErrorMessage == datasource.ErrFeishuUserReauthorization.Error())
+func feishuSyncAuthorizationError(ds *types.DataSource) error {
+	if ds.Type != types.ConnectorTypeFeishu {
+		return nil
+	}
+	if ds.FeishuRevalidationRequired {
+		return datasource.ErrFeishuDataSourceRevalidation
+	}
+	if ds.FeishuUserID == "" || ds.ErrorMessage == datasource.ErrFeishuUserReauthorization.Error() {
+		return datasource.ErrFeishuUserReauthorization
+	}
+	return nil
+}
+
+// applyFeishuBindingStatus projects an authorization pause without overwriting the
+// source's saved status. A manually paused source stays paused after revalidation.
+func (s *DataSourceService) applyFeishuBindingStatus(ctx context.Context, ds *types.DataSource) {
+	if ds.Type != types.ConnectorTypeFeishu || ds.FeishuUserID == "" || s.feishuWikiOAuth == nil {
+		return
+	}
+	cfg, err := ds.ParseConfig()
+	if err != nil || cfg == nil {
+		return
+	}
+	if errors.Is(s.checkFeishuBinding(ctx, ds, cfg), datasource.ErrFeishuDataSourceRevalidation) {
+		ds.FeishuRevalidationRequired = true
+		ds.Status = types.DataSourceStatusPaused
+		ds.ErrorMessage = datasource.ErrFeishuDataSourceRevalidation.Error()
+	}
+}
+
+func (s *DataSourceService) checkFeishuBinding(ctx context.Context, ds *types.DataSource, cfg *types.DataSourceConfig) error {
+	app, err := s.feishuWikiApp(cfg.Credentials)
+	if err != nil {
+		return err
+	}
+	revision, err := s.feishuWikiOAuth.GrantRevision(ctx, ds.TenantID, ds.FeishuUserID, app)
+	if errors.Is(err, datasource.ErrFeishuUserReauthorization) || (err == nil && revision != ds.FeishuGrantRevision) {
+		return datasource.ErrFeishuDataSourceRevalidation
+	}
+	return err
 }
 
 func (s *DataSourceService) pauseFeishuAuthorization(ds *types.DataSource) {

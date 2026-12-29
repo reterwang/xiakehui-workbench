@@ -99,7 +99,7 @@ func TestFeishuUserExportUsesNativeMarkdownAndDoesNotReadDeniedDocs(t *testing.T
 			input := DocxFetchInput{DocToken: "wiki-1", ObjToken: "doc-1", Title: "document"}
 			items, err := ExportDocxWithAttachments(context.Background(), client, input)
 			if !testCase.allowed {
-				require.ErrorIs(t, err, errUserExportPermission)
+				require.ErrorIs(t, err, ErrUserExportPermission)
 				require.Empty(t, items)
 				return
 			}

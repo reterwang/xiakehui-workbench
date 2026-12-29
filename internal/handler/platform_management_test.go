@@ -2,11 +2,17 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -47,6 +53,62 @@ func TestPlatformSessionListIncludesKindsAndScopesDetail(t *testing.T) {
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/sessions?tenant_id=bad", nil))
 	require.Equal(t, 400, w.Code)
+}
+
+func TestPlatformSessionMessagesReturnFullOrderedHistory(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.Session{}, &types.Message{}, &types.MessageArtifactRecord{}))
+	require.NoError(t, db.Create(&types.Tenant{ID: 2, Name: "target"}).Error)
+	require.NoError(t, db.Create(&types.Tenant{ID: 3, Name: "different"}).Error)
+
+	at := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	seed := db.Session(&gorm.Session{SkipHooks: true})
+	require.NoError(t, seed.Create(&types.Session{ID: "history", TenantID: 2, UserID: "owner"}).Error)
+	require.NoError(t, seed.Create(&types.Session{ID: "other", TenantID: 2, UserID: "owner"}).Error)
+	want := make([]string, 205)
+	for i := len(want) - 1; i >= 0; i-- {
+		id := fmt.Sprintf("message-%03d", i)
+		want[i] = id
+		require.NoError(t, seed.Create(&types.Message{
+			ID: id, SessionID: "history", Role: "user", CreatedAt: at.Add(time.Duration(i/2) * time.Second),
+		}).Error)
+	}
+	require.NoError(t, seed.Create(&types.Message{ID: "other-message", SessionID: "other", Role: "user"}).Error)
+	require.NoError(t, seed.Create(&types.Message{ID: "deleted-message", SessionID: "history", Role: "user", DeletedAt: gorm.DeletedAt{Time: at, Valid: true}}).Error)
+
+	messageService := service.NewMessageService(repository.NewMessageRepository(db), repository.NewSessionRepository(db), nil, nil, nil, nil, nil)
+	h := NewPlatformManagementHandler(db)
+	messages := &MessageHandler{MessageService: messageService}
+	r := gin.New()
+	r.Use(middleware.ErrorHandler())
+	r.GET("/tenants/:tenant_id/sessions/:session_id/messages", func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.SystemAdminContextKey, true)
+		c.Request = c.Request.WithContext(ctx)
+	}, h.Scope, h.ReadSession, messages.LoadPlatformMessages)
+	read := func(path string, status int) []string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, status, w.Code, w.Body.String())
+		if status != http.StatusOK {
+			return nil
+		}
+		var response struct {
+			Data []types.Message `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		ids := make([]string, 0, len(response.Data))
+		for _, message := range response.Data {
+			ids = append(ids, message.ID)
+		}
+		return ids
+	}
+
+	path := "/tenants/2/sessions/history/messages"
+	require.Equal(t, want, read(path, http.StatusOK))
+	require.Equal(t, want[len(want)-20:], read(path+"?limit=20", http.StatusOK))
+	read("/tenants/3/sessions/history/messages", http.StatusNotFound)
 }
 
 func TestPlatformDefaultsRejectDisabledAndWrongCapability(t *testing.T) {

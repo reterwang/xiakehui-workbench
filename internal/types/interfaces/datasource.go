@@ -55,7 +55,7 @@ type DataSourceService interface {
 		ctx context.Context, link string, source *types.DataSource, credentials map[string]interface{},
 	) (types.Resource, error)
 	ValidateFeishuWikiParents(
-		ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
+		ctx context.Context, links []string, source *types.DataSource, credentials map[string]interface{}, modes ...string,
 	) ([]types.Resource, error)
 
 	// ListAvailableResources lists resources available for sync in the external system.
@@ -100,6 +100,8 @@ type DataSourceRepository interface {
 
 	// Update updates an existing data source
 	Update(ctx context.Context, ds *types.DataSource) error
+	// UpdateFeishuBinding saves a verified configuration only if the original binding still matches.
+	UpdateFeishuBinding(ctx context.Context, ds *types.DataSource, previousRevision string) error
 
 	// PatchSyncSettings updates named settings, checking the original config when replacing resource selection.
 	PatchSyncSettings(ctx context.Context, ds *types.DataSource, expectedConfig types.JSON, fields []string) error

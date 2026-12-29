@@ -58,6 +58,7 @@ export interface CustomAgentConfig {
   llm_call_timeout?: number;        // LLM调用超时时间（秒）
   allowed_tools?: string[] | null;  // 允许的工具；null/未设置 = 后端默认工具，[] = 不使用内置工具
   disable_default_zloop?: boolean;
+  disable_default_feishu_cli?: boolean;
   reflection_enabled?: boolean;     // 是否启用反思
   // MCP服务选择模式：all=全部启用的MCP服务, selected=指定服务, none=不使用MCP
   mcp_selection_mode?: 'all' | 'selected' | 'none';

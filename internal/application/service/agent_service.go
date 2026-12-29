@@ -12,6 +12,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/approval"
+	"github.com/Tencent/WeKnora/internal/agent/collaboration"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/skills"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
@@ -22,6 +23,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/feishucli"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -100,6 +102,7 @@ func knowledgeBaseScopesForPrompt(config *types.AgentConfig) ([]string, map[stri
 
 // agentService implements agent-related business logic
 type agentService struct {
+	feishuCLI             *feishucli.Service
 	browserSkill          *browserskill.Manager
 	userRepo              interfaces.UserRepository
 	graphRepo             interfaces.RetrieveGraphRepository
@@ -370,6 +373,15 @@ func (s *agentService) CreateAgentEngine(
 	return engine, nil
 }
 
+func (s *agentService) agentCollaborationBinding(
+	ctx context.Context, cfg *types.AgentConfig, sessionID, messageID string,
+) (*collaboration.Binding, error) {
+	if s.collaboration == nil {
+		return nil, nil
+	}
+	return s.collaboration.bindingForTurn(ctx, cfg, sessionID, messageID)
+}
+
 // attachBackgroundWork gives the run its background-notice tracker and, when
 // the run can submit background work, the work_wait and work_cancel tools.
 // Tools are decided here, once per run, and never change mid-run (D10).
@@ -634,6 +646,7 @@ func (s *agentService) registerSandboxFileTools(
 	}
 	if store := sessionSandboxFileStore(sandboxMgr); store != nil {
 		tools.BindZloopFiles(toolRegistry, store)
+		tools.BindFeishuCLIFiles(toolRegistry, store)
 		if _, err := toolRegistry.GetTool(tools.ToolShellExec); err != nil {
 			toolRegistry.RegisterTool(tools.NewListSandboxFilesTool(store))
 		}
@@ -1481,6 +1494,10 @@ func (s *agentService) registerTools(
 		case tools.ToolZloop:
 			gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
 			tools.RegisterZloop(ctx, registry, s.db, sessionID, operations.Access{Level: config.AssistantAccess}, gate)
+		case tools.ToolFeishuCLI:
+			gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
+			tools.RegisterFeishuCLI(ctx, registry, s.feishuCLI, sessionID,
+				operations.Access{Level: config.AssistantAccess}, gate)
 		case tools.ToolThinking:
 			toolToRegister = tools.NewSequentialThinkingTool()
 		case tools.ToolTodoWrite:

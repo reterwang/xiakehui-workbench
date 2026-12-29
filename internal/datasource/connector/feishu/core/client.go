@@ -712,7 +712,7 @@ func (c *Client) getExportTaskStatus(ctx context.Context, ticket string, token s
 		return "", "", nil // not ready yet
 	case 109, 110, 122:
 		if c.UsesUserToken() {
-			return "", "", errUserExportPermission
+			return "", "", ErrUserExportPermission
 		}
 		return "", "", fmt.Errorf("export task failed: status=%d msg=%s", r.JobStatus, r.JobErrorMsg)
 	default:
@@ -749,7 +749,7 @@ func (c *Client) ExportAndDownload(ctx context.Context, objToken, objType string
 		return nil, "", fmt.Errorf("unsupported obj_type for export: %s", objType)
 	}
 	if c.UsesUserToken() {
-		if err := c.checkExportPermission(ctx, objToken, objType); err != nil {
+		if err := c.CheckExportPermission(ctx, objToken, objType); err != nil {
 			return nil, "", err
 		}
 	}
