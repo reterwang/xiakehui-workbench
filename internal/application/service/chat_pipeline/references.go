@@ -25,6 +25,9 @@ func prepareMessagesWithModelContext(
 	messages := prepareMessagesWithHistory(chatManage)
 	if len(messages) > 0 {
 		messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + registry.ProtocolPrompt()
+		if note := strings.TrimSpace(chatManage.RunNote); note != "" {
+			messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + "\n\n" + note
+		}
 	}
 	if len(chatManage.MergeResult) == 0 || len(messages) == 0 {
 		return messages, registry

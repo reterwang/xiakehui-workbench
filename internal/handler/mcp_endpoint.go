@@ -31,12 +31,30 @@ type mcpEndpointRequest struct {
 	KnowledgeBaseIDs   *[]string `json:"knowledge_base_ids"`
 	Tools              *[]string `json:"tools"`
 	DefaultAgentID     *string   `json:"default_agent_id"`
+	AskSystemPrompt    *string   `json:"ask_system_prompt"`
+	AskMinChars        *int      `json:"ask_min_chars"`
+	AskMaxChars        *int      `json:"ask_max_chars"`
+	AskPlainText       *bool     `json:"ask_plain_text"`
 	RateLimitPerMinute *int      `json:"rate_limit_per_minute"`
 }
 
 func stringValue(p *string) string {
 	if p == nil {
 		return ""
+	}
+	return *p
+}
+
+func intValue(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func boolValue(p *bool) bool {
+	if p == nil {
+		return false
 	}
 	return *p
 }
@@ -106,6 +124,10 @@ func (h *MCPEndpointHandler) CreateMCPEndpoint(c *gin.Context) {
 		KnowledgeBaseIDs:   types.StringArray(kbIDs),
 		Tools:              types.StringArray(tools),
 		DefaultAgentID:     stringValue(req.DefaultAgentID),
+		AskSystemPrompt:    stringValue(req.AskSystemPrompt),
+		AskMinChars:        intValue(req.AskMinChars),
+		AskMaxChars:        intValue(req.AskMaxChars),
+		AskPlainText:       boolValue(req.AskPlainText),
 		RateLimitPerMinute: rate,
 	})
 	if err != nil {
@@ -189,6 +211,10 @@ func (h *MCPEndpointHandler) UpdateMCPEndpoint(c *gin.Context) {
 		KnowledgeBaseIDs:   req.KnowledgeBaseIDs,
 		Tools:              req.Tools,
 		DefaultAgentID:     req.DefaultAgentID,
+		AskSystemPrompt:    req.AskSystemPrompt,
+		AskMinChars:        req.AskMinChars,
+		AskMaxChars:        req.AskMaxChars,
+		AskPlainText:       req.AskPlainText,
 		RateLimitPerMinute: req.RateLimitPerMinute,
 	})
 	if err != nil {
@@ -256,6 +282,10 @@ func mcpEndpointResponse(ep *types.MCPEndpoint, token string) gin.H {
 		"knowledge_base_ids":    []string(ep.KnowledgeBaseIDs),
 		"tools":                 []string(ep.Tools),
 		"default_agent_id":      ep.DefaultAgentID,
+		"ask_system_prompt":     ep.AskSystemPrompt,
+		"ask_min_chars":         ep.AskMinChars,
+		"ask_max_chars":         ep.AskMaxChars,
+		"ask_plain_text":        ep.AskPlainText,
 		"rate_limit_per_minute": ep.RateLimitPerMinute,
 		"path":                  MCPEndpointPath + ep.ID,
 		"last_used_at":          ep.LastUsedAt,

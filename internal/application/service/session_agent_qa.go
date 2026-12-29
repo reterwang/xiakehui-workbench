@@ -631,6 +631,9 @@ func (s *sessionService) buildAgentConfig(
 		ParallelToolCalls: true,
 	}
 	applyRequestReasoningEffort(req.ReasoningEffort, &agentConfig.Thinking, &agentConfig.ReasoningEffort)
+	if req.CitationEnabled != nil {
+		agentConfig.CitationEnabled = req.CitationEnabled
+	}
 	// An unset MCP mode means "all" at runtime, but the share scope and the
 	// agent UI both present it as none. A shared run must not hand receivers
 	// every MCP service (with the owner's credentials) that its owner believes

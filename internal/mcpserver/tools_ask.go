@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/chatimage"
 	"github.com/Tencent/WeKnora/internal/event"
@@ -23,6 +24,7 @@ const (
 	defaultAskTimeout      = 4 * time.Minute
 	askProgressInterval    = 15 * time.Second
 	askCompleteWaitTimeout = 15 * time.Second
+	askCondenseTimeout     = 20 * time.Second
 	askSessionTitleMaxLen  = 60
 	askChannel             = "mcp"
 )
@@ -181,7 +183,7 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 			}
 		}
 	}
-	message, err := s.runQA(ctx, session, agent, question, query, kbIDs, uploads, reportProgress)
+	message, err := s.runQA(ctx, ep, session, agent, question, query, kbIDs, uploads, reportProgress)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to answer", err), nil
 	}
@@ -193,7 +195,9 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		"references": refs,
 	}
 	var text string
-	if len(refs) > 0 {
+	if ep.AskPlainText {
+		text = answer
+	} else if len(refs) > 0 {
 		var b strings.Builder
 		b.WriteString(answer)
 		b.WriteString("\n\nSources:\n")
@@ -310,9 +314,46 @@ func (s *Server) resolveAskSession(
 	return created, nil
 }
 
+// BuildAskPromptNote assembles the endpoint-level system prompt note appended
+// at the end of the final system prompt for the ask tool. It returns an empty
+// string when the endpoint configures no ask customization.
+func BuildAskPromptNote(ep *types.MCPEndpoint) string {
+	if ep == nil {
+		return ""
+	}
+	systemPrompt := strings.TrimSpace(ep.AskSystemPrompt)
+	hasMin := ep.AskMinChars > 0
+	hasMax := ep.AskMaxChars > 0
+	if systemPrompt == "" && !hasMin && !hasMax && !ep.AskPlainText {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("<mcp_endpoint_response_rules>\n")
+	b.WriteString("在严格遵守前文知识库事实边界、绝不编造未提供信息的前提下，以下回复语气、风格与长度要求拥有最高优先级，优先于前文其他格式、篇幅或详略约定：\n")
+	if systemPrompt != "" {
+		b.WriteString("\n")
+		b.WriteString(systemPrompt)
+		b.WriteString("\n")
+	}
+	switch {
+	case hasMin && hasMax:
+		fmt.Fprintf(&b, "\n- 字数要求：最终回答总字数必须严格控制在 %d 到 %d 个字之间，直接给出核心答复，避免铺垫和冗长分点。", ep.AskMinChars, ep.AskMaxChars)
+	case hasMax:
+		fmt.Fprintf(&b, "\n- 字数要求：最终回答总字数必须严格不超过 %d 个字，直接给出核心答复，避免铺垫和冗长分点。", ep.AskMaxChars)
+	case hasMin:
+		fmt.Fprintf(&b, "\n- 字数要求：最终回答总字数不少于 %d 个字。", ep.AskMinChars)
+	}
+	if ep.AskPlainText {
+		b.WriteString("\n- 输出格式：只输出自然连贯的纯文本口语回复，不要使用 Markdown 标题、代码块、项目符号长列表或 [1] 这类引用标记。")
+	}
+	b.WriteString("\n</mcp_endpoint_response_rules>")
+	return b.String()
+}
+
 // runQA executes one turn and returns the completed assistant message.
 func (s *Server) runQA(
-	ctx context.Context, session *types.Session, agent *types.CustomAgent, question, query string,
+	ctx context.Context, ep *types.MCPEndpoint, session *types.Session, agent *types.CustomAgent, question, query string,
 	kbIDs []string, uploads []askImageUpload, reportProgress func(float64),
 ) (*types.Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, askTimeoutFromEnv())
@@ -472,6 +513,11 @@ func (s *Server) runQA(
 			// quick-answer agent turns it on by default, which would make an
 			// otherwise read-only endpoint reach the public internet.
 			WebSearchEnabled: false,
+			RunNote:          BuildAskPromptNote(ep),
+		}
+		if ep != nil && ep.AskPlainText {
+			disabled := false
+			req.CitationEnabled = &disabled
 		}
 		var runErr error
 		if useAgent {
@@ -540,6 +586,27 @@ func (s *Server) runQA(
 	}
 	if strings.TrimSpace(text) == "" {
 		text = "No answer could be produced for this question."
+	} else if ep != nil && ep.AskMaxChars > 0 && utf8.RuneCountInString(strings.TrimSpace(text)) > ep.AskMaxChars {
+		condenseCtx, cancelCondense := context.WithTimeout(ctx, askCondenseTimeout)
+		condensed, condenseErr := s.sessionService.CondenseAnswer(condenseCtx, &types.AnswerCondenseRequest{
+			Session:          session,
+			CustomAgent:      agent,
+			KnowledgeBaseIDs: kbIDs,
+			Question:         question,
+			DraftAnswer:      text,
+			SystemPrompt:     ep.AskSystemPrompt,
+			MinChars:         ep.AskMinChars,
+			MaxChars:         ep.AskMaxChars,
+		})
+		cancelCondense()
+		if condenseErr != nil {
+			logger.Warnf(ctx, "[mcpserver] failed to condense overlong answer: %v", condenseErr)
+		} else if trimmed := strings.TrimSpace(condensed); trimmed != "" {
+			if utf8.RuneCountInString(trimmed) < utf8.RuneCountInString(strings.TrimSpace(text)) ||
+				utf8.RuneCountInString(trimmed) <= ep.AskMaxChars {
+				text = trimmed
+			}
+		}
 	}
 	var evidence []*types.SearchResult
 	if !isFallback && !incomplete && runErr == nil {

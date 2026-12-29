@@ -224,6 +224,23 @@ type QARequest struct {
 	// RunNote is appended to the system prompt of this run only: how the
 	// run was started, for runs nobody is watching.
 	RunNote string
+	// CitationEnabled, when non-nil, overrides the agent's citation setting
+	// for this run.
+	CitationEnabled *bool
+}
+
+// AnswerCondenseRequest describes a single-shot rewrite used to trim an
+// overlong answer back within the endpoint's character bounds while keeping
+// its tone and factual meaning.
+type AnswerCondenseRequest struct {
+	Session          *Session
+	CustomAgent      *CustomAgent
+	KnowledgeBaseIDs []string
+	Question         string
+	DraftAnswer      string
+	SystemPrompt     string
+	MinChars         int
+	MaxChars         int
 }
 
 // AgentResume is what a resumed run continues from.

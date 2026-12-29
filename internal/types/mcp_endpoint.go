@@ -40,7 +40,17 @@ type MCPEndpoint struct {
 	Tools StringArray `json:"tools" gorm:"type:jsonb;not null;default:'[]'"`
 	// DefaultAgentID is the agent used by the ask tool when the caller does
 	// not name one. Empty falls back to the workspace's builtin agent.
-	DefaultAgentID     string         `json:"default_agent_id"      gorm:"type:varchar(36);not null;default:''"`
+	DefaultAgentID string `json:"default_agent_id"      gorm:"type:varchar(36);not null;default:''"`
+	// AskSystemPrompt is an optional endpoint-level system prompt appended at
+	// the final answer generation step for the ask tool.
+	AskSystemPrompt string `json:"ask_system_prompt"     gorm:"type:text;not null;default:''"`
+	// AskMinChars and AskMaxChars optionally bound the ask answer length in
+	// Unicode characters (0 disables each bound).
+	AskMinChars int `json:"ask_min_chars"         gorm:"not null;default:0"`
+	AskMaxChars int `json:"ask_max_chars"         gorm:"not null;default:0"`
+	// AskPlainText disables inline citations and omits Sources/session_id
+	// suffixes from MCP text content while keeping structuredContent intact.
+	AskPlainText       bool           `json:"ask_plain_text"        gorm:"not null;default:false"`
 	RateLimitPerMinute int            `json:"rate_limit_per_minute" gorm:"not null;default:60"`
 	LastUsedAt         *time.Time     `json:"last_used_at,omitempty"`
 	CreatedAt          time.Time      `json:"created_at"`
@@ -58,6 +68,12 @@ const DefaultMCPEndpointRateLimitPerMinute = 60
 // MCPEndpointTokenPrefix distinguishes endpoint tokens from tenant API keys
 // (sk-) and embed publish tokens (em_) at a glance.
 const MCPEndpointTokenPrefix = "mcp_"
+
+// Limits for endpoint-level ask response settings.
+const (
+	MaxMCPEndpointAskSystemPromptRunes = MaxCustomPromptInstructionsLength
+	MaxMCPEndpointAskCharLimit         = 10000
+)
 
 // BeforeCreate assigns the id and fills defaults before insert.
 func (e *MCPEndpoint) BeforeCreate(_ *gorm.DB) error {

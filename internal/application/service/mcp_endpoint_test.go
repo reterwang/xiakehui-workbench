@@ -320,3 +320,83 @@ func TestMCPEndpointScopedKeyCannotExceedItsOwnScope(t *testing.T) {
 	_, _, err = svc.RotateToken(keyCtx(nil, types.APIKeyCapabilityRetrieve), 7, adminEP.ID)
 	requireForbidden(t, err)
 }
+
+func TestMCPEndpointAskSettingsValidationAndUpdate(t *testing.T) {
+	requireBadRequest := func(t *testing.T, err error) {
+		t.Helper()
+		if appErr, ok := apperrors.IsAppError(err); !ok || appErr.Code != apperrors.ErrBadRequest {
+			t.Fatalf("want bad request, got %v", err)
+		}
+	}
+
+	svc := newMCPEndpointServiceForTest(newStubMCPEndpointRepo(), nil)
+	ctx := context.Background()
+
+	// Reject invalid create payloads.
+	_, _, err := svc.Create(ctx, 1, &types.MCPEndpoint{
+		Name:            "long-prompt",
+		Tools:           types.StringArray{types.MCPEndpointToolAsk},
+		AskSystemPrompt: strings.Repeat("客", types.MaxMCPEndpointAskSystemPromptRunes+1),
+	})
+	requireBadRequest(t, err)
+
+	_, _, err = svc.Create(ctx, 1, &types.MCPEndpoint{
+		Name:        "neg-min",
+		Tools:       types.StringArray{types.MCPEndpointToolAsk},
+		AskMinChars: -1,
+	})
+	requireBadRequest(t, err)
+
+	_, _, err = svc.Create(ctx, 1, &types.MCPEndpoint{
+		Name:        "too-large-max",
+		Tools:       types.StringArray{types.MCPEndpointToolAsk},
+		AskMaxChars: types.MaxMCPEndpointAskCharLimit + 1,
+	})
+	requireBadRequest(t, err)
+
+	_, _, err = svc.Create(ctx, 1, &types.MCPEndpoint{
+		Name:        "inverted-range",
+		Tools:       types.StringArray{types.MCPEndpointToolAsk},
+		AskMinChars: 201,
+		AskMaxChars: 200,
+	})
+	requireBadRequest(t, err)
+
+	// Valid create trims whitespace and persists all fields.
+	ep, _, err := svc.Create(ctx, 1, &types.MCPEndpoint{
+		Name:            "support",
+		Tools:           types.StringArray{types.MCPEndpointToolAsk},
+		AskSystemPrompt: "  真人客服语气  ",
+		AskMinChars:     5,
+		AskMaxChars:     200,
+		AskPlainText:    true,
+	})
+	if err != nil {
+		t.Fatalf("create failed: %v", err)
+	}
+	if ep.AskSystemPrompt != "真人客服语气" || ep.AskMinChars != 5 || ep.AskMaxChars != 200 || !ep.AskPlainText {
+		t.Fatalf("unexpected ask settings: %+v", ep)
+	}
+
+	// Partial update validates cross-field min/max against persisted values.
+	badMin := 250
+	_, err = svc.Update(ctx, 1, ep.ID, interfaces.MCPEndpointUpdate{AskMinChars: &badMin})
+	requireBadRequest(t, err)
+
+	badMax := 3
+	_, err = svc.Update(ctx, 1, ep.ID, interfaces.MCPEndpointUpdate{AskMaxChars: &badMax})
+	requireBadRequest(t, err)
+
+	newMax := 120
+	plainFalse := false
+	updated, err := svc.Update(ctx, 1, ep.ID, interfaces.MCPEndpointUpdate{
+		AskMaxChars:  &newMax,
+		AskPlainText: &plainFalse,
+	})
+	if err != nil {
+		t.Fatalf("partial update failed: %v", err)
+	}
+	if updated.AskSystemPrompt != "真人客服语气" || updated.AskMinChars != 5 || updated.AskMaxChars != 120 || updated.AskPlainText {
+		t.Fatalf("unexpected updated ask settings: %+v", updated)
+	}
+}

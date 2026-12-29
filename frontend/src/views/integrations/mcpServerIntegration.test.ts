@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildClaudeCodeCommand,
+  buildCustomerServiceAskPreset,
   buildHttpClientSnippet,
   buildVsCodeClientSnippet,
   buildMcpEndpointUrl,
@@ -110,4 +111,13 @@ test('VS Code snippet uses the endpoint id and placeholder when name and token a
   assert.deepEqual(config, {
     servers: { 'weknora-idtwo': { type: 'http', url: 'https://h/mcp/2', headers: { Authorization: `Bearer ${MCP_TOKEN_PLACEHOLDER}` } } },
   })
+})
+
+test('buildCustomerServiceAskPreset configures human-like tone, 5-200 char bounds, and plain text mode', () => {
+  const preset = buildCustomerServiceAskPreset()
+  assert.equal(preset.ask_min_chars, 5)
+  assert.equal(preset.ask_max_chars, 200)
+  assert.equal(preset.ask_plain_text, true)
+  assert.ok(preset.ask_system_prompt.includes('真人客服'))
+  assert.ok(preset.ask_system_prompt.trim().length > 20)
 })

@@ -127,3 +127,25 @@ export function groupTools<T extends ToolCatalogEntry>(groups: string[], tools: 
 export function summarizeScope(ids: string[] | null | undefined, names: Record<string, string>): string[] {
   return (ids || []).map((id) => names[id] || id)
 }
+
+export interface McpAskPreset {
+  ask_system_prompt: string
+  ask_min_chars: number
+  ask_max_chars: number
+  ask_plain_text: boolean
+}
+
+/** One-click preset for warm, concise, human-like customer service replies on the ask tool. */
+export function buildCustomerServiceAskPreset(): McpAskPreset {
+  return {
+    ask_system_prompt: [
+      '你是一位耐心、亲切、专业的在线真人客服，正在直接回复用户咨询。',
+      '1. 语气自然口语化，像真人聊天一样有温度，可使用“您好”“别着急”“帮您看了一下”等自然表达，避免机械套话和生硬官腔。',
+      '2. 直接给出明确结论或可执行的下一步操作，不罗列冗长背景、不使用 Markdown 标题、代码块或复杂排版。',
+      '3. 严格依据知识库参考资料回答，绝不编造政策、价格或流程；若资料未覆盖，礼貌说明并引导用户补充信息或联系人工客服进一步处理。',
+    ].join('\n'),
+    ask_min_chars: 5,
+    ask_max_chars: 200,
+    ask_plain_text: true,
+  }
+}

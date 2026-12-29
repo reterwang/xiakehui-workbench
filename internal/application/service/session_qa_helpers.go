@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
+	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
@@ -254,6 +256,9 @@ func (s *sessionService) applyAgentOverridesToChatManage(
 	if customAgent.Config.MaxCompletionTokens > 0 {
 		cm.SummaryConfig.MaxCompletionTokens = customAgent.Config.MaxCompletionTokens
 		logger.Infof(ctx, "Using custom agent's max_completion_tokens: %d", customAgent.Config.MaxCompletionTokens)
+	} else {
+		cm.SummaryConfig.MaxCompletionTokens = types.DefaultQuickAnswerMaxCompletionTokens
+		logger.Infof(ctx, "Using default quick-answer max_completion_tokens: %d", cm.SummaryConfig.MaxCompletionTokens)
 	}
 	// Agent-level thinking setting takes full control (no global fallback).
 	// EnsureDefaults pins nil to explicit false so thinking_control wire formats
@@ -401,4 +406,86 @@ func (s *sessionService) restrictMentionsToAgentScope(
 		len(kbIDs), len(filteredKBs), len(knowledgeIDs), len(filteredKnowledge))
 
 	return filteredKBs, filteredKnowledge
+}
+
+var condenseThinkTagRE = regexp.MustCompile(`(?s)<think>.*?</think>`)
+
+// CondenseAnswer rewrites an overlong draft answer within the requested
+// character bounds using the chat model resolved for the session/agent/KB.
+func (s *sessionService) CondenseAnswer(
+	ctx context.Context,
+	req *types.AnswerCondenseRequest,
+) (string, error) {
+	if req == nil {
+		return "", nil
+	}
+	draft := strings.TrimSpace(req.DraftAnswer)
+	if draft == "" || req.MaxChars <= 0 {
+		return draft, nil
+	}
+
+	qaReq := &types.QARequest{
+		Session:          req.Session,
+		CustomAgent:      req.CustomAgent,
+		KnowledgeBaseIDs: req.KnowledgeBaseIDs,
+	}
+	chatModelID, chatModelTenantID, err := s.resolveChatModelID(ctx, qaReq, req.KnowledgeBaseIDs, nil)
+	if err != nil {
+		return "", err
+	}
+	if chatModelID == "" {
+		return "", fmt.Errorf("chat model is not configured for answer condensing")
+	}
+
+	modelCtx := types.WithExecutionTenant(ctx, chatModelTenantID)
+	chatModel, err := s.modelService.GetChatModel(modelCtx, chatModelID)
+	if err != nil {
+		return "", err
+	}
+
+	lengthRule := fmt.Sprintf("总字数必须严格不超过 %d 个字。", req.MaxChars)
+	if req.MinChars > 0 {
+		lengthRule = fmt.Sprintf("总字数必须严格控制在 %d 到 %d 个字之间。", req.MinChars, req.MaxChars)
+	}
+	var sysBuilder strings.Builder
+	sysBuilder.WriteString("你是回复精简改写助手。请在不改变核心事实、不编造任何新信息的前提下，把给定的草稿回答改写得简短、自然、连贯。\n")
+	sysBuilder.WriteString("要求：\n")
+	sysBuilder.WriteString("- ")
+	sysBuilder.WriteString(lengthRule)
+	sysBuilder.WriteString("\n")
+	sysBuilder.WriteString("- 不要使用 Markdown 标题、代码块、复杂列表或 [1] 这类引用标记。\n")
+	sysBuilder.WriteString("- 只输出最终可直接发给用户的回复正文，不要添加前缀、解释或字数说明。")
+	if persona := strings.TrimSpace(req.SystemPrompt); persona != "" {
+		sysBuilder.WriteString("\n\n请同时严格遵循以下人设与语气要求：\n")
+		sysBuilder.WriteString(persona)
+	}
+
+	var userBuilder strings.Builder
+	if q := strings.TrimSpace(req.Question); q != "" {
+		userBuilder.WriteString("用户问题：\n")
+		userBuilder.WriteString(q)
+		userBuilder.WriteString("\n\n")
+	}
+	userBuilder.WriteString("待精简草稿：\n")
+	userBuilder.WriteString(draft)
+
+	thinking := false
+	resp, err := chatModel.Chat(ctx, []chat.Message{
+		{Role: "system", Content: sysBuilder.String()},
+		{Role: "user", Content: userBuilder.String()},
+	}, &chat.ChatOptions{
+		Temperature: 0.3,
+		Thinking:    &thinking,
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp == nil {
+		return "", fmt.Errorf("chat model returned empty response while condensing answer")
+	}
+	condensed := strings.TrimSpace(condenseThinkTagRE.ReplaceAllString(resp.Content, ""))
+	if condensed == "" {
+		return "", fmt.Errorf("condensed answer is empty")
+	}
+	return condensed, nil
 }

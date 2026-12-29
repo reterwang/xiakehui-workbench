@@ -177,7 +177,12 @@
         </section>
 
         <section v-if="askSelected" class="setting-drawer__section">
-          <h4 class="setting-drawer__section-title">{{ $t('integrations.mcpserver.sectionAsk') }}</h4>
+          <div class="section-header-row">
+            <h4 class="setting-drawer__section-title">{{ $t('integrations.mcpserver.sectionAsk') }}</h4>
+            <t-button size="small" variant="outline" @click="applyCustomerServicePreset">
+              {{ $t('integrations.mcpserver.applyCustomerServicePreset') }}
+            </t-button>
+          </div>
           <div class="form-item">
             <label class="form-label">{{ $t('integrations.mcpserver.defaultAgentLabel') }}</label>
             <t-select
@@ -190,6 +195,44 @@
             />
             <p class="form-desc">{{ $t('integrations.mcpserver.defaultAgentHint') }}</p>
           </div>
+          <div class="form-item">
+            <label class="form-label">{{ $t('integrations.mcpserver.askSystemPromptLabel') }}</label>
+            <t-textarea
+              v-model="form.ask_system_prompt"
+              :autosize="{ minRows: 4, maxRows: 8 }"
+              :maxlength="4000"
+              :placeholder="$t('integrations.mcpserver.askSystemPromptPlaceholder')"
+            />
+            <p class="form-desc">{{ $t('integrations.mcpserver.askSystemPromptHint') }}</p>
+          </div>
+          <div class="form-item">
+            <label class="form-label">{{ $t('integrations.mcpserver.askLengthLabel') }}</label>
+            <div class="length-range-row">
+              <t-input-number
+                v-model="form.ask_min_chars"
+                class="length-range-input"
+                :min="1"
+                :max="10000"
+                theme="normal"
+                :placeholder="$t('integrations.mcpserver.askMinCharsPlaceholder')"
+              />
+              <span class="length-range-sep">{{ $t('integrations.mcpserver.askLengthSeparator') }}</span>
+              <t-input-number
+                v-model="form.ask_max_chars"
+                class="length-range-input"
+                :min="1"
+                :max="10000"
+                theme="normal"
+                :placeholder="$t('integrations.mcpserver.askMaxCharsPlaceholder')"
+              />
+            </div>
+            <p class="form-desc">{{ $t('integrations.mcpserver.askLengthHint') }}</p>
+          </div>
+          <div class="form-item enable-row">
+            <label class="form-label form-label--inline">{{ $t('integrations.mcpserver.askPlainTextLabel') }}</label>
+            <t-switch v-model="form.ask_plain_text" size="small" />
+          </div>
+          <p class="form-desc">{{ $t('integrations.mcpserver.askPlainTextHint') }}</p>
         </section>
 
         <section class="setting-drawer__section">
@@ -276,6 +319,7 @@ import {
 } from '@/api/mcp-endpoint'
 import {
   buildClaudeCodeCommand,
+  buildCustomerServiceAskPreset,
   buildHttpClientSnippet,
   buildVsCodeClientSnippet,
   buildMcpEndpointUrl,
@@ -332,6 +376,10 @@ const form = reactive({
   enabled: true,
   knowledge_base_ids: [] as string[],
   default_agent_id: '',
+  ask_system_prompt: '',
+  ask_min_chars: undefined as number | undefined,
+  ask_max_chars: undefined as number | undefined,
+  ask_plain_text: false,
   rate_limit_per_minute: 60,
 })
 const toolSelections = reactive<Record<string, boolean>>({})
@@ -380,6 +428,10 @@ function resetForm(ep: McpEndpoint | null) {
   form.enabled = ep?.enabled ?? true
   form.knowledge_base_ids = [...(ep?.knowledge_base_ids ?? [])]
   form.default_agent_id = ep?.default_agent_id ?? ''
+  form.ask_system_prompt = ep?.ask_system_prompt ?? ''
+  form.ask_min_chars = ep?.ask_min_chars && ep.ask_min_chars > 0 ? ep.ask_min_chars : undefined
+  form.ask_max_chars = ep?.ask_max_chars && ep.ask_max_chars > 0 ? ep.ask_max_chars : undefined
+  form.ask_plain_text = ep?.ask_plain_text ?? false
   form.rate_limit_per_minute = ep?.rate_limit_per_minute || 60
   const selected = new Set(ep ? ep.tools : catalog.value.default_tools)
   for (const key of Object.keys(toolSelections)) delete toolSelections[key]
@@ -466,6 +518,15 @@ function handleDrawerConfirm() {
   void saveForm()
 }
 
+function applyCustomerServicePreset() {
+  const preset = buildCustomerServiceAskPreset()
+  form.ask_system_prompt = preset.ask_system_prompt
+  form.ask_min_chars = preset.ask_min_chars
+  form.ask_max_chars = preset.ask_max_chars
+  form.ask_plain_text = preset.ask_plain_text
+  MessagePlugin.success(t('integrations.mcpserver.customerServicePresetApplied'))
+}
+
 function buildPayload(): McpEndpointPayload {
   return {
     name: form.name.trim(),
@@ -474,6 +535,14 @@ function buildPayload(): McpEndpointPayload {
     knowledge_base_ids: [...form.knowledge_base_ids],
     tools: [...selectedToolNames.value],
     default_agent_id: askSelected.value ? form.default_agent_id : '',
+    ...(askSelected.value
+      ? {
+          ask_system_prompt: form.ask_system_prompt.trim(),
+          ask_min_chars: form.ask_min_chars && form.ask_min_chars > 0 ? Math.floor(form.ask_min_chars) : 0,
+          ask_max_chars: form.ask_max_chars && form.ask_max_chars > 0 ? Math.floor(form.ask_max_chars) : 0,
+          ask_plain_text: form.ask_plain_text,
+        }
+      : {}),
     rate_limit_per_minute: form.rate_limit_per_minute,
   }
 }
@@ -485,6 +554,15 @@ async function saveForm() {
   }
   if (selectedToolCount.value === 0) {
     MessagePlugin.warning(t('integrations.mcpserver.toolsRequired'))
+    return
+  }
+  if (
+    askSelected.value
+    && form.ask_min_chars
+    && form.ask_max_chars
+    && form.ask_min_chars > form.ask_max_chars
+  ) {
+    MessagePlugin.warning(t('integrations.mcpserver.askLengthInvalid'))
     return
   }
   saving.value = true
@@ -625,6 +703,28 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.length-range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.length-range-input {
+  width: 140px;
+}
+
+.length-range-sep {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
 }
 
 .tool-group-list {

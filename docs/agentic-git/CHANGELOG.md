@@ -2,6 +2,13 @@
 
 本文件保存中文批次记录，最新记录置顶，当前规则见根目录 AGENTS.md。历史记录反映当时的决策与执行，不作为当前指令；0001 中的旧审批、索引及回滚说明已由当前规范替代，其历史校验结论不代表本轮重新验证。
 
+## 0269 第269批－MCP 端点支持问答系统提示词、字数限制与纯净回复模式（功能，2026-12-29）
+
+- **Plan** 解决外部 MCP 调用方请求 `ask` 工具（如线上「智能客服Ai」端点接入「智能客服 QA」知识库）时回复偏长、缺少真人客服口吻及纯文本返回附带 `Sources:` / `session_id:` 尾巴的问题；同时纳入快速问答未配置 `max_completion_tokens` 时的默认值兜底、项目协作文档与架构图。基于已合入 PR #33 的最新 `origin/main`（`ede5764`）实施，不硬编码特定端点名，不影响网页端及其他 MCP 端点。
+- **Do** 新增 PostgreSQL（`000160_mcp_endpoint_ask_settings`）与 SQLite（`000077_mcp_endpoint_ask_settings`）双迁移（紧接线上 `000159` / `000076`），并更新 `internal/database/migration_sqlite_versioned_schema_test.go` 版本断言至 `77`。为 `mcp_endpoints`、管理服务及接口新增 `ask_system_prompt`、`ask_min_chars`、`ask_max_chars`、`ask_plain_text` 四个字段与入口校验（提示词最多 4000 字、字数 0～10000、局部更新亦校验 `min <= max`）。`PipelineRequest` 新增 `RunNote`、`QARequest` 新增可选 `CitationEnabled` 覆盖；在 `chat_pipeline/references.go` 的 `registry.ProtocolPrompt()` 之后及 `prepareFallbackMessages` 末尾追加高优先级 `RunNote`，`AgentQA` 复用 `SetRunNote`。`SessionService` 新增 `CondenseAnswer` 复用当前对话模型执行非流式精简（关闭 thinking、温度 0.3）；`internal/mcpserver/tools_ask.go` 新增 `BuildAskPromptNote`，兼容新主线的 MCP 图文输入输出与 `resolveAskEvidence` 证据校验，仅在回答超限时触发一次 20s 超时的精简（失败降级保留原回答），开启纯净模式时关闭引用角标并仅返回纯正文（`structuredContent` 保留完整字段）。前端更新 `mcp-endpoint.ts`、`mcpServerIntegration.ts`（新增 `buildCustomerServiceAskPreset`）、`McpServerIntegrationSettings.vue`（新增「一键填入真人客服预设」按钮与表单项）及 6 个语言包。一并纳入 `session_qa_helpers.go` / `session_reasoning_effort_test.go` 的快速问答默认 `MaxCompletionTokens` 补全与测试，以及更新后的 `AGENTS.md`、新增 `GEMINI.md` 与 `weknora2.0-architecture.drawio`。
+- **Check** `git diff --check` 无告警、零冲突标记；`go test -count=1 ./internal/database/... ./internal/types/... ./internal/application/service/... ./internal/handler/... ./internal/mcpserver/... ./internal/router/...` 全部通过（含新增端点校验、`RunNote` 末尾注入、`BuildAskPromptNote`/纯净模式/超长精简与降级测试、SQLite 77 迁移及快速问答默认 token 测试）；`go vet` 与 `make build && make clean` 通过；前端 Node 24 下 `npm run type-check`、`npx tsx --test src/views/integrations/mcpServerIntegration.test.ts`（13/13）及 `npm run build`（16.96s）通过。本机未安装 `golangci-lint`，`make lint` 未执行；未操作线上环境。
+- **Act** 在 `agy/feat/mcp-endpoint-ask-settings` 分支完成全部 35 个文件显式暂存，待用户审阅本条记录确认后统一创建本地 commit 并推送至 `origin` 创建合入 `main` 的 PR；合入并按正式服流程发布后，即可在「平台管理 → MCP Server」编辑「智能客服Ai」端点一键填入真人客服预设并保存生效。
+
 ## 0268 第268批－按功能拆分当前分支 PR 并统一变更记录（GitHub 协作，2026-12-23）
 
 - **Plan** 按用户确认将当前分支相对 main 的 59 个提交、212 个文件按功能拆分为独立 PR，复用已有开放 PR，目标分支使用 main。

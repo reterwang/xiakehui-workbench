@@ -1,0 +1,4 @@
+ALTER TABLE mcp_endpoints ADD COLUMN ask_system_prompt TEXT NOT NULL DEFAULT '';
+ALTER TABLE mcp_endpoints ADD COLUMN ask_min_chars INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE mcp_endpoints ADD COLUMN ask_max_chars INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE mcp_endpoints ADD COLUMN ask_plain_text INTEGER NOT NULL DEFAULT 0;

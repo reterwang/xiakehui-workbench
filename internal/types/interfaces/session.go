@@ -87,6 +87,9 @@ type SessionService interface {
 	) (*types.RetrievalResult, error)
 	// AgentQA performs agent-based question answering with conversation history and streaming support.
 	AgentQA(ctx context.Context, req *types.QARequest, eventBus *event.EventBus) error
+	// CondenseAnswer rewrites an overlong draft answer within the requested
+	// character bounds using the chat model resolved for the session/agent/KB.
+	CondenseAnswer(ctx context.Context, req *types.AnswerCondenseRequest) (string, error)
 }
 
 // SessionRepository defines the session repository interface
