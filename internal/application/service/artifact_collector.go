@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/agent/skills"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
@@ -312,6 +313,40 @@ func (c *ArtifactCollector) CollectWithNotify(
 	notify func(pending int),
 ) (types.MessageArtifacts, error) {
 	return c.collect(ctx, sessionID, messageID, tenantID, outputDir, notify)
+}
+
+// CompleteMessageArtifacts captures the files available to a finished turn
+// while it still holds its sandbox lease. Both web and MCP use the same output
+// directory, history lookup, and reference rewriting.
+func (c *ArtifactCollector) CompleteMessageArtifacts(
+	ctx context.Context, sessionID, messageID string, tenantID uint64, message *types.Message,
+	delegated types.MessageArtifacts, suspended bool, notify func(int),
+) {
+	delegated = delegated.Live()
+	message.Artifacts = mergeArtifactLists(message.Artifacts, delegated)
+	c.BindArtifactsToMessage(ctx, messageID, delegated)
+
+	var previous types.MessageArtifacts
+	if c != nil && !suspended {
+		var current types.MessageArtifacts
+		if dir, skip := c.CollectTarget(ctx, sessionID); !skip {
+			if dir == "" {
+				dir = skills.ArtifactOutputDir()
+			}
+			var err error
+			current, err = c.CollectWithNotify(ctx, sessionID, messageID, tenantID, dir, notify)
+			if err != nil {
+				logger.Warnf(ctx, "artifact collect failed session=%s message=%s: %v", sessionID, messageID, err)
+			}
+		}
+		known := artifactsNewestFirst(c.SessionArtifacts(ctx, sessionID))
+		referenced := referencedArtifacts(message.Content, mergeArtifactLists(current, known))
+		previous = historyOnlyArtifacts(referenced, current)
+		message.Artifacts = mergeArtifactLists(message.Artifacts, current, referenced)
+		c.BindArtifactsToMessage(ctx, messageID, previous)
+	}
+	message.Content = rewriteArtifactReferences(message.Content, message.Artifacts)
+	message.Content = types.ClarifyArtifactVersions(message.Content, message.Artifacts, previous, types.LanguageFromContextOrDefault(ctx))
 }
 
 func (c *ArtifactCollector) collect(

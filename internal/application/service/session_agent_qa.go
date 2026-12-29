@@ -388,8 +388,15 @@ func (s *sessionService) AgentQA(
 	var agentQuery string
 	var agentImageURLs []string
 	if req.Resume == nil {
+		imageDescription := req.ImageDescription
+		if req.RequireImageUnderstanding && len(req.ImageURLs) > 0 && !agentModelSupportsVision {
+			imageDescription, err = requireQAImageDescription(ctx, req, s.modelService)
+			if err != nil {
+				return err
+			}
+		}
 		agentQuery, agentImageURLs = composeAgentImageQuery(
-			ctx, req.Query, req.ImageDescription, agentModelSupportsVision, req.ImageURLs,
+			ctx, req.Query, imageDescription, agentModelSupportsVision, req.ImageURLs,
 			agentImageDescriber(engine),
 		)
 		if agentModelSupportsVision && len(agentImageURLs) > 0 {

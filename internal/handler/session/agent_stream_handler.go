@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Tencent/WeKnora/internal/agent/skills"
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/event"
@@ -930,90 +929,9 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 			}
 		}
 
-		// Child files already exist in storage. Attach them through the same
-		// message-owned artifact path as local files, even without a sandbox.
 		delegated, _ := data.Artifacts.(types.MessageArtifacts)
-		delegated = delegated.Live()
-		h.assistantMessage.Artifacts = mergeArtifactLists(h.assistantMessage.Artifacts, delegated)
-		h.artifactCollector.BindArtifactsToMessage(context.WithoutCancel(h.ctx), h.assistantMessageID, delegated)
-
-		// Drain skill-generated files from the sandbox into persistent
-		// storage. Best-effort: any failure is logged and the turn is
-		// persisted without artifacts. Collect is a no-op when either the
-		// collector wasn't wired in, no sandbox is bound, or no files were
-		// produced — those cases must not disturb the completion path.
-		// A suspended run collects when its resumed run completes.
-		//
-		// Layouts without a separate output tree must not be collected
-		// (scanning Root would upload the whole project). Remote backends keep
-		// skills.ArtifactOutputDir(), or layout.OutputDir when advertised.
-		var previous types.MessageArtifacts
-		if h.artifactCollector != nil && suspended == nil {
-			collectCtx := context.WithoutCancel(h.ctx)
-			var artifacts types.MessageArtifacts
-			if collectDir, skip := h.artifactCollector.CollectTarget(collectCtx, h.sessionID); !skip {
-				if collectDir == "" {
-					collectDir = skills.ArtifactOutputDir()
-				}
-				var err error
-				artifacts, err = h.artifactCollector.CollectWithNotify(
-					collectCtx,
-					h.sessionID,
-					h.assistantMessageID,
-					h.tenantID,
-					collectDir,
-					h.emitArtifactsPending,
-				)
-				if err != nil {
-					logger.GetLogger(h.ctx).Warnf(
-						"artifact collect failed session=%s message=%s: %v",
-						h.sessionID, h.assistantMessageID, err,
-					)
-				}
-			}
-
-			// Resolve the files the answer names against this turn's artifacts
-			// AND the ones already recorded for the session.
-			//
-			// A turn can legitimately reference a file it did not regenerate.
-			// The first turn after a session fork is restored to the fork point,
-			// so every unchanged file is de-duplicated out of `artifacts` — yet
-			// the model still writes `sandbox:<name>` for it. Gating the
-			// rewrite on `artifacts` alone would leave those references
-			// unnormalized, and the client resolves names only against the
-			// message's own artifact list, so they would render as missing
-			// files.
-			// KnownArtifacts is oldest-first. Name matching is first-wins, so
-			// this turn shadows a regenerated file, then the latest known
-			// version (the fork-point file) beats earlier ones of the same name.
-			known := h.artifactCollector.SessionArtifacts(collectCtx, h.sessionID)
-			referenced := referencedArtifacts(
-				h.assistantMessage.Content,
-				mergeArtifactLists(artifacts, artifactsNewestFirst(known)),
-			)
-			previous = historyOnlyArtifacts(referenced, artifacts)
-
-			if attached := mergeArtifactLists(h.assistantMessage.Artifacts, artifacts, referenced); len(attached) > 0 {
-				h.assistantMessage.Artifacts = attached
-				// The answer text names generated files the way the model saw
-				// them in the sandbox. Bind those names to artifact indices now
-				// that the index space is final, so a reloaded conversation
-				// renders them instead of showing a broken link.
-				h.assistantMessage.Content = rewriteArtifactReferences(
-					h.assistantMessage.Content, attached,
-				)
-				logger.GetLogger(h.ctx).Infof(
-					"artifact collect attached %d file(s) to message=%s session=%s",
-					len(attached), h.assistantMessageID, h.sessionID,
-				)
-			}
-			// A reused reference is owned by this message too, so deleting the
-			// message that first produced the file cannot invalidate it.
-			h.artifactCollector.BindArtifactsToMessage(collectCtx, h.assistantMessageID, previous)
-		}
-		h.assistantMessage.Content = rewriteArtifactReferences(h.assistantMessage.Content, h.assistantMessage.Artifacts)
-		h.assistantMessage.Content = types.ClarifyArtifactVersions(h.assistantMessage.Content,
-			h.assistantMessage.Artifacts, previous, types.LanguageFromContextOrDefault(h.ctx))
+		h.artifactCollector.CompleteMessageArtifacts(context.WithoutCancel(h.ctx), h.sessionID, h.assistantMessageID,
+			h.tenantID, h.assistantMessage, delegated, suspended != nil, h.emitArtifactsPending)
 	}
 
 	// Fallback: if no answer events were streamed but we have a final answer,

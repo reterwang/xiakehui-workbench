@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
@@ -42,21 +43,22 @@ var errNoEndpoint = errors.New("mcp endpoint missing from request context")
 // Server wires the tool catalog onto an mcp-go server and exposes it as an
 // http.Handler.
 type Server struct {
-	kbService        interfaces.KnowledgeBaseService
-	knowledgeService interfaces.KnowledgeService
-	chunkService     interfaces.ChunkService
-	wikiService      interfaces.WikiPageService
-	sessionService   interfaces.SessionService
-	messageService   interfaces.MessageService
-	agentService     interfaces.CustomAgentService
-	kbShareService   interfaces.KBShareService
-	tenantService    interfaces.TenantService
-	resourceCatalog  interfaces.ResourceCatalog
-	fileService      interfaces.FileService
-	storageResolver  interfaces.StorageBackendResolver
-	endpointRepo     interfaces.MCPEndpointRepository
-	db               *gorm.DB
-	cfg              *config.Config
+	kbService         interfaces.KnowledgeBaseService
+	knowledgeService  interfaces.KnowledgeService
+	chunkService      interfaces.ChunkService
+	wikiService       interfaces.WikiPageService
+	sessionService    interfaces.SessionService
+	messageService    interfaces.MessageService
+	agentService      interfaces.CustomAgentService
+	kbShareService    interfaces.KBShareService
+	tenantService     interfaces.TenantService
+	resourceCatalog   interfaces.ResourceCatalog
+	fileService       interfaces.FileService
+	storageResolver   interfaces.StorageBackendResolver
+	artifactCollector *service.ArtifactCollector
+	endpointRepo      interfaces.MCPEndpointRepository
+	db                *gorm.DB
+	cfg               *config.Config
 
 	limiter   *ratelimit.Limiter
 	lastTouch sync.Map // endpoint id -> time.Time of the last last_used_at write
@@ -83,24 +85,26 @@ func NewServer(
 	resourceCatalog interfaces.ResourceCatalog,
 	fileService interfaces.FileService,
 	storageResolver interfaces.StorageBackendResolver,
+	artifactCollector *service.ArtifactCollector,
 ) *Server {
 	s := &Server{
-		kbService:        kbService,
-		knowledgeService: knowledgeService,
-		chunkService:     chunkService,
-		wikiService:      wikiService,
-		sessionService:   sessionService,
-		messageService:   messageService,
-		agentService:     agentService,
-		kbShareService:   kbShareService,
-		tenantService:    tenantService,
-		endpointRepo:     endpointRepo,
-		db:               db,
-		cfg:              cfg,
-		resourceCatalog:  resourceCatalog,
-		fileService:      fileService,
-		storageResolver:  storageResolver,
-		limiter:          ratelimit.New(redisClient, rateLimitKeyPrefix, time.Minute, ""),
+		kbService:         kbService,
+		knowledgeService:  knowledgeService,
+		chunkService:      chunkService,
+		wikiService:       wikiService,
+		sessionService:    sessionService,
+		messageService:    messageService,
+		agentService:      agentService,
+		kbShareService:    kbShareService,
+		tenantService:     tenantService,
+		endpointRepo:      endpointRepo,
+		db:                db,
+		cfg:               cfg,
+		resourceCatalog:   resourceCatalog,
+		fileService:       fileService,
+		storageResolver:   storageResolver,
+		artifactCollector: artifactCollector,
+		limiter:           ratelimit.New(redisClient, rateLimitKeyPrefix, time.Minute, ""),
 	}
 	// The local fallback map only grows without periodic eviction; the server
 	// lives for the whole process so the cleanup goroutine never stops.
@@ -125,7 +129,16 @@ func NewServer(
 // Handler returns the http.Handler to mount under /mcp/:endpoint_id. The
 // caller must run MCPEndpointAuth first; the handler trusts the context.
 func (s *Server) Handler() http.Handler {
-	return s.handler
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.Body != nil {
+			if r.ContentLength > maxMCPRequestBodyBytes {
+				http.Error(w, "MCP request body is too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxMCPRequestBodyBytes)
+		}
+		s.handler.ServeHTTP(w, r)
+	})
 }
 
 const serverInstructions = "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope, " +

@@ -78,9 +78,10 @@ type PipelineRequest struct {
 	DataAnalysisEnabled bool `json:"-"`
 
 	// Image / multimodal support
-	Images                  []string `json:"-"`
-	VLMModelID              string   `json:"-"`
-	ChatModelSupportsVision bool     `json:"-"`
+	Images                    []string `json:"-"`
+	VLMModelID                string   `json:"-"`
+	ChatModelSupportsVision   bool     `json:"-"`
+	RequireImageUnderstanding bool     `json:"-"`
 
 	// File attachments support
 	Attachments MessageAttachments `json:"-"`

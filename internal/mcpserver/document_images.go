@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -91,9 +90,19 @@ func readMCPImage(ctx context.Context, files interfaces.FileService, reference s
 	if len(data) > mcpImageMaxBytes {
 		return nil, "", fmt.Errorf("image exceeds MCP size budget")
 	}
-	mime := http.DetectContentType(data)
-	if !strings.HasPrefix(mime, "image/") || (mime != "image/png" && mime != "image/jpeg" && mime != "image/gif" && mime != "image/webp") {
+	mime := mcpImageType(data)
+	if mime == "" {
 		return nil, "", fmt.Errorf("unsupported image format")
 	}
 	return data, mime, nil
+}
+
+func mcpImageType(data []byte) string {
+	mime := http.DetectContentType(data)
+	switch mime {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mime
+	default:
+		return ""
+	}
 }
