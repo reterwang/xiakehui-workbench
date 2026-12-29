@@ -10,6 +10,7 @@ import (
 )
 
 type parentOwnerKey struct{}
+type parentHeartbeatKey struct{}
 
 // AcquireParent attaches a new engine to an unfinished task after its prior
 // engine lease expires. Completed groups never revive. Automatic recovery uses
@@ -72,10 +73,10 @@ func (b *Binding) Context(ctx context.Context) context.Context {
 
 // Start renews the parent lease until the returned cleanup function is called.
 func (b *Binding) Start(ctx context.Context) (context.Context, func()) {
-	if b.ParentOwner == "" {
+	if b.ParentOwner == "" || ctx.Value(parentHeartbeatKey{}) == b {
 		return ctx, func() {}
 	}
-	ctx, cancel := context.WithCancel(b.Context(ctx))
+	ctx, cancel := context.WithCancel(context.WithValue(b.Context(ctx), parentHeartbeatKey{}, b))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

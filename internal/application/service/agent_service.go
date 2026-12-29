@@ -12,6 +12,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/approval"
+	"github.com/Tencent/WeKnora/internal/agent/collaboration"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/skills"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
@@ -370,6 +371,15 @@ func (s *agentService) CreateAgentEngine(
 	engine.SetDesktopEnabled(s.lookupSessionDesktopEnabled(ctx, sessionID, config))
 
 	return engine, nil
+}
+
+func (s *agentService) agentCollaborationBinding(
+	ctx context.Context, cfg *types.AgentConfig, sessionID, messageID string,
+) (*collaboration.Binding, error) {
+	if s.collaboration == nil {
+		return nil, nil
+	}
+	return s.collaboration.bindingForTurn(ctx, cfg, sessionID, messageID)
 }
 
 // attachBackgroundWork gives the run its background-notice tracker and, when
