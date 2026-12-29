@@ -7,15 +7,17 @@ import time
 import unittest
 import uuid
 import zipfile
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.testclient import TestClient
 
 from zloop_adapter.config import Config
-from zloop_adapter.runner import RunnerError, _error_code
+from zloop_adapter.runner import CliRunner, RunnerError, _error_code
 from zloop_adapter.security import sign_request
 from zloop_adapter.server import create_app
 from zloop_adapter.service import AdapterService
@@ -98,6 +100,73 @@ class SkillImportTests(unittest.TestCase):
                   "expected_sso_uid": f"uid-{user}", "request_id": uuid.uuid4().hex, **overrides}
         token = sign_request(self.private, "test", claims, "POST", path, body)
         return self.client.post(path, content=body, headers={"Authorization": f"Bearer {token}"})
+
+    def test_connection_preserves_renewable_binding_and_reports_expired_session(self):
+        binding = self.bind("alice")
+        worker = self.service._worker_path(binding["worker_ref"])
+        binary = self.config.state_root / "zloop"
+        binary.write_bytes(b"fixture")
+        self.service.runner = CliRunner(
+            binary, hashlib.sha256(binary.read_bytes()).hexdigest(), "production",
+            self.config.state_root, self.config.authorize_origins,
+        )
+        now = datetime.now(timezone.utc)
+        past, future = (now - timedelta(days=1)).isoformat(), (now + timedelta(days=1)).isoformat()
+        sessions = worker / "zloop" / "sessions"
+        sessions.mkdir(parents=True)
+        slot = sessions / ("a" * 64 + ".json")
+        session = {"environment": "production", "sso_uid": "uid-alice",
+                   "access_expires_at": past, "refresh_expires_at": future}
+        slot.write_text(json.dumps(session))
+        other_slot = sessions / ("b" * 64 + ".json")
+        other_slot.write_text(json.dumps(dict(session, environment="test", refresh_expires_at=past)))
+
+        def connection_request(method, path, operation, body=b""):
+            claims = {"iss": self.config.issuer, "aud": self.config.audience,
+                      "principal_type": "web_user", "connector_id": self.config.connector_id,
+                      "sub": "alice", "workspace_id": "1", "workspace_member": True,
+                      "operation": operation, "expected_sso_uid": "uid-alice",
+                      "request_id": uuid.uuid4().hex}
+            token = sign_request(self.private, "test", claims, method, path, body)
+            return self.client.request(method, path, content=body, headers={"Authorization": f"Bearer {token}"})
+
+        def status():
+            reply = connection_request("GET", "/v1/me", "status")
+            self.assertEqual(reply.status_code, 200)
+            return reply.json()["data"]["authorization"]["status"]
+
+        def check():
+            return connection_request("POST", "/v1/check-connection", "connection_check", b"{}")
+
+        self.assertEqual(status(), "active")
+        runner = self.service.runner
+        runner.run = AsyncMock(return_value={"ok": True, "data": {"profile": {"sso_uid": "uid-alice"}}})
+        # The adapter invokes the normal CLI check with the original worker and keeps its binding.
+        self.assertEqual(check().status_code, 200)
+        runner.run.assert_awaited_once_with(worker, ("user", "+current", "--no-cache"))
+        for error, expected in (
+            ({"type": "auth_error", "status_code": 403}, "FORBIDDEN"),
+            ({"type": "auth_error", "status_code": 401}, "UPSTREAM_AUTH_FAILED"),
+            ({"type": "auth_error", "status_code": 429}, "RATE_LIMITED"),
+            ({"type": "auth_error", "status_code": 504}, "UPSTREAM_TIMEOUT"),
+            ({"type": "auth_error", "status_code": 503}, "CLI_FAILED"),
+        ):
+            runner.run.side_effect = RunnerError(_error_code({"error": error}))
+            self.assertEqual(check().json()["error"]["code"], expected)
+            self.assertEqual(status(), "active")
+        self.assertEqual(self.service.store.get_binding("alice")["revision"], binding["revision"])
+
+        slot.write_text(json.dumps(dict(session, refresh_expires_at=past)))
+        runner.run.reset_mock()
+        self.assertEqual(status(), "reauth_required")
+        self.assertEqual(check().json()["error"]["code"], "REAUTH_REQUIRED")
+        runner.run.assert_not_awaited()
+
+        slot.write_text(json.dumps(session))
+        runner.run.side_effect = RunnerError(_error_code({"error": {"error_code": "session_revoked"}}))
+        self.assertEqual(check().json()["error"]["code"], "REAUTH_REQUIRED")
+        self.assertEqual(status(), "reauth_required")
+        self.assertEqual(self.service.store.get_binding("alice")["revision"], binding["revision"] + 1)
 
     def test_personal_selection_pins_version_and_never_accepts_external_identifiers(self):
         self.assertEqual(self.client.post("/v1/skills/list", json={"page": 1}).status_code, 401)

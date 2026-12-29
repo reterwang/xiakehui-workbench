@@ -13,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -31,6 +32,7 @@ _ERROR_MESSAGES = {
     "FORBIDDEN": "The upstream service denied this operation.",
     "RATE_LIMITED": "The upstream service rate limit was reached.",
     "UPSTREAM_TIMEOUT": "The zloop command timed out.",
+    "UPSTREAM_AUTH_FAILED": "Zloop could not verify this request's authorization. Check the connection and retry.",
     "UPSTREAM_SCHEMA_MISMATCH": "The CLI response did not match the supported contract.",
     "UPSTREAM_OUTPUT_TOO_LARGE": "The CLI response exceeded the configured size limit.",
     "CLI_FAILED": "The zloop command could not be completed.",
@@ -127,18 +129,23 @@ def _error_code(envelope: Any) -> str:
         marker = None
     if marker in {"SKILL_FORBIDDEN", "HUB_SKILL_NOT_FOUND"}:
         return "SKILL_FORBIDDEN"
-    if marker in {"missing_auth", "not_authenticated", "auth_required"}:
-        return "AUTH_REQUIRED"
-    if status == 401 or category == "auth_error" or marker in {
-        "token_expired", "session_expired", "invalid_token", "reauth_required"
-    }:
-        return "REAUTH_REQUIRED"
-    if status == 403 or category == "permission_error":
-        return "FORBIDDEN"
     if status == 429 or category == "rate_limit_error":
         return "RATE_LIMITED"
     if status in (408, 504) or category == "timeout_error":
         return "UPSTREAM_TIMEOUT"
+    if category == "network_error" or (type(status) is int and 500 <= status <= 599):
+        return "CLI_FAILED"
+    if marker in {"missing_auth", "not_authenticated", "auth_required"}:
+        return "AUTH_REQUIRED"
+    if marker in {
+        "session_expired", "session_revoked", "reauth_required", "refresh_token_expired",
+        "refresh_token_revoked", "invalid_refresh_token", "invalid_grant",
+    }:
+        return "REAUTH_REQUIRED"
+    if status == 403 or category == "permission_error":
+        return "FORBIDDEN"
+    if status == 401 or category == "auth_error" or marker in {"token_expired", "invalid_token"}:
+        return "UPSTREAM_AUTH_FAILED"
     return "CLI_FAILED"
 
 
@@ -239,6 +246,36 @@ class CliRunner:
                 raise RunnerError("CLI_FAILED")
         except OSError as error:
             raise RunnerError("CLI_FAILED") from error
+
+    def session_expired(self, private_dir: Path, uid: str) -> bool:
+        """Read the pinned CLI's local session metadata without invoking the CLI."""
+        try:
+            sessions = self._private_directory(private_dir) / "zloop" / "sessions"
+            self._check_path_components(sessions)
+            matching = []
+            for path in sessions.glob("*.json"):
+                if not re.fullmatch(r"[a-f0-9]{64}\.json", path.name):
+                    continue
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                    continue
+                with path.open(encoding="utf-8") as source:
+                    data = _strict_json(source.read(65537))
+                if (isinstance(data, dict) and data.get("environment") == self.environment
+                        and data.get("sso_uid") == uid):
+                    matching.append(data)
+            if len(matching) != 1:
+                return False
+            metadata = matching[0]
+            access, refresh = (
+                datetime.fromisoformat(metadata[key]) for key in ("access_expires_at", "refresh_expires_at")
+            )
+            if access.tzinfo is None or refresh.tzinfo is None:
+                return False
+            return max(access, refresh) <= datetime.now(timezone.utc)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            # Missing or unfamiliar metadata cannot prove authorization expired.
+            return False
 
     def _environment(self, private_dir: Path) -> dict[str, str]:
         paths = {
