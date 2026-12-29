@@ -47,19 +47,19 @@ let timer: ReturnType<typeof setTimeout> | undefined
 const states = ['pending', 'processing', 'completed', 'partial_failed', 'failed', 'cancelled']
 const columns = computed(() => [
   ...(canRetry.value ? [{ colKey: 'row-select', type: 'multiple' as const, width: 46, checkProps: ({row}: {row: ProcessingTask}) => ({disabled: !row.retryable_steps}) }] : []),
-  {colKey: 'title', title: t('processingTasks.document'), minWidth: 240},
-  {colKey: 'source', title: t('processingTasks.source'), width: 110},
-  {colKey: 'state', title: t('processingTasks.status'), width: 130},
-  {colKey: 'updated_at', title: t('processingTasks.updated'), width: 170},
-  {colKey: 'actions', title: t('processingTasks.actions'), width: 230},
+  {colKey: 'title', title: t('processingTasks.document'), minWidth: 180},
+  {colKey: 'source', title: t('processingTasks.source'), width: 100},
+  {colKey: 'state', title: t('processingTasks.status'), width: 120},
+  {colKey: 'updated_at', title: t('processingTasks.updated'), width: 160},
+  {colKey: 'actions', title: t('processingTasks.actions'), width: 250},
 ])
 const syncColumns = computed(() => [
-  {colKey: 'source_name', title: t('processingTasks.source'), width: 160},
+  {colKey: 'source_name', title: t('processingTasks.source'), minWidth: 160, ellipsis: true},
   {colKey: 'status', title: t('processingTasks.status'), width: 120},
   {colKey: 'items_total', title: t('processingTasks.total'), width: 90},
   {colKey: 'items_failed', title: t('processingTasks.failed'), width: 90},
-  {colKey: 'started_at', title: t('processingTasks.started'), minWidth: 170},
-  {colKey: 'actions', title: t('processingTasks.actions'), width: 140},
+  {colKey: 'started_at', title: t('processingTasks.started'), width: 160},
+  {colKey: 'actions', title: t('processingTasks.actions'), width: 190},
 ])
 const tone = (value: string): 'success' | 'warning' | 'danger' | 'primary' | 'default' =>
   value === 'completed' || value === 'success' ? 'success' : value === 'failed' ? 'danger' : value === 'partial_failed' || value === 'partial' ? 'warning' : value === 'processing' || value === 'running' ? 'primary' : 'default'
@@ -142,41 +142,82 @@ onBeforeUnmount(() => {revision++; if (timer) clearTimeout(timer)})
 </script>
 
 <template>
-  <div class="resource-list-content processing-tasks">
-    <div class="resource-list-main">
+  <div class="processing-tasks">
+    <div class="processing-main">
+      <div class="processing-breadcrumb">
+        <t-button size="small" variant="text" @click="router.push({path: basePath, query: route.query})">
+          <template #icon><t-icon name="chevron-left" /></template>
+          {{ kbName || t('processingTasks.back') }}
+        </t-button>
+      </div>
       <div class="processing-header">
-        <div>
-          <div class="processing-breadcrumb"><t-button variant="text" @click="router.push({path: basePath, query: route.query})"><t-icon name="chevron-left" />{{ kbName || t('processingTasks.back') }}</t-button></div>
+        <div class="processing-heading">
           <h2><t-icon name="queue" />{{ t('processingTasks.title') }}</h2>
           <p>{{ t('processingTasks.description') }}</p>
         </div>
-        <div class="processing-controls"><span>{{ t('processingTasks.autoRefresh') }}</span><t-switch v-model="autoRefresh" size="small" /><t-button variant="outline" :loading="loading" @click="load"><template #icon><t-icon name="refresh" /></template>{{ t('processingTasks.refresh') }}</t-button></div>
+        <div class="processing-controls">
+          <span>{{ t('processingTasks.autoRefresh') }}</span>
+          <t-switch v-model="autoRefresh" size="small" :aria-label="t('processingTasks.autoRefresh')" />
+          <t-button size="small" variant="outline" :loading="loading" @click="load">
+            <template #icon><t-icon name="refresh" /></template>
+            {{ t('processingTasks.refresh') }}
+          </t-button>
+        </div>
       </div>
-      <t-tabs v-model="tab"><t-tab-panel value="documents" :label="t('processingTasks.documents')" /><t-tab-panel value="sync" :label="t('processingTasks.sync')" /></t-tabs>
+      <t-tabs v-model="tab" size="medium"><t-tab-panel value="documents" :label="t('processingTasks.documents')" /><t-tab-panel value="sync" :label="t('processingTasks.sync')" /></t-tabs>
       <template v-if="tab === 'documents'">
-        <div class="processing-summary"><t-button v-for="item in states" :key="item" :variant="state === item ? 'base' : 'text'" :theme="state === item ? 'primary' : 'default'" @click="state = state === item ? '' : item">{{ statusName(item) }} <strong>{{ counts[item] || 0 }}</strong></t-button></div>
+        <div class="processing-summary">
+          <t-button v-for="item in states" :key="item" size="small" :variant="state === item ? 'base' : 'text'" :theme="state === item ? 'primary' : 'default'" @click="state = state === item ? '' : item">
+            <span class="processing-count">{{ statusName(item) }} <strong>{{ counts[item] || 0 }}</strong></span>
+          </t-button>
+        </div>
         <div class="processing-toolbar">
-          <t-input v-model="query" clearable :placeholder="t('processingTasks.search')" @enter="page = 1; load()" @clear="page = 1; load()"><template #prefix-icon><t-icon name="search" /></template></t-input>
-          <t-select v-model="sourceBatch" clearable filterable :placeholder="t('processingTasks.batchFilter')" :options="Object.entries(batches).map(([value,label]) => ({value,label}))" />
+          <t-input v-model="query" class="processing-search" clearable :placeholder="t('processingTasks.search')" @enter="page = 1; load()" @clear="page = 1; load()"><template #prefix-icon><t-icon name="search" /></template></t-input>
+          <t-select v-model="sourceBatch" class="processing-batch" clearable filterable :placeholder="t('processingTasks.batchFilter')" :options="Object.entries(batches).map(([value,label]) => ({value,label}))" />
           <t-popconfirm v-if="canRetry" :content="t('processingTasks.retryConfirm')" @confirm="retry(tasks.filter(row => selected.includes(row.id)))"><t-button :disabled="!selected.length || busy" :loading="busy"><template #icon><t-icon name="refresh" /></template>{{ t('processingTasks.retrySelected') }} ({{ selected.length }})</t-button></t-popconfirm>
         </div>
         <t-alert v-if="error" theme="error" :message="error" />
-        <div class="data-table-shell"><t-table row-key="id" :data="tasks" :columns="columns" :loading="loading" :selected-row-keys="selected" hover @select-change="selectRows">
-          <template #title="{row}"><div class="processing-document"><t-button variant="text" @click="openDetail(row)">{{ row.title }}</t-button><small v-if="row.batch_label">{{ t('processingTasks.batch') }}: {{ row.batch_label }}</small><small v-if="!row.history_available">{{ t('processingTasks.legacy') }}</small></div></template>
+        <div class="processing-table"><t-table row-key="id" size="small" table-layout="fixed" :table-content-width="canRetry ? 'max(100%, 856px)' : 'max(100%, 810px)'" :data="tasks" :columns="columns" :loading="loading" :selected-row-keys="selected" hover @select-change="selectRows">
+          <template #title="{row}">
+            <div class="processing-document">
+              <t-button size="small" variant="text" class="processing-document-title" :title="row.title" @click="openDetail(row)">
+                {{ row.title }}
+              </t-button>
+              <small v-if="row.batch_label">{{ t('processingTasks.batch') }}: {{ row.batch_label }}</small>
+              <small v-if="!row.history_available">{{ t('processingTasks.legacy') }}</small>
+            </div>
+          </template>
           <template #source="{row}">{{ sourceName(row.source) }}</template>
           <template #state="{row}"><t-tag :theme="tone(row.state)" variant="light">{{ statusName(row.state) }}</t-tag><small v-if="row.failed_steps" class="processing-failure">{{ t('processingTasks.failedSteps', {count: row.failed_steps}) }}</small></template>
           <template #updated_at="{row}">{{ date(row.updated_at) }}</template>
-          <template #actions="{row}"><t-button variant="text" @click="openDetail(row)">{{ t('processingTasks.details') }}</t-button><t-popconfirm v-if="canRetry && row.retryable_steps" :content="t('processingTasks.retryConfirm')" @confirm="retry([row])"><t-button variant="text" :disabled="busy">{{ t('processingTasks.retryFailed') }}</t-button></t-popconfirm><t-popconfirm v-if="canRetry && !['pending','processing','cancelled'].includes(row.state)" theme="warning" :content="t('processingTasks.rebuildConfirm')" @confirm="rebuild(row)"><t-button variant="text" theme="warning" :disabled="busy">{{ t('processingTasks.rebuild') }}</t-button></t-popconfirm></template>
+          <template #actions="{row}">
+            <div class="processing-actions">
+              <t-button size="small" variant="text" @click="openDetail(row)">{{ t('processingTasks.details') }}</t-button>
+              <t-popconfirm v-if="canRetry && row.retryable_steps" :content="t('processingTasks.retryConfirm')" @confirm="retry([row])">
+                <t-button size="small" variant="text" :disabled="busy">{{ t('processingTasks.retryFailed') }}</t-button>
+              </t-popconfirm>
+              <t-popconfirm v-if="canRetry && !['pending','processing','cancelled'].includes(row.state)" theme="warning" :content="t('processingTasks.rebuildConfirm')" @confirm="rebuild(row)">
+                <t-button size="small" variant="text" theme="warning" :disabled="busy">{{ t('processingTasks.rebuild') }}</t-button>
+              </t-popconfirm>
+            </div>
+          </template>
         </t-table></div>
         <t-pagination v-model="page" :total="total" :page-size="20" :show-page-size="false" @current-change="load" />
       </template>
       <template v-else>
         <t-alert theme="info" :message="t('processingTasks.syncHint')" />
         <t-alert v-if="error" theme="error" :message="error" />
-        <div class="data-table-shell"><t-table row-key="id" :data="syncs" :columns="syncColumns" :loading="loading" hover>
+        <div class="processing-table"><t-table row-key="id" size="small" table-layout="fixed" table-content-width="max(100%, 810px)" :data="syncs" :columns="syncColumns" :loading="loading" hover>
           <template #status="{row}"><t-tag :theme="tone(row.status)" variant="light">{{ statusName(row.status) }}</t-tag></template>
           <template #started_at="{row}">{{ date(row.started_at) }}</template>
-          <template #actions="{row}"><t-button variant="text" @click="syncDetail={id:row.data_source_id,name:row.source_name};syncDrawer=true">{{ t('processingTasks.details') }}</t-button><t-popconfirm v-if="canRetry && ['failed','partial'].includes(row.status)" :content="t('processingTasks.syncConfirm')" @confirm="resync(row.data_source_id)"><t-button variant="text" :disabled="busy">{{ t('processingTasks.resync') }}</t-button></t-popconfirm></template>
+          <template #actions="{row}">
+            <div class="processing-actions">
+              <t-button size="small" variant="text" @click="syncDetail={id:row.data_source_id,name:row.source_name};syncDrawer=true">{{ t('processingTasks.details') }}</t-button>
+              <t-popconfirm v-if="canRetry && ['failed','partial'].includes(row.status)" :content="t('processingTasks.syncConfirm')" @confirm="resync(row.data_source_id)">
+                <t-button size="small" variant="text" :disabled="busy">{{ t('processingTasks.resync') }}</t-button>
+              </t-popconfirm>
+            </div>
+          </template>
         </t-table></div>
         <t-pagination v-model="syncPage" :total="syncTotal" :page-size="20" :show-page-size="false" @current-change="load" />
       </template>
@@ -197,15 +238,125 @@ onBeforeUnmount(() => {revision++; if (timer) clearTimeout(timer)})
 </template>
 
 <style scoped lang="less">
-.processing-tasks {height:100%;overflow:auto;}
-.processing-header {display:flex;justify-content:space-between;gap:var(--td-comp-margin-xl);padding-bottom:var(--td-comp-paddingTB-xl);h2{display:flex;align-items:center;gap:var(--td-comp-margin-s);font-size:var(--app-text-xl);color:var(--td-text-color-primary);}p{color:var(--td-text-color-secondary);}}
-.processing-controls,.processing-toolbar,.processing-summary{display:flex;align-items:center;gap:var(--td-comp-margin-s);flex-wrap:wrap;}
-.processing-toolbar,.processing-summary{margin:var(--td-comp-margin-l) 0;}
-.processing-toolbar :deep(.t-input__wrap),.processing-toolbar :deep(.t-select__wrap){flex:1;min-width:200px;max-width:320px;}
-.processing-document{display:flex;flex-direction:column;align-items:flex-start;small{color:var(--td-text-color-placeholder);word-break:break-all;}}
+@import (reference) '@/components/css/resource-card.less';
+
+.processing-tasks { .resource-list-content(); }
+.processing-main { .resource-list-main(); }
+
+.processing-breadcrumb {
+  margin-bottom: var(--app-space-2);
+
+  .t-button {
+    height: auto;
+    max-width: 100%;
+    padding-inline: 0;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+}
+
+.processing-header,
+.processing-controls,
+.processing-toolbar,
+.processing-summary,
+.processing-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--app-space-2);
+}
+
+.processing-header {
+  justify-content: space-between;
+  gap: var(--app-space-3);
+  margin-bottom: var(--app-space-3);
+}
+
+.processing-heading {
+  flex: 1 1 22rem;
+  min-width: 0;
+
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-2);
+    margin: 0;
+    font-size: var(--app-text-xl);
+    color: var(--td-text-color-primary);
+  }
+
+  p {
+    margin: var(--app-space-1) 0 0;
+    color: var(--td-text-color-secondary);
+  }
+}
+
+.processing-toolbar,
+.processing-summary {
+  margin: var(--app-space-3) 0;
+}
+
+.processing-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--app-space-1);
+}
+
+.processing-toolbar {
+  .processing-search,
+  .processing-batch {
+    min-width: min(100%, 11rem);
+  }
+
+  .processing-search {
+    flex: 0 1 17rem;
+    width: auto;
+  }
+
+  .processing-batch {
+    flex: 0 1 13rem;
+    width: auto;
+  }
+}
+
+.processing-table {
+  margin-top: var(--app-space-3);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-sm);
+  overflow: hidden;
+}
+
+.processing-actions {
+  gap: var(--app-space-1);
+}
+
+.processing-document {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+
+  .processing-document-title {
+    display: block;
+    max-width: 100%;
+    padding-inline: 0;
+    text-align: start;
+
+    :deep(.t-button__text) {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  small {
+    color: var(--td-text-color-placeholder);
+    overflow-wrap: anywhere;
+  }
+}
 .processing-failure{display:block;color:var(--td-warning-color);margin-top:var(--td-comp-margin-xs);}
 .processing-footnote{color:var(--td-text-color-placeholder);margin-top:var(--td-comp-margin-l);}
 .processing-step{display:flex;justify-content:space-between;gap:var(--td-comp-margin-m);padding:var(--td-comp-paddingTB-m) 0;border-bottom:1px solid var(--td-component-stroke);strong{margin-right:var(--td-comp-margin-s);}p{color:var(--td-warning-color);}}
 :deep(.t-pagination){margin-top:var(--td-comp-margin-l);}
-@media(max-width:900px){.processing-header{flex-direction:column;}.processing-toolbar{align-items:stretch;}}
 </style>
