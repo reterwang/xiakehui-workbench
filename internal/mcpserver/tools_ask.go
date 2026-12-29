@@ -133,38 +133,53 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	}
 	question, ok := req.GetArguments()["question"].(string)
 	if _, supplied := req.GetArguments()["question"]; supplied && !ok {
+		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s err=question must be a string", ep.ID)
 		return mcp.NewToolResultError("question must be a string"), nil
 	}
 	question = strings.TrimSpace(question)
-	uploads, err := parseAskImages(req)
+
+	selectors, err := optionalKnowledgeBaseSelectors(req)
 	if err != nil {
+		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s err=%v", ep.ID, err)
 		return mcp.NewToolResultError(err.Error()), nil
 	}
+	agent, err := s.resolveAskAgent(ctx, ep)
+	if err != nil {
+		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s err=%v", ep.ID, err)
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	var uploads []askImageUpload
+	if !agent.Config.ImageUploadEnabled {
+		if hasSuppliedAskImages(req) {
+			if question == "" {
+				logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s agent=%s err=images_unsupported (image upload disabled)", ep.ID, agent.ID)
+				return mcp.NewToolResultError("images_unsupported: image upload is not enabled for the endpoint's agent"), nil
+			}
+			logger.Warnf(ctx, "[mcpserver] ignoring ask images on text question: endpoint=%s agent=%s (image upload disabled)", ep.ID, agent.ID)
+		}
+	} else {
+		uploads, err = parseAskImages(req)
+		if err != nil {
+			logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s agent=%s err=%v", ep.ID, agent.ID, err)
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+	}
 	if question == "" && len(uploads) == 0 {
+		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s err=question is required when no images are provided", ep.ID)
 		return mcp.NewToolResultError("question is required when no images are provided"), nil
 	}
 	query := question
 	if query == "" {
 		query = types.UploadOnlyQuestion(types.LanguageFromContextOrDefault(ctx))
 	}
-
-	selectors, err := optionalKnowledgeBaseSelectors(req)
-	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	}
-	agent, err := s.resolveAskAgent(ctx, ep)
-	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if len(uploads) > 0 && !agent.Config.ImageUploadEnabled {
-		return mcp.NewToolResultError("images_unsupported: image upload is not enabled for the endpoint's agent"), nil
-	}
 	kbIDs, err := s.resolveAskKnowledgeBases(ctx, ep, agent, selectors)
 	if err != nil {
+		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s err=%v", ep.ID, err)
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	session, err := s.resolveAskSession(ctx, ep, req.GetString("session_id", ""), query)
 	if err != nil {
+		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s err=%v", ep.ID, err)
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 
@@ -185,6 +200,7 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	}
 	message, err := s.runQA(ctx, ep, session, agent, question, query, kbIDs, uploads, reportProgress)
 	if err != nil {
+		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s session=%s err=%v", ep.ID, session.ID, err)
 		return mcp.NewToolResultErrorFromErr("failed to answer", err), nil
 	}
 	answer, refs := message.Content, summarizeReferences(message.KnowledgeReferences)

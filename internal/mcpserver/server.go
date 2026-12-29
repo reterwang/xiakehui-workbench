@@ -160,7 +160,8 @@ func endpointFromContext(ctx context.Context) (*types.MCPEndpoint, error) {
 	return ep, nil
 }
 
-// filterTools hides catalog entries the endpoint did not enable.
+// filterTools hides catalog entries the endpoint did not enable, and strips
+// ask.images when the endpoint's agent does not allow image uploads.
 func (s *Server) filterTools(ctx context.Context, all []mcp.Tool) []mcp.Tool {
 	ep, err := endpointFromContext(ctx)
 	if err != nil {
@@ -168,9 +169,25 @@ func (s *Server) filterTools(ctx context.Context, all []mcp.Tool) []mcp.Tool {
 	}
 	out := make([]mcp.Tool, 0, len(all))
 	for _, t := range all {
-		if ep.HasTool(t.Name) {
-			out = append(out, t)
+		if !ep.HasTool(t.Name) {
+			continue
 		}
+		if t.Name == types.MCPEndpointToolAsk && s.agentService != nil {
+			agent, err := s.resolveAskAgent(ctx, ep)
+			if err != nil || !agent.Config.ImageUploadEnabled {
+				copied := t
+				props := make(map[string]any, len(t.InputSchema.Properties))
+				for k, v := range t.InputSchema.Properties {
+					if k == "images" {
+						continue
+					}
+					props[k] = v
+				}
+				copied.InputSchema.Properties = props
+				t = copied
+			}
+		}
+		out = append(out, t)
 	}
 	return out
 }

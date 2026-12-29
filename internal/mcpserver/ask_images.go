@@ -42,9 +42,20 @@ func askImageSchema() mcp.ToolOption {
 	)
 }
 
+func hasSuppliedAskImages(req mcp.CallToolRequest) bool {
+	raw, supplied := req.GetArguments()["images"]
+	if !supplied || raw == nil {
+		return false
+	}
+	if items, ok := raw.([]any); ok && len(items) == 0 {
+		return false
+	}
+	return true
+}
+
 func parseAskImages(req mcp.CallToolRequest) ([]askImageUpload, error) {
 	raw, supplied := req.GetArguments()["images"]
-	if !supplied {
+	if !supplied || raw == nil {
 		return nil, nil
 	}
 	items, ok := raw.([]any)

@@ -2,6 +2,13 @@
 
 本文件保存中文批次记录，最新记录置顶，当前规则见根目录 AGENTS.md。历史记录反映当时的决策与执行，不作为当前指令；0001 中的旧审批、索引及回滚说明已由当前规范替代，其历史校验结论不代表本轮重新验证。
 
+## 0270 第270批－修复 MCP ask 未开启图片上传时的兼容性并按智能体能力隐藏 images 参数（修复，2026-12-29）
+
+- **Plan** 第 0269 批上线正式服 `192.168.95.82` 后，「智能客服Ai」端点（绑定 `builtin-quick-answer`，其 `image_upload_enabled=false`）出现调用方 101ms 内返回 `McpAskError` 且未写入 `messages` 的问题；已立即回滚至旧镜像恢复。定位原因系合入 `codex/mcp-ask-images-evidence` 后，`tools/list` 无条件向调用方暴露了 `ask.images` 参数，且 `handleAsk` 在入口对 `images`（含 `images: null`、非 `{data}` 格式或任意带图参数）直接报错拒绝。本次修复在不影响开启图片上传端点的前提下恢复纯文字调用兼容性，并补齐入口错误日志便于后续排查。
+- **Do** 在 `internal/mcpserver/ask_images.go` 将 `images: null` 视作未传图，并新增 `hasSuppliedAskImages`；在 `internal/mcpserver/tools_ask.go` 调整 `handleAsk` 顺序先解析智能体：未开启图片上传时，纯发图（`question` 为空）仍返回 `images_unsupported`，带文字的问题忽略 `images` 参数并打警告日志后按文字问答继续执行；所有 `handleAsk` 工具错误返回补充精简 `logger.Warnf`（不打印 Base64 或敏感正文）。在 `internal/mcpserver/server.go` 的 `filterTools` 中，若端点绑定智能体未开启图片上传（或解析失败），浅拷贝 `ask` 工具定义并移除 `images` 属性，不修改共享工具目录。同步更新并新增 `internal/mcpserver/ask_contract_test.go` 单测覆盖 `null`、带图文字降级、纯图拒绝及 `filterTools` 隔离行为。
+- **Check** `go test -count=1 ./internal/mcpserver/... ./internal/router/...`（2.176s / 2.310s）、`go vet ./internal/mcpserver/... ./internal/router/...`、`make build && make clean`、`git diff --check` 全部退出码 0 通过。本次为纯后端改动，未修改前端与数据库迁移。
+- **Act** 在 `agy/fix/mcp-ask-images-compat` 分支完成修复并提交推送，待用户创建并合并 PR 至 `main` 后，从最新 `main` 重新构建后端（复用 BuildKit 缓存）并仅热换正式服 `app` 容器即可重新上线。
+
 ## 0269 第269批－MCP 端点支持问答系统提示词、字数限制与纯净回复模式（功能，2026-12-29）
 
 - **Plan** 解决外部 MCP 调用方请求 `ask` 工具（如线上「智能客服Ai」端点接入「智能客服 QA」知识库）时回复偏长、缺少真人客服口吻及纯文本返回附带 `Sources:` / `session_id:` 尾巴的问题；同时纳入快速问答未配置 `max_completion_tokens` 时的默认值兜底、项目协作文档与架构图。基于已合入 PR #33 的最新 `origin/main`（`ede5764`）实施，不硬编码特定端点名，不影响网页端及其他 MCP 端点。
