@@ -49,7 +49,7 @@ func (s *stubDataSourceService) ValidateFeishuWikiParent(
 }
 
 func (s *stubDataSourceService) ValidateFeishuWikiParents(
-	_ context.Context, links []string, source *types.DataSource, credentials map[string]interface{},
+	_ context.Context, links []string, source *types.DataSource, credentials map[string]interface{}, _ ...string,
 ) ([]types.Resource, error) {
 	return s.validateWikiParents(links, source, credentials)
 }

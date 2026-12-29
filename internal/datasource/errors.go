@@ -19,10 +19,11 @@ var (
 	ErrDataSourceNotActive = errors.New("data source is not active")
 
 	// Configuration errors
-	ErrInvalidConfig             = errors.New("invalid configuration")
-	ErrInvalidCredentials        = errors.New("invalid credentials")
-	ErrFeishuUserReauthorization = errors.New("飞书账号授权已失效，请在数据源第二步重新授权")
-	ErrFeishuOAuthUnavailable    = errors.New("飞书账号授权未配置，请联系平台管理员")
+	ErrInvalidConfig                      = errors.New("invalid configuration")
+	ErrInvalidCredentials                 = errors.New("invalid credentials")
+	ErrFeishuUserReauthorization          = errors.New("飞书账号授权已失效，请在数据源第二步重新授权")
+	ErrFeishuDataSourceRevalidation error = feishuDataSourceRevalidationError{}
+	ErrFeishuOAuthUnavailable             = errors.New("飞书账号授权未配置，请联系平台管理员")
 
 	// Sync errors
 	ErrSyncFailed       = errors.New("sync operation failed")
@@ -36,6 +37,14 @@ var (
 	// Sync log errors
 	ErrSyncLogNotFound = errors.New("sync log not found")
 )
+
+type feishuDataSourceRevalidationError struct{}
+
+func (feishuDataSourceRevalidationError) Error() string {
+	return "飞书连接已断开或更换账号，请在数据源中测试连接并保存后继续同步"
+}
+
+func (feishuDataSourceRevalidationError) Unwrap() error { return ErrFeishuUserReauthorization }
 
 // PartialFetchError indicates that some resources were fetched successfully but
 // others failed. The caller should process Items (if any), persist an updated

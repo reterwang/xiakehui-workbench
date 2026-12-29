@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Tencent/WeKnora/internal/datasource"
 )
@@ -95,13 +94,13 @@ func (s *Service) AvailableUserScopes(ctx context.Context, app App) ([]string, e
 	return result, nil
 }
 
-// Disconnect removes usable local credentials while retaining the verified account
-// identity so reauthorization cannot silently replace a data source's owner.
+// Disconnect removes the binding so the next explicit authorization can select another account.
 func (s *Service) Disconnect(ctx context.Context, tenantID uint64, userID string, app App) error {
 	if err := s.checkMember(ctx, tenantID, userID); err != nil {
 		return err
 	}
 	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
 	owner := attemptOwner{tenantID, userID}
 	delete(s.pending, owner)
 	for id, request := range s.documentRequests {
@@ -109,20 +108,9 @@ func (s *Service) Disconnect(ctx context.Context, tenantID uint64, userID string
 			delete(s.documentRequests, id)
 		}
 	}
-	s.pendingMu.Unlock()
 	if s.db.Name() == "sqlite" {
 		s.sqliteWrite.Lock()
 		defer s.sqliteWrite.Unlock()
 	}
-	row, err := s.load(s.db.WithContext(ctx), tenantID, userID, app)
-	if errors.Is(err, datasource.ErrFeishuUserReauthorization) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	return s.db.WithContext(ctx).Model(&row).Updates(map[string]any{
-		"access_token": "", "refresh_token": "", "access_expires_at": now, "refresh_expires_at": now,
-	}).Error
+	return s.db.WithContext(ctx).Delete(&grant{TenantID: tenantID, UserID: userID, ClientID: app.ID}).Error
 }

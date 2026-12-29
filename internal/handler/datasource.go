@@ -357,12 +357,19 @@ func (h *DataSourceHandler) ValidateFeishuWikiParent(c *gin.Context) {
 		feishuWikiAppRequest
 		ParentURL  string   `json:"parent_url" binding:"max=4096"`
 		ParentURLs []string `json:"parent_urls" binding:"dive,required,max=4096"`
+		LinkModes  []string `json:"link_modes"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 96<<10)
 	if err := c.ShouldBindJSON(&req); err != nil || (req.ParentURL != "") == (req.ParentURLs != nil) ||
 		(req.ParentURLs != nil && (len(req.ParentURLs) == 0 || len(req.ParentURLs) > types.MaxFeishuWikiParents)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "one to twenty Feishu Wiki parent links are required"})
 		return
+	}
+	if req.LinkModes != nil {
+		if _, err := types.NormalizeFeishuWikiLinkModes(req.LinkModes, len(req.ParentURLs)); req.ParentURLs == nil || err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid Feishu Wiki link modes"})
+			return
+		}
 	}
 	source, ok := h.feishuWikiSource(c, tenantID, userID, req.feishuWikiAppRequest)
 	if !ok {
@@ -372,7 +379,7 @@ func (h *DataSourceHandler) ValidateFeishuWikiParent(c *gin.Context) {
 	var err error
 	if req.ParentURLs != nil {
 		resource, err = h.service.ValidateFeishuWikiParents(c.Request.Context(),
-			req.ParentURLs, source, req.Credentials)
+			req.ParentURLs, source, req.Credentials, req.LinkModes...)
 	} else {
 		resource, err = h.service.ValidateFeishuWikiParent(c.Request.Context(), req.ParentURL, source, req.Credentials)
 	}
@@ -385,6 +392,8 @@ func (h *DataSourceHandler) ValidateFeishuWikiParent(c *gin.Context) {
 			code, message = "feishu_wiki_authorization_required", datasource.ErrFeishuUserReauthorization.Error()
 		case errors.As(err, &scopeError):
 			code, message = "feishu_wiki_scope_conflict", err.Error()
+		case errors.Is(err, core.ErrUserExportPermission):
+			code, message = "feishu_wiki_export_denied", "已授权的飞书账号没有该页面的导出权限"
 		case errors.As(err, &feishuError) && (feishuError.Code == 99991672 || feishuError.Code == 99991679):
 			code, message = "feishu_wiki_scope_missing", "飞书应用缺少所需的用户身份接口权限"
 		case errors.As(err, &feishuError) && feishuError.Code == core.WikiNodeReadDeniedCode:

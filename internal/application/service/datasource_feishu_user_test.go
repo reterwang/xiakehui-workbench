@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -100,6 +101,8 @@ type testFeishuWikiTokens struct {
 	tenantID uint64
 	userID   string
 	app      userauth.App
+	revision string
+	grantErr error
 }
 
 type sharedFeishuWikiTokens struct {
@@ -154,4 +157,95 @@ func (tokens *testFeishuWikiTokens) AccessToken(
 	tokens.userID = userID
 	tokens.app = app
 	return "personal-test-token", time.Now().Add(time.Hour), nil
+}
+
+func (tokens *testFeishuWikiTokens) GrantRevision(context.Context, uint64, string, userauth.App) (string, error) {
+	return tokens.revision, tokens.grantErr
+}
+
+func (tokens *testFeishuWikiTokens) AccessTokenForRevision(
+	ctx context.Context, tenantID uint64, userID string, app userauth.App, rejected, revision string,
+) (string, time.Time, error) {
+	if tokens.grantErr != nil || revision != tokens.revision {
+		return "", time.Time{}, datasource.ErrFeishuDataSourceRevalidation
+	}
+	return tokens.AccessToken(ctx, tenantID, userID, app, rejected)
+}
+
+func TestFeishuDataSourceWaitsForVerifiedSaveAfterRebind(t *testing.T) {
+	for _, status := range []string{types.DataSourceStatusActive, types.DataSourceStatusPaused} {
+		t.Run(status, func(t *testing.T) {
+			f := newSQLiteDataSourceDeleteFixture(t)
+			sqlDB, err := f.db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			ctx := context.WithValue(t.Context(), types.TenantIDContextKey, f.ds.TenantID)
+			ctx = context.WithValue(ctx, types.UserIDContextKey, "alice")
+			ctx = types.WithPrincipalAuthSource(ctx, types.AuthSourceWeb)
+			tokens := &sharedFeishuWikiTokens{configured: true}
+			connector := &feishuRebindConnector{}
+			registry := datasource.NewConnectorRegistry()
+			require.NoError(t, registry.Register(connector))
+			s := &DataSourceService{
+				dsRepo: f.dsRepo, syncLogRepo: f.syncLogRepo, scheduler: f.scheduler,
+				connectorRegistry: registry, feishuWikiOAuth: tokens,
+			}
+			ds := &types.DataSource{
+				TenantID: f.ds.TenantID, KnowledgeBaseID: f.ds.KnowledgeBaseID, Name: "Feishu Wiki",
+				Type: types.ConnectorTypeFeishu, FeishuUserID: "alice", Status: status,
+				Config: types.JSON(`{"type":"feishu","settings":{"wiki_parent_url":"https://team.feishu.cn/wiki/parent"}}`),
+			}
+			require.NoError(t, f.dsRepo.Create(ctx, ds))
+			stale := *ds
+			current, err := s.GetDataSource(ctx, ds.ID)
+			require.NoError(t, err)
+			require.False(t, current.FeishuRevalidationRequired)
+			tokens.grantErr = datasource.ErrFeishuUserReauthorization
+			current, err = s.GetDataSource(ctx, ds.ID)
+			require.NoError(t, err)
+			require.True(t, current.FeishuRevalidationRequired)
+			tokens.grantErr, tokens.revision = nil, "new-grant"
+			current, err = s.GetDataSource(ctx, ds.ID)
+			require.NoError(t, err)
+			require.Equal(t, types.DataSourceStatusPaused, current.Status)
+			require.True(t, current.FeishuRevalidationRequired)
+			_, err = s.ManualSync(ctx, ds.ID)
+			require.ErrorIs(t, err, datasource.ErrFeishuDataSourceRevalidation)
+			require.ErrorIs(t, s.ResumeDataSource(ctx, ds.ID), datasource.ErrFeishuDataSourceRevalidation)
+
+			connector.validationErr = errors.New("new account cannot read the Wiki")
+			_, err = s.UpdateDataSource(ctx, ds)
+			require.ErrorIs(t, err, connector.validationErr)
+			stored, err := f.dsRepo.FindByID(ctx, ds.ID)
+			require.NoError(t, err)
+			require.Empty(t, stored.FeishuGrantRevision)
+			require.Equal(t, status, stored.Status)
+
+			connector.validationErr = nil
+			_, err = s.UpdateDataSource(ctx, ds)
+			require.NoError(t, err)
+			stale.ErrorMessage = "stale worker must not overwrite the verified source"
+			require.NoError(t, f.dsRepo.UpdateSyncState(ctx, &stale))
+			current, err = s.GetDataSource(ctx, ds.ID)
+			require.NoError(t, err)
+			require.Equal(t, status, current.Status)
+			require.Equal(t, "new-grant", current.FeishuGrantRevision)
+			require.False(t, current.FeishuRevalidationRequired)
+			require.Empty(t, current.ErrorMessage)
+			require.False(t, current.SyncDeletions)
+		})
+	}
+}
+
+type feishuRebindConnector struct {
+	resyncStreamConnector
+	validationErr error
+}
+
+func (c *feishuRebindConnector) Validate(ctx context.Context, _ *types.DataSourceConfig) error {
+	provider := core.UserTokenProviderFromContext(ctx)
+	if _, _, err := provider(ctx, ""); err != nil {
+		return err
+	}
+	return c.validationErr
 }

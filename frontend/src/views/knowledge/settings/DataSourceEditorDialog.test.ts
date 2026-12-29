@@ -86,8 +86,9 @@ async function fixture({
       calls.push({ method: 'validateFeishuWikiParent', args: [url, JSON.parse(JSON.stringify(authorization))] })
       return wikiParentCheck(url)
     },
-    async validateFeishuWikiParents(urls: string[], authorization: Record<string, unknown>) {
-      calls.push({ method: 'validateFeishuWikiParents', args: JSON.parse(JSON.stringify([urls, authorization])) })
+    async validateFeishuWikiParents(urls: string[], authorization: Record<string, unknown>, modes?: string[]) {
+      const args = modes ? [urls, authorization, modes] : [urls, authorization]
+      calls.push({ method: 'validateFeishuWikiParents', args: JSON.parse(JSON.stringify(args)) })
       if (wikiParentsCheck) return wikiParentsCheck(urls)
       const results = await Promise.all(urls.map(url => wikiParentCheck(url))) as Array<{ data: unknown }>
       return { data: results.map(result => result.data) }
@@ -572,7 +573,7 @@ test('shared Feishu app has no editable credentials and remains blocked until se
 test('Feishu does not validate a parent link until the user authorizes an account', async () => {
   const dialog = await newWikiSource()
   try {
-    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
     dialog.vm.feishuWikiAuthorization = { enabled: true, authorized: false }
     await dialog.vm.nextStep()
     assert.equal(dialog.vm.step, 1)
@@ -590,7 +591,7 @@ test('Feishu requires a readable Wiki parent link on the credentials step', asyn
     assert.equal(dialog.vm.testErrorMsg, 'datasource.wikiParent.required')
     assert.equal(dialog.calls.length, 0)
 
-    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
     await dialog.vm.nextStep()
     assert.equal(dialog.vm.step, 1)
     assert.equal(dialog.vm.testErrorMsg, 'datasource.wikiParent.checkFailed')
@@ -605,14 +606,14 @@ test('Feishu parent validation shows actionable permission guidance and clears i
     throw { code: 'feishu_wiki_read_denied', message: 'raw Feishu API detail' }
   })
   try {
-    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
     await dialog.vm.testConnection()
     assert.equal(dialog.vm.showWikiParentError, true)
     assert.equal(dialog.vm.testErrorMsg, 'feishuWikiUser.readDenied')
     assert.equal(dialog.vm.validatedWikiParents.length, 0)
     assert.equal(dialog.vm.step, 1)
 
-    dialog.vm.wikiParentLink = wikiParentURL + '-new'
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL + '-new'
     assert.equal(dialog.vm.showWikiParentError, false)
     assert.equal(dialog.vm.testErrorMsg, '')
   } finally { dialog.close() }
@@ -621,7 +622,7 @@ test('Feishu parent validation shows actionable permission guidance and clears i
 test('Feishu validates without a draft or resource picker and saves only the parent scope', async () => {
   const dialog = await newWikiSource()
   try {
-    dialog.vm.wikiParentLink = ` ${wikiParentURL} `
+    dialog.vm.wikiLinkRows[0].url = ` ${wikiParentURL} `
     await dialog.vm.testConnection()
     assert.equal(dialog.vm.validatedWikiParents[0].name, '侠客汇 PRD')
     assert.equal(dialog.vm.step, 1)
@@ -653,10 +654,10 @@ test('a changed Feishu link or authorization invalidates the result, including a
   let completeCheck: (result: unknown) => void = () => {}
   const dialog = await newWikiSource(() => new Promise(resolve => { completeCheck = resolve }))
   try {
-    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
     const pendingCheck = dialog.vm.testConnection()
     const newLink = wikiParentURL + '-new'
-    dialog.vm.wikiParentLink = newLink
+    dialog.vm.wikiLinkRows[0].url = newLink
     completeCheck({ data: { external_id: '12345:parent-node', url: wikiParentURL } })
     await pendingCheck
     assert.equal(dialog.vm.validatedWikiParents.length, 0)
@@ -685,7 +686,7 @@ test('existing Feishu sources cannot save legacy scope without authorization and
     assert.equal(dialog.calls.length, 0)
     assert.deepEqual(JSON.parse(JSON.stringify(dialog.vm.form.config.resource_ids)), ['12345:legacy-parent', '12345:legacy-other'])
 
-    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
     await flush()
     await dialog.vm.nextStep()
     assert.equal(dialog.vm.step, 3)
@@ -751,7 +752,7 @@ test('Feishu platform app uses browser consent without saving app credentials', 
   })
   try {
     dialog.vm.selectType(dialog.vm.connectorDefs.find((definition: any) => definition.type === 'feishu'))
-    dialog.vm.wikiParentLink = wikiParentURL
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
     await dialog.runTimer()
     await dialog.vm.authorizeFeishuWikiUser()
     assert.match(dialog.popup.opened, /^https:\/\/accounts\.feishu\.cn\//)
@@ -773,9 +774,9 @@ test('optional Feishu parent links form one validated and saved datasource scope
   const dialog = await newWikiSource()
   const second = 'https://team.feishu.cn/wiki/second-parent'
   try {
-    assert.equal(dialog.vm.additionalWikiParentLinks.length, 0)
-    dialog.vm.wikiParentLink = wikiParentURL
-    dialog.vm.additionalWikiParentLinks.push(` ${second} `)
+    assert.equal(dialog.vm.wikiLinkRows.length, 1)
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
+    dialog.vm.wikiLinkRows.push({ url: ` ${second} `, mode: 'children' })
     await dialog.vm.nextStep()
     assert.equal(dialog.vm.step, 3)
     assert.deepEqual(dialog.calls[0], {
@@ -791,6 +792,27 @@ test('optional Feishu parent links form one validated and saved datasource scope
   } finally { dialog.close() }
 })
 
+test('Feishu validates and saves each link mode, and rechecks after switching modes', async () => {
+  const dialog = await newWikiSource()
+  const second = 'https://team.feishu.cn/wiki/second-page'
+  try {
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
+    dialog.vm.wikiLinkRows.push({ url: second, mode: 'children' })
+    await dialog.vm.testConnection()
+    dialog.vm.wikiLinkRows[1].mode = 'single_page'
+    assert.equal(dialog.vm.validatedWikiParents.length, 0)
+    await dialog.vm.nextStep()
+    assert.equal(dialog.vm.step, 3)
+    assert.deepEqual(dialog.calls[1], {
+      method: 'validateFeishuWikiParents',
+      args: [[wikiParentURL, second], wikiUserAuthorization, ['children', 'single_page']],
+    })
+    await dialog.vm.handleSubmit()
+    const saved = dialog.calls.find(call => call.method === 'createDataSource')!.args[0]
+    assert.deepEqual(saved.config.settings.wiki_link_modes, ['children', 'single_page'])
+  } finally { dialog.close() }
+})
+
 test('an overlapping Feishu scope cannot be saved until the extra link is removed and rechecked', async () => {
   const dialog = await fixture({
     create: true, configured: false, type: 'feishu', settings: {},
@@ -799,15 +821,15 @@ test('an overlapping Feishu scope cannot be saved until the extra link is remove
   try {
     dialog.vm.selectType(dialog.vm.connectorDefs.find((def: any) => def.type === 'feishu'))
     await dialog.runTimer()
-    dialog.vm.wikiParentLink = wikiParentURL
-    dialog.vm.additionalWikiParentLinks.push('https://team.feishu.cn/wiki/nested')
+    dialog.vm.wikiLinkRows[0].url = wikiParentURL
+    dialog.vm.wikiLinkRows.push({ url: 'https://team.feishu.cn/wiki/nested', mode: 'children' })
     await dialog.vm.nextStep()
     assert.equal(dialog.vm.step, 1)
     assert.match(dialog.vm.testErrorMsg, /已包含/)
     await dialog.vm.handleSubmit()
     assert.deepEqual(dialog.calls.map(call => call.method), ['validateFeishuWikiParents'])
 
-    dialog.vm.additionalWikiParentLinks.pop()
+    dialog.vm.wikiLinkRows.pop()
     assert.equal(dialog.vm.testErrorMsg, '')
     await dialog.vm.nextStep()
     assert.equal(dialog.vm.step, 3)

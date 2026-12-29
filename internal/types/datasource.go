@@ -86,8 +86,10 @@ type DataSource struct {
 
 	// Encrypted configuration (API credentials, tokens, etc.)
 	// Stored as JSON with AES-256-GCM encryption
-	Config       JSON   `json:"config" gorm:"type:jsonb"`
-	FeishuUserID string `json:"-" gorm:"type:varchar(36);not null;default:''"`
+	Config                     JSON   `json:"config" gorm:"type:jsonb"`
+	FeishuUserID               string `json:"-" gorm:"type:varchar(36);not null;default:''"`
+	FeishuGrantRevision        string `json:"-" gorm:"type:varchar(36);not null;default:''"`
+	FeishuRevalidationRequired bool   `json:"-" gorm:"-"`
 
 	// Cron expression for scheduled syncs (e.g., "0 */6 * * *" = every 6 hours)
 	SyncSchedule string `json:"sync_schedule"`

@@ -9,7 +9,7 @@ import (
 // ParentResourceResolver validates a set of parent links for a connector's sync scope.
 type ParentResourceResolver interface {
 	ResolveParentResources(
-		ctx context.Context, config *types.DataSourceConfig, links []string,
+		ctx context.Context, config *types.DataSourceConfig, links []string, modes ...string,
 	) ([]types.Resource, error)
 }
 

@@ -234,7 +234,7 @@ onBeforeUnmount(stopPolling)
                         <t-icon name="edit" /> {{ t('datasource.edit') }}
                       </t-dropdown-item>
                       <t-dropdown-item
-                        v-if="canManageDataSource"
+                        v-if="canManageDataSource && !ds.feishu_revalidation_required"
                         :disabled="isSyncRunning(ds)"
                         @click="handleSync(ds)"
                       >
@@ -251,7 +251,7 @@ onBeforeUnmount(stopPolling)
                         <t-icon name="pause-circle" /> {{ t('datasource.pause') }}
                       </t-dropdown-item>
                       <t-dropdown-item
-                        v-else-if="canManageDataSource && ds.status === 'paused'"
+                        v-else-if="canManageDataSource && ds.status === 'paused' && !ds.feishu_revalidation_required"
                         @click="handleResume(ds)"
                       >
                         <t-icon name="play-circle" /> {{ t('datasource.resume') }}
@@ -309,9 +309,9 @@ onBeforeUnmount(stopPolling)
                 >{{ pill.text }}</span>
               </template>
             </p>
-            <div v-if="ds.error_message" class="ds-card__error">
+            <div v-if="ds.feishu_revalidation_required || ds.error_message" class="ds-card__error">
               <t-icon name="error-circle-filled" size="14px" />
-              <span>{{ ds.error_message }}</span>
+              <span>{{ ds.feishu_revalidation_required ? t('feishuWikiUser.revalidationHint') : ds.error_message }}</span>
             </div>
           </div>
         </component>

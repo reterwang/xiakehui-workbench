@@ -464,6 +464,32 @@ func TestScheduler_TriggerSync_NotFound(t *testing.T) {
 	}
 }
 
+func TestScheduler_TriggerSyncWaitsForFeishuRevalidation(t *testing.T) {
+	ctx := t.Context()
+	repo := newFakeDataSourceRepo()
+	ds := &types.DataSource{ID: "feishu", TenantID: 1, Type: types.ConnectorTypeFeishu, Status: types.DataSourceStatusActive}
+	if err := repo.Create(ctx, ds); err != nil {
+		t.Fatal(err)
+	}
+	enqueuer := &fakeTaskEnqueuer{}
+	s := NewScheduler(repo, newFakeSyncLogRepo(), enqueuer)
+	verified := false
+	s.SetSyncEligibility(func(context.Context, *types.DataSource) bool { return verified })
+	s.triggerSync(ds.ID, ds.TenantID)
+	if n := enqueuer.count.Load(); n != 0 {
+		t.Fatalf("enqueued %d jobs before revalidation", n)
+	}
+	verified = true
+	s.triggerSync(ds.ID, ds.TenantID)
+	if n := enqueuer.count.Load(); n != 1 {
+		t.Fatalf("enqueued %d jobs after revalidation, want 1", n)
+	}
+}
+
 func (*fakeDataSourceRepo) PatchSyncSettings(context.Context, *types.DataSource, types.JSON, []string) error {
 	panic("unexpected PatchSyncSettings call")
+}
+
+func (*fakeDataSourceRepo) UpdateFeishuBinding(context.Context, *types.DataSource, string) error {
+	panic("unexpected UpdateFeishuBinding call")
 }

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Tencent/WeKnora/internal/datasource"
 	"github.com/stretchr/testify/require"
@@ -50,23 +49,42 @@ func TestConnectionReusesWikiGrantAndPreservesExpandedScopesOnRefresh(t *testing
 	require.ErrorIs(t, err, datasource.ErrFeishuUserReauthorization)
 	_, _, err = s.AccessToken(ctx, 8, "alice", testApp, "")
 	require.ErrorIs(t, err, datasource.ErrFeishuUserReauthorization)
+	revision, err := s.GrantRevision(ctx, 7, "alice", testApp)
+	require.NoError(t, err)
+	require.NotEmpty(t, revision)
+	other := row
+	other.OpenID, other.AccountName = "ou-bob", "Bob"
+	otherTokens := oauthTokens{
+		AccessToken: "other", RefreshToken: "refresh", ExpiresIn: 7200, RefreshExpiresIn: 86400, Scope: expanded,
+	}
+	require.Error(t, s.saveGrant(ctx, other, otherTokens))
+	require.Error(t, s.savePersonalGrant(ctx, other, otherTokens, true))
+	require.NoError(t, s.saveGrant(ctx, row, otherTokens))
+	stillBound, err := s.GrantRevision(ctx, 7, "alice", testApp)
+	require.NoError(t, err)
+	require.Equal(t, revision, stillBound)
 	require.NoError(t, s.Disconnect(ctx, 7, "alice", testApp))
 	status, err = s.Status(ctx, 7, "alice", testApp)
 	require.NoError(t, err)
 	require.False(t, status.Authorized)
-	_, _, err = s.AccessToken(ctx, 7, "alice", testApp, "")
-	require.ErrorIs(t, err, datasource.ErrFeishuUserReauthorization)
-	stored, err := s.load(s.db, 7, "alice", testApp)
+	require.Empty(t, status.AccountName)
+	_, _, err = s.AccessTokenForRevision(ctx, 7, "alice", testApp, "", revision)
+	require.ErrorIs(t, err, datasource.ErrFeishuDataSourceRevalidation)
+	require.NoError(t, s.saveGrant(ctx, other, otherTokens))
+	status, err = s.Status(ctx, 7, "alice", testApp)
 	require.NoError(t, err)
-	require.Empty(t, stored.AccessToken)
-	require.Empty(t, stored.RefreshToken)
-	require.Equal(t, "ou-alice", stored.OpenID)
-	other := row
-	other.OpenID = "ou-bob"
-	require.Error(t, s.saveGrant(ctx, other, oauthTokens{
-		AccessToken: "other", RefreshToken: "refresh", ExpiresIn: 7200, RefreshExpiresIn: 86400, Scope: expanded,
-	}))
-	require.True(t, stored.AccessExpiresAt.Before(time.Now()))
+	require.True(t, status.Authorized)
+	require.Equal(t, "Bob", status.AccountName)
+	_, _, err = s.AccessTokenForRevision(ctx, 7, "alice", testApp, "", revision)
+	require.ErrorIs(t, err, datasource.ErrFeishuDataSourceRevalidation)
+	newRevision, err := s.GrantRevision(ctx, 7, "alice", testApp)
+	require.NoError(t, err)
+	require.NotEqual(t, revision, newRevision)
+	token, _, err = s.AccessTokenForRevision(ctx, 7, "alice", testApp, "", newRevision)
+	require.NoError(t, err)
+	require.Equal(t, "other", token)
+	require.NoError(t, s.Disconnect(ctx, 7, "alice", testApp))
+	require.NoError(t, s.savePersonalGrant(ctx, row, otherTokens, true))
 }
 
 func TestConnectionListsOnlyUserScopesFromTheConfiguredApp(t *testing.T) {
