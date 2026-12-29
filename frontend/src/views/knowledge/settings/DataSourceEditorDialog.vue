@@ -2120,6 +2120,10 @@ const drawerConfirmText = computed(() => {
         </template>
         <div v-if="isFeishuWiki" class="form-item">
           <p class="form-desc">{{ t('feishuWikiUser.platformAppHint') }}</p>
+          <p class="form-desc">
+            {{ t('feishuConnection.reuse') }}
+            <router-link to="/platform/toolbox/feishu">{{ t('feishuConnection.title') }}</router-link>
+          </p>
           <p v-if="isEdit && !dataSource?.feishu_user_auth" class="form-desc">{{ t('feishuWikiUser.legacyHint') }}</p>
           <div class="feishu-wiki-account">
             <t-button

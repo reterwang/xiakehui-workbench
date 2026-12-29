@@ -134,7 +134,9 @@ func TestFeishuWikiDeviceAuthorizationBindsConsentToWorkspaceUserAndApp(t *testi
 	require.Equal(t, PollResult{State: "authorized", AccountName: "Alice"}, pollNow(challenge))
 	status, err := service.Status(ctx, 7, "alice", testApp)
 	require.NoError(t, err)
-	require.Equal(t, Status{Enabled: true, Authorized: true, AccountName: "Alice"}, status)
+	require.Equal(t, Status{
+		Enabled: true, Authorized: true, AccountName: "Alice", Scopes: strings.Fields(scopes),
+	}, status)
 	stored, err := service.load(service.db, 7, "alice", testApp)
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(stored.AccessToken, utils.EncPrefix))

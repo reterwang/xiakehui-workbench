@@ -22,6 +22,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/feishucli"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -100,6 +101,7 @@ func knowledgeBaseScopesForPrompt(config *types.AgentConfig) ([]string, map[stri
 
 // agentService implements agent-related business logic
 type agentService struct {
+	feishuCLI             *feishucli.Service
 	browserSkill          *browserskill.Manager
 	userRepo              interfaces.UserRepository
 	graphRepo             interfaces.RetrieveGraphRepository
@@ -634,6 +636,7 @@ func (s *agentService) registerSandboxFileTools(
 	}
 	if store := sessionSandboxFileStore(sandboxMgr); store != nil {
 		tools.BindZloopFiles(toolRegistry, store)
+		tools.BindFeishuCLIFiles(toolRegistry, store)
 		if _, err := toolRegistry.GetTool(tools.ToolShellExec); err != nil {
 			toolRegistry.RegisterTool(tools.NewListSandboxFilesTool(store))
 		}
@@ -1481,6 +1484,10 @@ func (s *agentService) registerTools(
 		case tools.ToolZloop:
 			gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
 			tools.RegisterZloop(ctx, registry, s.db, sessionID, operations.Access{Level: config.AssistantAccess}, gate)
+		case tools.ToolFeishuCLI:
+			gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
+			tools.RegisterFeishuCLI(ctx, registry, s.feishuCLI, sessionID,
+				operations.Access{Level: config.AssistantAccess}, gate)
 		case tools.ToolThinking:
 			toolToRegister = tools.NewSequentialThinkingTool()
 		case tools.ToolTodoWrite:

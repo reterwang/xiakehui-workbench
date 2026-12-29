@@ -411,6 +411,11 @@ services:
       - FEISHU_AUTH_TENANT_KEY=${FEISHU_AUTH_TENANT_KEY:-}
       - FEISHU_AUTH_REDIRECT_URI=${FEISHU_AUTH_REDIRECT_URI:-}
       - FEISHU_WIKI_OAUTH_REDIRECT_URI=${FEISHU_WIKI_OAUTH_REDIRECT_URI:-}
+      # 统一应用同时供数据源与“我的飞书连接”使用，凭证仅保留在服务端。
+      - FEISHU_WIKI_APP_ID=${FEISHU_WIKI_APP_ID:-}
+      - FEISHU_WIKI_APP_SECRET=${FEISHU_WIKI_APP_SECRET:-}
+      - FEISHU_WIKI_APP_SECRET_FILE=${FEISHU_WIKI_APP_SECRET_FILE:-}
+      - FEISHU_CLI_IMAGE=${FEISHU_CLI_IMAGE:-weknora/feishu-cli:1.0.98}
     depends_on:
       redis:
         condition: service_started

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -61,6 +62,53 @@ func TestPlatformAgentDisableVisibility(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, active.IsPlatformAgentDisabled())
 }
+
+func TestBuiltinFeishuCLIDefaultAndSavedOptOut(t *testing.T) {
+	require.NoError(t, types.LoadBuiltinAgentsConfig("../../../config"))
+	ctx := platformBuiltinContext(true, types.PrincipalWebUser)
+	repo := &platformBuiltinRepo{err: repository.ErrCustomAgentNotFound}
+	svc := &customAgentService{repo: repo}
+	for _, id := range []string{
+		types.BuiltinQuickAnswerID, types.BuiltinSmartReasoningID, types.BuiltinWikiResearcherID,
+		types.BuiltinDataAnalystID, types.BuiltinWikiFixerID, types.BuiltinWeKnoraAssistantID,
+	} {
+		resolved, err := svc.GetAgentByID(ctx, id)
+		require.NoError(t, err)
+		if id == types.BuiltinQuickAnswerID {
+			require.NotContains(t, resolved.Config.AllowedTools, tools.ToolFeishuCLI)
+		} else {
+			require.Contains(t, resolved.Config.AllowedTools, tools.ToolFeishuCLI, id)
+		}
+	}
+
+	repo.err = nil
+	repo.global = types.GetBuiltinAgent(types.BuiltinWikiResearcherID, 10)
+	repo.global.Config.AllowedTools = []string{tools.ToolWikiReadPage}
+	repo.global.Config.SystemPrompt = "Preserve the existing Wiki role."
+	id := repo.global.ID
+	resolved, err := svc.GetAgentByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, []string{tools.ToolWikiReadPage, tools.ToolZloop, tools.ToolFeishuCLI}, resolved.Config.AllowedTools)
+	require.Equal(t, []string{tools.ToolWikiReadPage}, repo.global.Config.AllowedTools)
+
+	resolved.Config.AllowedTools = []string{tools.ToolWikiReadPage, tools.ToolZloop}
+	_, err = svc.UpdateAgent(ctx, resolved, nil)
+	require.NoError(t, err)
+	resolved, err = svc.GetAgentByID(ctx, id)
+	require.NoError(t, err)
+	require.True(t, resolved.Config.DisableDefaultFeishuCLI)
+	require.NotContains(t, resolved.Config.AllowedTools, tools.ToolFeishuCLI)
+	require.Equal(t, "Preserve the existing Wiki role.", resolved.Config.SystemPrompt)
+
+	resolved.Config.AllowedTools = append(resolved.Config.AllowedTools, tools.ToolFeishuCLI)
+	_, err = svc.UpdateAgent(ctx, resolved, nil)
+	require.NoError(t, err)
+	resolved, err = svc.GetAgentByID(ctx, id)
+	require.NoError(t, err)
+	require.False(t, resolved.Config.DisableDefaultFeishuCLI)
+	require.Contains(t, resolved.Config.AllowedTools, tools.ToolFeishuCLI)
+}
+
 func (r *platformBuiltinRepo) CreateAgent(_ context.Context, a *types.CustomAgent) error {
 	r.copied = a
 	return nil
@@ -198,6 +246,11 @@ func TestPlatformProvidedAgentsCreateUpdateCopyAndKnowledge(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.platform, created.PlatformProvided)
 			require.Equal(t, tc.platform, created.IsBuiltin)
+			if tc.platform {
+				require.Contains(t, created.Config.AllowedTools, tools.ToolFeishuCLI)
+			} else {
+				require.NotContains(t, created.Config.AllowedTools, tools.ToolFeishuCLI)
+			}
 			copy, err := svc.CopyAgent(ctx, "global")
 			require.NoError(t, err)
 			require.Equal(t, tc.platform, copy.PlatformProvided)

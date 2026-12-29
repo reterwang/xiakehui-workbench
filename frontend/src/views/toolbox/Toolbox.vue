@@ -12,7 +12,7 @@
           {{ t(selectedItem.action) }}
         </t-button>
       </div>
-      <p class="toolbox-subtitle" style="--wails-draggable: drag">
+      <p v-if="selectedItem?.key !== 'feishu'" class="toolbox-subtitle" style="--wails-draggable: drag">
         {{ t(selectedItem?.description ?? 'toolbox.description') }}
         <t-tooltip v-if="selectedItem && 'help' in selectedItem" :content="t(selectedItem.help)" placement="bottom"
           overlay-class-name="skill-settings__help-tooltip">
@@ -48,6 +48,7 @@
           <McpSettings v-else-if="selectedItem.key === 'mcp'" ref="panel" @count="counts.mcp = $event" />
           <BrowserConnectionSettings v-else-if="selectedItem.key === 'browserconnection'" />
           <ZloopConnection v-else-if="selectedItem.key === 'zloop'" :key="zloopScope" />
+          <FeishuConnection v-else-if="selectedItem.key === 'feishu'" :key="zloopScope" />
         </div>
       </section>
     </template>
@@ -79,6 +80,7 @@ import SkillSettings from '@/views/settings/SkillSettings.vue'
 import McpSettings from '@/views/settings/McpSettings.vue'
 import BrowserConnectionSettings from '@/views/settings/BrowserConnectionSettings.vue'
 import ZloopConnection from './ZloopConnection.vue'
+import FeishuConnection from './FeishuConnection.vue'
 
 const route = useRoute()
 const router = useRouter()

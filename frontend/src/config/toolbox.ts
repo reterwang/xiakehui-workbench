@@ -29,6 +29,12 @@ export const TOOLBOX_ITEMS = [
     title: 'zloopConnection.title',
     description: 'zloopConnection.description',
   },
+  {
+    key: 'feishu',
+    icon: 'link',
+    title: 'feishuConnection.title',
+    description: 'feishuConnection.description',
+  },
 ] as const
 
 export type ToolboxSection = typeof TOOLBOX_ITEMS[number]['key']

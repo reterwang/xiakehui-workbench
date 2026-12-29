@@ -14,6 +14,7 @@ import { zloopConnectionMessages } from './zloopConnection.ts'
 import { modelAccountVisibilityMessages } from './modelAccountVisibility.ts'
 import { sessionManagementMessages } from './sessionManagement.ts'
 import { feishuWikiUserMessages } from './feishuWikiUser.ts'
+import { feishuConnectionMessages } from './feishuConnection.ts'
 
 const messages = {
   'zh-CN': { ...zhCN, toolShare: toolShareMessages.zh, mcpToolViewer: mcpToolViewerMessages['zh-CN'], zloopConnection: zloopConnectionMessages.zh, modelAccountVisibility: modelAccountVisibilityMessages.zh, sessionManagement: sessionManagementMessages.zh },
@@ -41,7 +42,7 @@ const i18n = createI18n({
   // to avoid flooding the console and slowing renders during history loads.
   warnHtmlMessage: false,
   messages: Object.fromEntries(Object.entries(messages).map(([locale, bundle]) => [
-    locale, { ...bundle, personalSkillCreate: personalSkillCreateMessages[locale.startsWith('zh') ? 'zh' : 'en'], feishuWikiUser: feishuWikiUserMessages[locale as keyof typeof feishuWikiUserMessages] },
+    locale, { ...bundle, personalSkillCreate: personalSkillCreateMessages[locale.startsWith('zh') ? 'zh' : 'en'], feishuWikiUser: feishuWikiUserMessages[locale as keyof typeof feishuWikiUserMessages], feishuConnection: feishuConnectionMessages[locale.startsWith('zh') ? 'zh' : 'en'] },
   ]))
 })
 

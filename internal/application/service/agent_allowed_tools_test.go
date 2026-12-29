@@ -37,6 +37,56 @@ func TestBuildAgentConfigSeparatesUnsetFromEmptyToolList(t *testing.T) {
 	require.Equal(t, []string{tools.ToolSearchKnowledge}, build([]string{tools.LegacyToolKnowledgeSearch}))
 }
 
+func TestBuildAgentConfigFeishuCLIDefaults(t *testing.T) {
+	svc := &sessionService{cfg: &config.Config{}, webSearchProviderRepo: &sharedAgentWebSearchRepo{}}
+	for _, scenario := range []struct {
+		name     string
+		id       string
+		builtin  bool
+		provided bool
+		mode     string
+		optOut   bool
+		selected bool
+		want     bool
+	}{
+		{name: "fixed", id: types.BuiltinSmartReasoningID, want: true},
+		{name: "registry", id: types.BuiltinWeKnoraAssistantID, builtin: true, want: true},
+		{name: "platform_provided", id: "platform", provided: true, want: true},
+		{name: "quick_answer", id: types.BuiltinQuickAnswerID, builtin: true, mode: types.AgentModeQuickAnswer},
+		{name: "platform_quick_mode", id: "platform", provided: true, mode: types.AgentModeQuickAnswer},
+		{name: "opted_out", id: types.BuiltinSmartReasoningID, optOut: true},
+		{name: "already_enabled", id: types.BuiltinSmartReasoningID, selected: true, want: true},
+		{name: "tenant_custom", id: "tenant-custom"},
+		{name: "tenant_explicit", id: "tenant-custom", selected: true, want: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			mode := scenario.mode
+			if mode == "" {
+				mode = types.AgentModeSmartReasoning
+			}
+			allowed := []string{tools.ToolAskUser}
+			if scenario.selected {
+				allowed = append(allowed, tools.ToolFeishuCLI)
+			}
+			req := &types.QARequest{
+				Session: &types.Session{ID: "session", TenantID: 1},
+				CustomAgent: &types.CustomAgent{ID: scenario.id, IsBuiltin: scenario.builtin, PlatformProvided: scenario.provided,
+					TenantID: 1, Config: types.CustomAgentConfig{
+						AgentMode: mode, AllowedTools: allowed, DisableDefaultFeishuCLI: scenario.optOut,
+					}},
+			}
+			cfg, err := svc.buildAgentConfig(t.Context(), req, &types.Tenant{ID: 1}, 1)
+			require.NoError(t, err)
+			want := []string{tools.ToolAskUser}
+			if scenario.want {
+				want = append(want, tools.ToolFeishuCLI)
+			}
+			require.Equal(t, want, cfg.AllowedTools)
+			require.Equal(t, allowed, req.CustomAgent.Config.AllowedTools)
+		})
+	}
+}
+
 func TestRegisterToolsSeparatesUnsetFromEmptyToolList(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
 	offered := func(allowed []string) []string {
@@ -95,7 +145,7 @@ func TestZloopDiscoveryFollowsAgentSelectionAndTurnRefusal(t *testing.T) {
 				ZloopRequested: zloop.AllowsToolsForTurn(scenario.query),
 				CustomAgent: &types.CustomAgent{ID: scenario.agentID, TenantID: 1, Config: types.CustomAgentConfig{
 					AgentMode: types.AgentModeSmartReasoning, AllowedTools: allowed,
-					DisableDefaultZloop: scenario.optOut,
+					DisableDefaultZloop: scenario.optOut, DisableDefaultFeishuCLI: true,
 				}},
 			}
 			cfg, err := svc.buildAgentConfig(t.Context(), req, &types.Tenant{ID: 1}, 1)
