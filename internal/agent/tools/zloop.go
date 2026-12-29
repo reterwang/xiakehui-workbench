@@ -286,6 +286,9 @@ func zloopResult(data []byte, err error) (*types.ToolResult, error) {
 
 func zloopToolFailure(code string) *types.ToolResult {
 	result := &types.ToolResult{Error: "Zloop 调用失败（" + code + "）"}
+	if code == "SKILL_FORBIDDEN" {
+		result.Error = "当前账号无权使用该 Zloop 技能，或技能已下架。"
+	}
 	if code == "AUTH_REQUIRED" || code == "REAUTH_REQUIRED" || code == "STALE_BINDING" || code == "BINDING_REVOKED" {
 		result.Error = "请先打开[工具箱 → Zloop 连接](" + zloop.ConnectionPath + ")确认自己的授权，再重试。"
 		result.Data = map[string]any{"connection_action": map[string]string{

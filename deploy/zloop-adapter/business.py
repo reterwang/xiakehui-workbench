@@ -22,6 +22,7 @@ from zloop_adapter import server
 from zloop_adapter.config import load_config
 from zloop_adapter.runner import CliRunner, RunnerError, _strict_json
 from zloop_adapter.service import AdapterService, ServiceError, _SECRET_VALUE, _private_directory
+from zloop_adapter.skill_import import selected_references
 
 
 PILOT_TOOL = "zloop_list_my_pending_approvals"
@@ -260,6 +261,32 @@ class BusinessAdapter(AdapterService):
                 if tool in REMOTE_TOOLS and (selection or hasattr(self.business, "invoke_remote")):
                     if outputs or stdin is not None:
                         raise ServiceError("INVALID_ARGUMENTS", "Remote analysis accepts CLI flags and staged attachments.")
+                    references = arguments.get("flags", {}).get("referenced-skills")
+                    if tool == "zloop_chat_remote" and references:
+                        try:
+                            if references.startswith("@"):
+                                ref_file = private_path(references[1:], workspace)
+                                if not ref_file.is_file():
+                                    raise ValueError("Expected a regular skill reference file")
+                                with ref_file.open("rb") as stream:
+                                    references = stream.read(self.config.max_body_bytes + 1)
+                                if len(references) > self.config.max_body_bytes:
+                                    raise ValueError("Skill reference list is too large")
+                                references = references.decode("utf-8-sig")
+                            parsed = _strict_json(references)
+                            ids = selected_references(parsed)
+                        except (OSError, ValueError, TypeError, RecursionError):
+                            raise ServiceError("INVALID_ARGUMENTS", "Invalid remote skill references.") from None
+                        try:
+                            for public_id in ids:
+                                await self.runner.require_skill_reference(worker, public_id)
+                        except RunnerError as error:
+                            self._handle_runner_error(actor, binding, error)
+                        except (KeyError, TypeError, ValueError):
+                            raise ServiceError("UPSTREAM_SCHEMA_MISMATCH", "Invalid remote skill details.", 502) from None
+                        self._assert_current(actor, binding)
+                        checked = "--referenced-skills=" + json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
+                        command = tuple(checked if arg.startswith("--referenced-skills=") else arg for arg in command)
                     data = self.remote_tasks.submit(actor, binding, worker, workspace, tool, command, selection)
                     outcome = "OK"
                     return self._result(actor, tool, data)

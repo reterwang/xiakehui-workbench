@@ -70,6 +70,7 @@ export interface ZloopSkillItem {
   name: string
   description: string
   version: number
+  source?: 'mine' | 'shared' | 'plaza'
   status: 'available' | 'imported' | 'name_conflict'
 }
 

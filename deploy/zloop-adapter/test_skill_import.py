@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.testclient import TestClient
 
 from zloop_adapter.config import Config
+from zloop_adapter.runner import RunnerError, _error_code
 from zloop_adapter.security import sign_request
 from zloop_adapter.server import create_app
 from zloop_adapter.service import AdapterService
@@ -22,19 +23,36 @@ from zloop_adapter.skill_import import SKILL_ROUTES, fetch_command, list_command
 
 
 PUBLIC_ID = "15b83e19-e1bb-430a-8675-ba4a331f05b0"
+SHARED_ID = "05d4b460-16b4-4eb8-b1bc-1b83bbc8690c"
+PLAZA_ID = "d887c2c0-20bc-47cd-9db5-310f52ea50cf"
 VERSION_ID = "1" * 32
 
 
 class SkillRunner:
     def __init__(self):
         self.calls = []
+        self.references = set()
 
     async def skill_list(self, worker, arguments):
         self.calls.append((worker, list_command(arguments)))
+        items = [self.item(PUBLIC_ID, "report-check", "mine"), {"status": "draft"}]
+        if arguments.get("keyword") == "plaza":
+            items = [self.item(SHARED_ID, "shared report", "shared"), self.item(PLAZA_ID, "plaza report", "plaza")]
         return {"data": {"code": 0, "data": {"page": arguments["page"], "page_size": 10, "total": 11,
-                "items": [{"public_id": PUBLIC_ID, "current_version_id": VERSION_ID, "current_version_number": 3,
-                           "name": "report-check", "description": "Check a report", "status": "active",
-                           "owner_id": "private-metadata"}, {"status": "draft"}]}}}
+                "items": items}}}
+
+    def item(self, public_id, name, source):
+        return {"public_id": public_id, "current_version_id": VERSION_ID, "current_version_number": 3,
+                "name": name, "description": "Check a report", "status": "active", "source": source,
+                "owner_id": "private-metadata"}
+
+    async def skill_shared(self, worker, page):
+        return {"data": {"meta": {"page": page, "page_size": 10, "total": 1},
+                         "skills": [self.item(SHARED_ID, "shared report", "shared")]}}
+
+    async def require_skill_reference(self, worker, public_id):
+        if public_id not in self.references:
+            raise RunnerError("SKILL_FORBIDDEN")
 
     async def skill_archive(self, worker, public_id, version_id):
         self.calls.append((worker, fetch_command(public_id, version_id, worker / "test-output")))
@@ -109,7 +127,7 @@ class SkillImportTests(unittest.TestCase):
                          "INVALID_HANDLE")
         self.assertEqual(self.post("resolve", {"handle": handle}).json()["data"]["name"], "report-check")
         query = self.runner.calls[0][1]
-        self.assertEqual(query[:4], ("api", "GET", "/gw/skill-forge/skills/mine", "--params"))
+        self.assertEqual(query[:4], ("api", "GET", "/gw/skill-forge/skills/visible", "--params"))
         self.assertEqual(json.loads(query[4])["keyword"], "--scope visible")
         for scope_override in ({"user": "bob"}, {"workspace": "2"}):
             self.assertEqual(self.post("archive", {"handle": handle}, **scope_override).json()["error"]["code"],
@@ -132,6 +150,60 @@ class SkillImportTests(unittest.TestCase):
         fresh = self.post("list", {"page": 1}).json()["data"]["items"][0]["handle"]
         self.bind("alice")
         self.assertEqual(self.post("archive", {"handle": fresh}).json()["error"]["code"], "INVALID_HANDLE")
+
+    def test_shared_list_and_plaza_search_resolve_only_authorized_references(self):
+        self.bind("alice")
+        listing = self.post("list", {"page": 1}).json()["data"]["items"]
+        self.assertEqual([item["source"] for item in listing], ["mine", "shared"])
+        results = self.post("list", {"page": 1, "keyword": "plaza"}).json()["data"]["items"]
+        self.assertEqual([item["source"] for item in results], ["shared", "plaza"])
+        self.assertNotIn(PLAZA_ID, json.dumps(results))
+        handle = results[1]["handle"]
+        self.runner.references.add(PLAZA_ID)
+        self.assertEqual(self.post("resolve", {"handle": handle}).json()["data"]["reference_id"], PLAZA_ID)
+        self.assertEqual(self.post("archive", {"handle": handle}).status_code, 403)
+        self.runner.references.remove(PLAZA_ID)
+        self.assertEqual(self.post("resolve", {"handle": handle}).json()["error"]["code"], "SKILL_FORBIDDEN")
+        self.assertEqual(_error_code({"ok": False, "error": {
+            "type": "api_error", "status_code": 200, "error_code": "HUB_SKILL_NOT_FOUND",
+        }}), "SKILL_FORBIDDEN")
+
+    def test_skill_forbidden_keeps_the_personal_binding(self):
+        binding = self.bind("alice")
+        item = self.post("list", {"page": 1}).json()["data"]["items"][0]
+
+        async def denied(*_):
+            raise RunnerError(_error_code({"ok": False, "error": {
+                "type": "auth_error", "status_code": 200, "error_code": "SKILL_FORBIDDEN",
+            }}))
+
+        self.runner.skill_archive = denied
+        reply = self.post("archive", {"handle": item["handle"]})
+        self.assertEqual(reply.json()["error"]["code"], "SKILL_FORBIDDEN")
+        self.assertEqual(self.service.store.get_binding("alice"), binding)
+        self.assertEqual(self.post("list", {"page": 1}).status_code, 200)
+
+    def test_archive_bounds_uncompressed_size_and_file_count(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest_size = (root / "SKILL.md").write_bytes(b"Fixture instructions")
+        asset = root / "asset.bin"
+        with asset.open("wb") as stream:
+            stream.truncate((32 << 20) - manifest_size)
+        with zipfile.ZipFile(BytesIO(package_archive(root))) as archive:
+            self.assertEqual(sum(info.file_size for info in archive.infolist()), 32 << 20)
+        with asset.open("ab") as stream:
+            stream.write(b"x")
+        with self.assertRaisesRegex(ValueError, "exceeds the import limits"):
+            package_archive(root)
+
+        asset.unlink()
+        for index in range(1023):
+            (root / f"file-{index}").touch()
+        with zipfile.ZipFile(BytesIO(package_archive(root))) as archive:
+            self.assertEqual(len(archive.infolist()), 1024)
+        asset.touch()
+        with self.assertRaisesRegex(ValueError, "exceeds the import limits"):
+            package_archive(root)
 
     def test_archive_rejects_secrets_links_and_missing_skill_file(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

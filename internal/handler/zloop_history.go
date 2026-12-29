@@ -237,7 +237,7 @@ func writeZloopImportError(request *gin.Context, err error) {
 		switch code {
 		case "INVALID_ARGUMENTS":
 			status = http.StatusBadRequest
-		case "FORBIDDEN", "WORKSPACE_DISABLED":
+		case "FORBIDDEN", "WORKSPACE_DISABLED", "SKILL_FORBIDDEN":
 			status = http.StatusForbidden
 		case "AUTH_REQUIRED", "REAUTH_REQUIRED", "IDENTITY_MISMATCH", "STALE_BINDING",
 			"BINDING_REVOKED", "INVALID_HANDLE", "SKILL_NAME_CONFLICT":
