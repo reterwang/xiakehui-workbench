@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -104,6 +105,12 @@ func (s *mcpEndpointService) Create(
 	if err != nil {
 		return nil, "", err
 	}
+	askSystemPrompt, askMinChars, askMaxChars, err := validateMCPEndpointAskSettings(
+		ep.AskSystemPrompt, ep.AskMinChars, ep.AskMaxChars,
+	)
+	if err != nil {
+		return nil, "", err
+	}
 	rate, err := normalizeMCPEndpointRate(ep.RateLimitPerMinute)
 	if err != nil {
 		return nil, "", err
@@ -122,6 +129,10 @@ func (s *mcpEndpointService) Create(
 		KnowledgeBaseIDs:   types.StringArray(kbIDs),
 		Tools:              types.StringArray(tools),
 		DefaultAgentID:     agentID,
+		AskSystemPrompt:    askSystemPrompt,
+		AskMinChars:        askMinChars,
+		AskMaxChars:        askMaxChars,
+		AskPlainText:       ep.AskPlainText,
 		RateLimitPerMinute: rate,
 	}
 	if err := requireKeyCoversEndpoint(ctx, row); err != nil {
@@ -184,6 +195,30 @@ func (s *mcpEndpointService) Update(
 			return nil, err
 		}
 		ep.DefaultAgentID = agentID
+	}
+	askSystemPrompt := ep.AskSystemPrompt
+	if upd.AskSystemPrompt != nil {
+		askSystemPrompt = *upd.AskSystemPrompt
+	}
+	askMinChars := ep.AskMinChars
+	if upd.AskMinChars != nil {
+		askMinChars = *upd.AskMinChars
+	}
+	askMaxChars := ep.AskMaxChars
+	if upd.AskMaxChars != nil {
+		askMaxChars = *upd.AskMaxChars
+	}
+	askSystemPrompt, askMinChars, askMaxChars, err = validateMCPEndpointAskSettings(
+		askSystemPrompt, askMinChars, askMaxChars,
+	)
+	if err != nil {
+		return nil, err
+	}
+	ep.AskSystemPrompt = askSystemPrompt
+	ep.AskMinChars = askMinChars
+	ep.AskMaxChars = askMaxChars
+	if upd.AskPlainText != nil {
+		ep.AskPlainText = *upd.AskPlainText
 	}
 	if upd.RateLimitPerMinute != nil {
 		rate, err := normalizeMCPEndpointRate(*upd.RateLimitPerMinute)
@@ -359,4 +394,21 @@ func normalizeMCPEndpointRate(rate int) (int, error) {
 		return 0, apperrors.NewBadRequestError("rate_limit_per_minute is out of range")
 	}
 	return rate, nil
+}
+
+func validateMCPEndpointAskSettings(prompt string, minChars, maxChars int) (string, int, int, error) {
+	prompt = strings.TrimSpace(prompt)
+	if utf8.RuneCountInString(prompt) > types.MaxMCPEndpointAskSystemPromptRunes {
+		return "", 0, 0, apperrors.NewBadRequestError("ask_system_prompt is too long")
+	}
+	if minChars < 0 || minChars > types.MaxMCPEndpointAskCharLimit {
+		return "", 0, 0, apperrors.NewBadRequestError("ask_min_chars is out of range")
+	}
+	if maxChars < 0 || maxChars > types.MaxMCPEndpointAskCharLimit {
+		return "", 0, 0, apperrors.NewBadRequestError("ask_max_chars is out of range")
+	}
+	if minChars > 0 && maxChars > 0 && minChars > maxChars {
+		return "", 0, 0, apperrors.NewBadRequestError("ask_min_chars must not exceed ask_max_chars")
+	}
+	return prompt, minChars, maxChars, nil
 }

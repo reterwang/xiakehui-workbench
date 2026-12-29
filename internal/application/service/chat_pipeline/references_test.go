@@ -294,3 +294,32 @@ func TestMergeFallbackTruncationReachesModelMessages(t *testing.T) {
 	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
 	require.Contains(t, messages[1].Content, `<subset shown="2" candidates="3">`)
 }
+
+func TestPrepareMessagesWithModelContextAppendsRunNoteLast(t *testing.T) {
+	runNote := "<mcp_endpoint_response_rules>\n真人客服语气，5到200字\n</mcp_endpoint_response_rules>"
+	manage := &types.ChatManage{
+		PipelineRequest: types.PipelineRequest{
+			Query:         "怎么退款",
+			SummaryConfig: types.SummaryConfig{Prompt: "base prompt"},
+			RunNote:       runNote,
+		},
+		PipelineState: types.PipelineState{
+			SystemPromptOverride: "intent override prompt",
+			UserContent:          "怎么退款",
+			MergeResult: []*types.SearchResult{{
+				ID: "chunk-1", KnowledgeID: "doc-1", KnowledgeBaseID: "kb-1", KnowledgeTitle: "FAQ", Content: "7天无理由",
+			}},
+		},
+	}
+
+	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
+	require.Contains(t, messages[0].Content, "intent override prompt")
+	require.Contains(t, messages[0].Content, "Source handling protocol")
+	require.True(t, strings.HasSuffix(messages[0].Content, runNote), "RunNote must be appended last in system prompt")
+
+	// Also applies when no retrieval results exist (pure chat / intent-override path).
+	manage.MergeResult = nil
+	messages, _ = prepareMessagesWithModelContext(context.Background(), manage)
+	require.Contains(t, messages[0].Content, "Source handling protocol")
+	require.True(t, strings.HasSuffix(messages[0].Content, runNote))
+}

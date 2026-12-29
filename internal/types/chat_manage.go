@@ -98,6 +98,8 @@ type PipelineRequest struct {
 	WebFetchEnabled     bool   `json:"-"` // Auto-fetch full page content for web search results after rerank
 	WebFetchTopN        int    `json:"-"` // Max pages to fetch (default 3)
 	Language            string `json:"-"`
+	// RunNote is appended to the end of the final system prompt for this run only.
+	RunNote string `json:"-"`
 }
 
 // ChatModelContext scopes initialization of the selected chat model only.

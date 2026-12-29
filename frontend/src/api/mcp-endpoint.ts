@@ -12,6 +12,10 @@ export interface McpEndpoint {
   knowledge_base_ids: string[]
   tools: string[]
   default_agent_id: string
+  ask_system_prompt?: string
+  ask_min_chars?: number
+  ask_max_chars?: number
+  ask_plain_text?: boolean
   rate_limit_per_minute: number
   /** Public path the MCP client connects to, relative to the server origin. */
   path: string
@@ -41,6 +45,10 @@ export interface McpEndpointPayload {
   knowledge_base_ids?: string[]
   tools?: string[]
   default_agent_id?: string
+  ask_system_prompt?: string
+  ask_min_chars?: number
+  ask_max_chars?: number
+  ask_plain_text?: boolean
   rate_limit_per_minute?: number
 }
 

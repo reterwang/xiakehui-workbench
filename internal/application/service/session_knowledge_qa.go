@@ -164,6 +164,7 @@ func (s *sessionService) KnowledgeQA(
 			RequireImageUnderstanding: req.RequireImageUnderstanding,
 			Attachments:               req.Attachments,
 			Language:                  types.LanguageNameFromContext(ctx),
+			RunNote:                   strings.TrimSpace(req.RunNote),
 		},
 		PipelineState: types.PipelineState{
 			RewriteQuery:     req.Query,
@@ -180,6 +181,9 @@ func (s *sessionService) KnowledgeQA(
 	// Apply custom agent overrides (system prompt, temperature, retrieval params,
 	// rewrite, fallback, FAQ strategy, history turns)
 	s.applyAgentOverridesToChatManage(ctx, req.CustomAgent, chatManage)
+	if req.CitationEnabled != nil {
+		chatManage.CitationEnabled = req.CitationEnabled
+	}
 	applyRequestReasoningEffort(
 		req.ReasoningEffort, &chatManage.SummaryConfig.Thinking, &chatManage.SummaryConfig.ReasoningEffort,
 	)
@@ -1119,6 +1123,11 @@ func prepareFallbackMessages(
 		messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + registry.ProtocolPrompt()
 	} else {
 		messages = append([]chat.Message{{Role: "system", Content: strings.TrimSpace(registry.ProtocolPrompt())}}, messages...)
+	}
+	if chatManage != nil {
+		if note := strings.TrimSpace(chatManage.RunNote); note != "" {
+			messages[0].Content = strings.TrimRight(messages[0].Content, " \t\r\n") + "\n\n" + note
+		}
 	}
 	return registry.EncodeMessages(messages), registry
 }

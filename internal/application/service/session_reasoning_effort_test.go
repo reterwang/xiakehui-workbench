@@ -53,3 +53,29 @@ func TestRequestReasoningEffortPreservesLegacyDefaults(t *testing.T) {
 		require.Empty(t, effort)
 	}
 }
+
+func TestApplyAgentOverridesDefaultQuickAnswerMaxCompletionTokens(t *testing.T) {
+	svc := newTagTargetSessionService()
+
+	t.Run("zero uses DefaultQuickAnswerMaxCompletionTokens", func(t *testing.T) {
+		cm := &types.ChatManage{
+			PipelineRequest: types.PipelineRequest{
+				SummaryConfig: types.SummaryConfig{MaxCompletionTokens: 1024},
+			},
+		}
+		agent := &types.CustomAgent{Config: types.CustomAgentConfig{MaxCompletionTokens: 0}}
+		svc.applyAgentOverridesToChatManage(tagTargetContext(), agent, cm)
+		require.Equal(t, types.DefaultQuickAnswerMaxCompletionTokens, cm.SummaryConfig.MaxCompletionTokens)
+	})
+
+	t.Run("explicit positive value wins", func(t *testing.T) {
+		cm := &types.ChatManage{
+			PipelineRequest: types.PipelineRequest{
+				SummaryConfig: types.SummaryConfig{MaxCompletionTokens: 1024},
+			},
+		}
+		agent := &types.CustomAgent{Config: types.CustomAgentConfig{MaxCompletionTokens: 4096}}
+		svc.applyAgentOverridesToChatManage(tagTargetContext(), agent, cm)
+		require.Equal(t, 4096, cm.SummaryConfig.MaxCompletionTokens)
+	})
+}
