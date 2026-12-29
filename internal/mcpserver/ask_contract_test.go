@@ -97,8 +97,13 @@ func TestAskParsesOnlyInlineImagesAndEnforcesLimits(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []askImageUpload{{dataURI: canonical, data: data, mediaType: "image/png"}}, uploads)
 	}
+	t.Run("null", func(t *testing.T) {
+		uploads, err := parseAskImages(askArguments(map[string]any{"images": nil}))
+		require.NoError(t, err)
+		require.Empty(t, uploads)
+	})
 	for name, images := range map[string]any{
-		"null": nil, "not an array": "encoded", "too many": make([]any, chatimage.MaxCount+1),
+		"not an array": "encoded", "too many": make([]any, chatimage.MaxCount+1),
 		"URL":           []any{map[string]any{"data": "https://example.test/image.png"}},
 		"file ID":       []any{map[string]any{"file_id": "image123"}},
 		"URL plus data": []any{map[string]any{"url": "https://example.test/image.png", "data": canonical}},
@@ -157,13 +162,31 @@ func TestAskUploadsReachBothQAModes(t *testing.T) {
 			require.Equal(t, [][]byte{red, blue, red, blue}, storage.data)
 			require.Equal(t, []uint64{1, 1, 1, 1}, storage.tenants)
 			agent.Config.ImageUploadEnabled = false
+			// Image-only call still returns images_unsupported.
 			result, err := s.handleAsk(ctx, askArguments(map[string]any{
-				"question": "this must not run as text", "images": []any{map[string]any{"data": red64}},
+				"images": []any{map[string]any{"data": red64}},
 			}))
 			require.NoError(t, err)
 			require.True(t, result.IsError)
 			require.Contains(t, result.Content[0].(mcp.TextContent).Text, "images_unsupported")
 			require.Len(t, storage.data, 4)
+
+			// Text question carrying images (valid base64 or URL object) degrades to text QA.
+			for _, badImages := range [][]any{
+				{map[string]any{"data": red64}},
+				{map[string]any{"url": "https://example.test/image.png"}},
+			} {
+				result, err := s.handleAsk(ctx, askArguments(map[string]any{
+					"question": "this should still run as text", "images": badImages,
+				}))
+				require.NoError(t, err)
+				require.False(t, result.IsError, "%v", result.Content)
+				got := result.StructuredContent.(map[string]any)
+				require.Equal(t, qa.answer, got["answer"])
+				require.Empty(t, qa.request.ImageURLs)
+				require.False(t, qa.request.RequireImageUnderstanding)
+				require.Len(t, storage.data, 4)
+			}
 			if mode == types.AgentModeSmartReasoning {
 				agent.Config.ImageUploadEnabled = true
 				qa.state = types.MessageRunStateAnswerFailed
@@ -264,4 +287,28 @@ func TestAskNoEvidenceSerializesAsAnEmptyArray(t *testing.T) {
 	data, err := json.Marshal(summarizeReferences(nil))
 	require.NoError(t, err)
 	require.JSONEq(t, `[]`, string(data))
+}
+
+func TestFilterToolsHidesAskImagesWhenAgentDisablesUpload(t *testing.T) {
+	agent := &types.CustomAgent{
+		ID: "agent-1", TenantID: 1,
+		Config: types.CustomAgentConfig{ImageUploadEnabled: false},
+	}
+	ep := &types.MCPEndpoint{
+		ID: "ep-1", TenantID: 1, DefaultAgentID: "agent-1",
+		Tools: types.StringArray{types.MCPEndpointToolAsk},
+	}
+	s := &Server{agentService: &stubAgentService{agents: map[string]*types.CustomAgent{"agent-1": agent}}}
+	ctx := mcpCallContext(1, ep)
+	all := []mcp.Tool{askTool()}
+
+	disabled := s.filterTools(ctx, all)
+	require.Len(t, disabled, 1)
+	require.NotContains(t, disabled[0].InputSchema.Properties, "images")
+	require.Contains(t, all[0].InputSchema.Properties, "images", "must not mutate shared tool catalog")
+
+	agent.Config.ImageUploadEnabled = true
+	enabled := s.filterTools(ctx, all)
+	require.Len(t, enabled, 1)
+	require.Contains(t, enabled[0].InputSchema.Properties, "images")
 }
