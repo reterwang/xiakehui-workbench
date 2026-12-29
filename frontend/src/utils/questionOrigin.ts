@@ -1,5 +1,6 @@
 import type { SuggestedQuestion } from '@/api/agent/index'
 import type { ZloopBusinessDomain } from '@/api/zloop'
+import type { ChatDraft } from '@/stores/chatDrafts'
 
 // The knowledge source a suggested question was generated from. Sent with the
 // picked question so the agent searches that source before answering; the
@@ -16,6 +17,10 @@ export interface QuestionOrigin {
 export interface SendMessageOptions {
   questionOrigin?: QuestionOrigin
   zloopBusinessDomain?: ZloopBusinessDomain
+  draft?: ChatDraft
+  onDraftAccepted?: () => void
+  onDraftSettled?: () => void
+  draftSourceKey?: string
 }
 
 // Agent-authored starters have no knowledge source and yield undefined.

@@ -57,7 +57,7 @@
                     <button v-if="selectedProjectDir" type="button" class="project-dir-bar__clear"
                         :aria-label="$t('createChat.clearProject')" @click="clearProjectDir">×</button>
                 </div>
-                <InputField ref="inputFieldRef" @send-msg="sendMsg"></InputField>
+                <InputField :key="draftKey" :draft-key="draftKey" ref="inputFieldRef" @send-msg="sendMsg"></InputField>
             </div>
         </div>
     </div>
@@ -73,6 +73,7 @@
 import { ref, watch, onMounted, nextTick, computed } from 'vue';
 import ContextualGuide from '@/components/ContextualGuide.vue';
 import InputField from '@/components/Input-field.vue';
+import { chatDraftKey, writeChatDraft } from '@/stores/chatDrafts';
 import { createSessions } from "@/api/chat/index";
 import { pickHostProjectDir } from '@/utils/desktopProjectDir';
 import { projectDirBasename, shouldRenderHostProjectSettings, withOptionalProjectDir } from '@/utils/hostWorkspace';
@@ -97,6 +98,7 @@ const usemenuStore = useMenuStore();
 const settingsStore = useSettingsStore();
 const zloopSelections = useZloopDomainSelectionStore();
 const authStore = useAuthStore();
+const draftKey = computed(() => chatDraftKey(authStore.currentUserId, authStore.effectiveTenantId));
 const sendScope = () => JSON.stringify([
     authStore.currentUserId, authStore.effectiveTenantId, route.fullPath,
     settingsStore.selectedAgentId, settingsStore.selectedAgentSourceTenantId,
@@ -249,12 +251,17 @@ const handleSuggestedQuestionClick = (item: SuggestedQuestion) => {
     inputFieldRef.value?.triggerSend(item.question, { questionOrigin: questionOriginFromSuggestion(item) });
 };
 
-const sendMsg = (value: string, modelId: string, mentionedItems: any[], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) => {
-    createNewSession(value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
+const sendMsg = async (value: string, modelId: string, mentionedItems: any[], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) => {
+    try {
+        await createNewSession(value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
+    } finally {
+        options.onDraftSettled?.();
+    }
 }
 
 async function createNewSession(value: string, modelId: string, mentionedItems: any[] = [], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) {
     const selectedScope = options.zloopBusinessDomain ? sendScope() : '';
+    const draftScope = options.draft ? sendScope() : '';
     const selectedKbs = settingsStore.settings.selectedKnowledgeBases || [];
     const selectedFiles = settingsStore.settings.selectedFiles || [];
 
@@ -273,7 +280,7 @@ async function createNewSession(value: string, modelId: string, mentionedItems: 
 
     try {
         const res = await createSessions(withOptionalProjectDir(sessionData, selectedProjectDir.value));
-        if (selectedScope && selectedScope !== sendScope()) return;
+        if ((selectedScope && selectedScope !== sendScope()) || (draftScope && draftScope !== sendScope())) return;
         if (res.data && res.data.id) {
             await navigateToSession(res.data.id, value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
         } else {
@@ -287,6 +294,20 @@ async function createNewSession(value: string, modelId: string, mentionedItems: 
 }
 
 const navigateToSession = async (sessionId: string, value: string, modelId: string, mentionedItems: any[], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) => {
+    const key = chatDraftKey(authStore.currentUserId, authStore.effectiveTenantId, sessionId);
+    const landing = key && options.draft ? {
+        sessionId, key, sourceKey: options.draftSourceKey || key, revision: options.draft.revision,
+    } : undefined;
+    let stored = false;
+    if (landing && options.draft) {
+        try {
+            await writeChatDraft(landing.key, options.draft);
+            stored = true;
+        } catch {
+            // The original remains available if the new session draft could not be saved.
+        }
+        if (key !== chatDraftKey(authStore.currentUserId, authStore.effectiveTenantId, sessionId) || route.path.startsWith('/platform/chat/')) return;
+    }
     const now = new Date().toISOString();
     let obj = {
         title: t('createChat.newSessionTitle'),
@@ -304,8 +325,9 @@ const navigateToSession = async (sessionId: string, value: string, modelId: stri
         const agentScope = JSON.stringify([settingsStore.selectedAgentId, settingsStore.selectedAgentSourceTenantId]);
         zloopSelections.set(sessionId, agentScope, zloopQuery.domain);
     }
-    usemenuStore.changeFirstQuery(value, mentionedItems, modelId, imageFiles, attachmentFiles, options.questionOrigin ?? null, zloopQuery);
-    router.push(`/platform/chat/${sessionId}`);
+    usemenuStore.changeFirstQuery(value, mentionedItems, modelId, imageFiles, attachmentFiles, options.questionOrigin ?? null, zloopQuery, landing);
+    const navigationFailure = await router.push(`/platform/chat/${sessionId}`);
+    if (!navigationFailure && stored) options.onDraftAccepted?.();
 }
 
 const handleKBEditorSuccess = (kbId: string) => {
