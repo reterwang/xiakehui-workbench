@@ -74,8 +74,7 @@
           <t-button v-if="message.role === 'assistant'" variant="text" @click="loadArtifacts(message)">查看产物</t-button>
           <p v-for="artifact in message.platformArtifacts || []" :key="artifact.index">{{ artifact.file_name }}<t-button variant="text" @click="downloadFile(`${sessionBase()}/messages/${encodeURIComponent(message.id)}/artifacts/${artifact.index}/download`, artifact.file_name)">下载</t-button></p>
         </article>
-        <t-button v-if="hasMoreMessages" theme="default" variant="outline" :loading="messageLoading" @click="loadMessages">加载更早消息</t-button>
-        <t-empty v-if="!messageLoading && !messages.length" description="暂无历史消息" />
+        <t-empty v-if="!messageLoading && !messages.length" :description="messageLoadFailed ? '读取历史消息失败，请重新打开会话' : '暂无历史消息'" />
       </t-loading>
     </t-drawer>
   </div>
@@ -111,7 +110,7 @@ const tab = ref('knowledge-bases'), tenant = ref(''), user = ref(''), search = r
 const tenants = ref<any[]>([]), rows = ref<any[]>([]), page = ref(1), total = ref(0)
 const loading = ref(false), tenantLoading = ref(false), error = ref('')
 const target = ref(''), editing = ref<any>(null), kbEditor = ref(false), agentEditor = ref(false), membersVisible = ref(false)
-const sessionVisible = ref(false), selectedSession = ref<any>(null), messages = ref<any[]>([]), messageLoading = ref(false), hasMoreMessages = ref(false)
+const sessionVisible = ref(false), selectedSession = ref<any>(null), messages = ref<any[]>([]), messageLoading = ref(false), messageLoadFailed = ref(false)
 const roleNames: Record<string, string> = { owner: '所有者', admin: '管理员', contributor: '编辑', viewer: '访客' }
 const sessionTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
@@ -193,8 +192,11 @@ async function createResource() {
 }
 async function openResource(row: any) {
   if (tab.value === 'sessions') {
-    selectedSession.value = row; messages.value = []; hasMoreMessages.value = true; sessionVisible.value = true
-    ++messageRequest; await loadMessages(); return
+    selectedSession.value = row
+    messages.value = []
+    sessionVisible.value = true
+    await loadMessages()
+    return
   }
   await setTarget(row.tenant_id)
   if (tab.value === 'knowledge-bases') { editing.value = row; kbEditor.value = true }
@@ -233,18 +235,17 @@ async function removeResource(row: any) {
   catch { MessagePlugin.error('删除失败，请检查引用和资源状态') }
 }
 async function loadMessages() {
-  const session = selectedSession.value; if (!session) return
-  const request = ++messageRequest; messageLoading.value = true
+  const request = ++messageRequest
+  messageLoading.value = true
+  messageLoadFailed.value = false
   try {
-    const query = new URLSearchParams({ limit: '20' })
-    if (messages.value.length) query.set('before_time', messages.value[0].created_at)
-    const result = await get(`${base}/tenants/${session.tenant_id}/sessions/${encodeURIComponent(session.id)}/messages?${query}`)
-    if (request !== messageRequest) return
-    const incoming = result.data || []
-    messages.value = [...incoming, ...messages.value].filter((m, i, list) => list.findIndex(v => v.id === m.id) === i).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-    hasMoreMessages.value = incoming.length >= 20
-  } catch { if (request === messageRequest) MessagePlugin.error('读取历史消息失败') }
-  finally { if (request === messageRequest) messageLoading.value = false }
+    const result = await get(`${sessionBase()}/messages`)
+    if (request === messageRequest) messages.value = result.data || []
+  } catch {
+    if (request === messageRequest) messageLoadFailed.value = true
+  } finally {
+    if (request === messageRequest) messageLoading.value = false
+  }
 }
 async function downloadFile(url: string, name: string) {
   try {

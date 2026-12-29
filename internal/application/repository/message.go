@@ -56,7 +56,8 @@ func (r *messageRepository) GetMessage(
 	return &message, nil
 }
 
-// GetMessagesBySession retrieves all messages for a session with pagination.
+// GetMessagesBySession retrieves messages in chronological order. A page size
+// of -1 returns the full history.
 //
 // The secondary sort on id is not cosmetic: messages created in the same
 // millisecond would otherwise come back in an order the database is free to
@@ -66,9 +67,11 @@ func (r *messageRepository) GetMessagesBySession(
 	ctx context.Context, sessionID string, page int, pageSize int,
 ) ([]*types.Message, error) {
 	var messages []*types.Message
-	if err := r.db.WithContext(ctx).Where("session_id = ?", sessionID).
-		Order("created_at ASC, id ASC").
-		Offset((page - 1) * pageSize).Limit(pageSize).Find(&messages).Error; err != nil {
+	query := r.db.WithContext(ctx).Where("session_id = ?", sessionID).Order("created_at ASC, id ASC")
+	if pageSize != -1 {
+		query = query.Offset((page - 1) * pageSize).Limit(pageSize)
+	}
+	if err := query.Find(&messages).Error; err != nil {
 		return nil, err
 	}
 	if err := attachArtifacts(ctx, r.db, messages...); err != nil {

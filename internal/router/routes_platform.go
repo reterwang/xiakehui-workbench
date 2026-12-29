@@ -68,7 +68,7 @@ func RegisterPlatformManagementRoutes(r *gin.RouterGroup, p RouterParams, g *rba
 	read.GET("/messages", func(c *gin.Context) {
 		c.Params = append(c.Params, gin.Param{Key: "session_id", Value: c.Param("id")})
 		c.Next()
-	}, p.MessageHandler.LoadMessages)
+	}, p.MessageHandler.LoadPlatformMessages)
 	read.GET("/attachments", p.SessionHandler.ListTemporaryDocuments)
 	read.GET("/attachments/:attachment_id", p.SessionHandler.GetTemporaryDocument)
 	read.GET("/attachments/:attachment_id/preview", p.SessionHandler.PreviewTemporaryDocument)
