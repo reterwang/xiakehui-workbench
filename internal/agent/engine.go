@@ -769,6 +769,15 @@ func (e *AgentEngine) executeLoop(
 		}
 	}
 
+	// Route only a new user turn. Delegated and resumed runs keep their
+	// existing tool selection and approval workflow.
+	if state.CurrentRound == 0 && len(state.RoundSteps) == 0 &&
+		(e.collaboration == nil || e.collaboration.Child == nil) {
+		if links := feishuReadLinks(query); len(links) > 0 {
+			return state, e.readFeishuDocuments(ctx, state, query, messages, sessionID, messageID, links)
+		}
+	}
+
 	guards := &loopGuards{}
 loop:
 	for e.withinIterationBudget(state.CurrentRound) || e.allowSteerOverrun {

@@ -19,7 +19,9 @@ import (
 
 const (
 	discoverFeishuCLI = "discover_feishu_cli"
-	callFeishuCLI     = "call_feishu_cli"
+	// CallFeishuCLIName is the registered Feishu invocation tool.
+	CallFeishuCLIName = "call_feishu_cli"
+	callFeishuCLI     = CallFeishuCLIName
 )
 
 type feishuCLIRuntime interface {
