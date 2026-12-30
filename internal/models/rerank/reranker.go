@@ -55,6 +55,25 @@ func MaxPassageRunes(r Reranker, query string) int {
 	return 0
 }
 
+// QueryLimiter is implemented by rerankers that have a documented or
+// model-imposed query length limit. The rerank stage trims an over-long query
+// before scoring so a pasted log or long rewrite cannot starve passages of
+// context budget or fail the whole batch.
+type QueryLimiter interface {
+	// MaxQueryRunes returns the longest query, in runes, this reranker can
+	// safely score alongside a passage. 0 means no limit.
+	MaxQueryRunes() int
+}
+
+// MaxQueryRunes reports r's query length limit in runes, or 0 when r states
+// none.
+func MaxQueryRunes(r Reranker) int {
+	if limiter, ok := r.(QueryLimiter); ok {
+		return limiter.MaxQueryRunes()
+	}
+	return 0
+}
+
 type RankResult struct {
 	Index          int          `json:"index"`
 	Document       DocumentInfo `json:"document"`
@@ -226,11 +245,12 @@ func newReranker(config *RerankerConfig) (Reranker, error) {
 	}
 
 	return &protocolReranker{
-		inner:     client,
-		images:    images,
-		settings:  resolved.Rerank,
-		endpoint:  resolved.BaseURL,
-		modelName: config.ModelName,
-		modelID:   config.ModelID,
+		inner:            client,
+		images:           images,
+		settings:         resolved.Rerank,
+		maxContextTokens: resolveContextTokens(config.ModelName, resolved.RemoteModel, resolved.Spec.ContextWindow, resolved.Rerank, resolved.RerankAPI),
+		endpoint:         resolved.BaseURL,
+		modelName:        config.ModelName,
+		modelID:          config.ModelID,
 	}, nil
 }

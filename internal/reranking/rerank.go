@@ -144,10 +144,19 @@ func Rerank(
 		res.Diagnostics.Outcome = types.RerankOutcomeNoCandidates
 		return res
 	}
-	fitPassages(ctx, res.Passages, rerank.MaxPassageRunes(model, query))
+	scoringQuery := fitQuery(ctx, query, rerank.MaxQueryRunes(model))
+	fitPassages(ctx, res.Passages, rerank.MaxPassageRunes(model, scoringQuery))
 
 	imagePositions, images := imageCandidates(ctx, model, res.Candidates, opts)
-	scores, scoredAsImage, err := scoreCandidates(ctx, model, query, res.Passages, imagePositions, images)
+	scores, scoredAsImage, err := scoreCandidates(ctx, model, scoringQuery, res.Passages, imagePositions, images)
+	if err != nil {
+		if retryQuery, trimmed, retryLimit, ok := tightenForContextRetry(ctx, scoringQuery, res.Passages, err); ok {
+			logger.Warnf(ctx, "[Rerank] Context limit exceeded, retrying once with tightened input (query %d->%d runes, trimmed %d passages to %d runes): %v",
+				utf8.RuneCountInString(scoringQuery), utf8.RuneCountInString(retryQuery), trimmed, retryLimit, err)
+			scoringQuery = retryQuery
+			scores, scoredAsImage, err = scoreCandidates(ctx, model, scoringQuery, res.Passages, imagePositions, images)
+		}
+	}
 	res.Diagnostics.ImagesScored = len(scoredAsImage)
 	if err != nil {
 		logger.Warnf(ctx, "[Rerank] Model call failed, keeping retrieval order: %v", err)
@@ -261,15 +270,29 @@ func topByScore(results []*types.SearchResult, limit int) map[int]bool {
 	return keep
 }
 
-// fitPassages trims passages longer than limit runes (0 = no limit). A
-// passage is the title, then the chunk body, then captions, OCR text and
-// generated questions, so trimming the tail drops the least essential text
-// first. Vendors reject an oversized document, and the protocol layer fails
-// the whole request rather than truncate it, so a single chunk with a large
-// screenshot's OCR text used to cost every candidate its rerank score.
-func fitPassages(ctx context.Context, passages []string, limit int) {
+// fitQuery trims query to limit runes (0 = no limit) for rerank scoring only.
+func fitQuery(ctx context.Context, query string, limit int) string {
 	if limit <= 0 {
-		return
+		return query
+	}
+	n := utf8.RuneCountInString(query)
+	if n <= limit {
+		return query
+	}
+	logger.Infof(ctx, "[Rerank] Trimmed query from %d to %d characters to fit the model's limit", n, limit)
+	return string([]rune(query)[:limit])
+}
+
+// fitPassages trims passages longer than limit runes (0 = no limit) and returns
+// how many passages were trimmed. A passage is the title, then the chunk body,
+// then captions, OCR text and generated questions, so trimming the tail drops
+// the least essential text first. Vendors reject an oversized document, and
+// the protocol layer fails the whole request rather than truncate it, so a
+// single chunk with a large screenshot's OCR text used to cost every candidate
+// its rerank score.
+func fitPassages(ctx context.Context, passages []string, limit int) int {
+	if limit <= 0 {
+		return 0
 	}
 	trimmed := 0
 	for i, p := range passages {
@@ -281,6 +304,51 @@ func fitPassages(ctx context.Context, passages []string, limit int) {
 	if trimmed > 0 {
 		logger.Infof(ctx, "[Rerank] Trimmed %d passages to the model's %d-character limit", trimmed, limit)
 	}
+	return trimmed
+}
+
+// tightenForContextRetry reacts to an upstream 400/422 maximum-context-length
+// error by shrinking passages (and an over-long query if needed) in place so
+// Rerank can retry once instead of failing the whole batch.
+func tightenForContextRetry(
+	ctx context.Context, query string, passages []string, err error,
+) (retryQuery string, trimmedPassages int, passageLimit int, ok bool) {
+	maxTokens, requestedTokens, matched := rerank.ParseContextLengthError(err)
+	if !matched {
+		return query, 0, 0, false
+	}
+
+	retryQuery = query
+	queryRunes := utf8.RuneCountInString(retryQuery)
+	if baseQueryLimit := rerank.MaxQueryRunesForTokens(maxTokens); baseQueryLimit > 0 && queryRunes > baseQueryLimit {
+		retryQuery = string([]rune(retryQuery)[:baseQueryLimit])
+	}
+
+	passageLimit = rerank.MaxPassageRunesForTokens(maxTokens, retryQuery)
+	trimmedPassages = fitPassages(ctx, passages, passageLimit)
+	if trimmedPassages > 0 || retryQuery != query {
+		return retryQuery, trimmedPassages, passageLimit, true
+	}
+
+	// Both query and passages already fit within the initial conservative
+	// estimate, which means at least one candidate had unusually high
+	// token-per-rune density (e.g. dense symbols/numbers/rare Unicode).
+	// Shrink proportionally based on the upstream token counts.
+	maxPassageRunes := 0
+	for _, p := range passages {
+		if n := utf8.RuneCountInString(p); n > maxPassageRunes {
+			maxPassageRunes = n
+		}
+	}
+	if maxPassageRunes > 1 {
+		passageLimit = rerank.ShrinkRunesForContextRetry(maxPassageRunes, maxTokens, requestedTokens)
+		trimmedPassages = fitPassages(ctx, passages, passageLimit)
+	}
+	if trimmedPassages == 0 && utf8.RuneCountInString(retryQuery) > 1 {
+		newQueryLimit := rerank.ShrinkRunesForContextRetry(utf8.RuneCountInString(retryQuery), maxTokens, requestedTokens)
+		retryQuery = string([]rune(retryQuery)[:newQueryLimit])
+	}
+	return retryQuery, trimmedPassages, passageLimit, trimmedPassages > 0 || retryQuery != query
 }
 
 // applyThreshold keeps the scores at or above opts.Threshold. When none

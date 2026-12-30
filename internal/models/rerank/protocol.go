@@ -19,11 +19,14 @@ import (
 type protocolReranker struct {
 	inner api.Reranker
 	// images is nil unless the model and the endpoint both take images.
-	images    api.ImageReranker
-	settings  api.RerankSettings
-	endpoint  string
-	modelName string
-	modelID   string
+	images   api.ImageReranker
+	settings api.RerankSettings
+	// maxContextTokens is the per-(query, passage) token context limit used to
+	// derive safe client-side passage/query budgets without affecting batching.
+	maxContextTokens int
+	endpoint         string
+	modelName        string
+	modelID          string
 }
 
 // defaultBatchConcurrency bounds in-flight batches when a vendor declares no
@@ -113,9 +116,9 @@ func (r *protocolReranker) Rerank(
 	return results, nil
 }
 
-// MaxPassageRunes implements PassageLimiter from the documented per-document
-// and per-request ceilings; the query is charged against the latter because
-// every request repeats it.
+// MaxPassageRunes implements PassageLimiter from the documented per-document,
+// per-request, and per-pair token context ceilings; the query is charged
+// against the latter two because every pair or request carries it.
 func (r *protocolReranker) MaxPassageRunes(query string) int {
 	limit := r.settings.MaxDocumentChars
 	if total := r.settings.MaxRequestChars; total > 0 {
@@ -124,6 +127,31 @@ func (r *protocolReranker) MaxPassageRunes(query string) int {
 		room := max(total-utf8.RuneCountInString(query), 1)
 		if limit <= 0 || room < limit {
 			limit = room
+		}
+	}
+	if r.maxContextTokens > 0 {
+		tokenLimit := MaxPassageRunesForTokens(r.maxContextTokens, query)
+		if limit <= 0 || tokenLimit < limit {
+			limit = tokenLimit
+		}
+	}
+	return max(limit, 0)
+}
+
+// MaxQueryRunes implements QueryLimiter from the documented query/request
+// ceilings and any known per-pair token context window.
+func (r *protocolReranker) MaxQueryRunes() int {
+	limit := r.settings.MaxQueryChars
+	if total := r.settings.MaxRequestChars; total > 0 {
+		half := max(total/2, 1)
+		if limit <= 0 || half < limit {
+			limit = half
+		}
+	}
+	if r.maxContextTokens > 0 {
+		tokenLimit := MaxQueryRunesForTokens(r.maxContextTokens)
+		if limit <= 0 || tokenLimit < limit {
+			limit = tokenLimit
 		}
 	}
 	return max(limit, 0)

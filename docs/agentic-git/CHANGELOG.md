@@ -2,6 +2,13 @@
 
 本文件保存中文批次记录，最新记录置顶，当前规则见根目录 AGENTS.md。历史记录反映当时的决策与执行，不作为当前指令；0001 中的旧审批、索引及回滚说明已由当前规范替代，其历史校验结论不代表本轮重新验证。
 
+## 0272 第272批－修复 Rerank（bge-reranker-base）单条超 512 tokens 报 HTTP 400 导致检索降级（修复，2026-12-30）
+
+- **Plan** 解决正式服 `192.168.95.82` 使用自建 `bge-reranker-base`（`generic` provider，`http://algoagent.zhuaninc.com/algo/rerank`）时，最近 24 小时 290 次 Rerank 调用出现 16 次（约 5.5%）因单条 `(query + passage)` 超过 512 tokens 报 HTTP 400 并触发 `api_error_fallback` 的问题；避免下游 `Merge` 触发 `empty_rerank_result` 兜底将 12 条父块整段展开塞入 LLM（prompt 暴涨至近 10 万字符、单轮 9.35s 且混入噪音）。同时不误改 `MaxRequestChars`（保持 200 条单请求不拆批），不破坏 `internal/models/parity` 的 catalog 基线断言。
+- **Do** 新增 `internal/models/rerank/context_limit.go`，按模型名识别已知 512-token cross-encoder 模型（`bge-reranker-base`、`bge-reranker-large`、`bce-reranker-base` 及其前缀/后缀变体，排除 `bge-reranker-v2-m3` 等长上下文模型），并支持行级 `Spec.ContextWindow` 显式覆盖（服务端已开启自动截断或厂商已声明文档字符上限时不重复施加保守限制）；按保守 token/rune 密度从 512 tokens 预留 16 special tokens 并扣减 `query` 消耗折算单条 `MaxPassageRunes` 与 `MaxQueryRunes`，同时提供 `ParseContextLengthError` 与 `ShrinkRunesForContextRetry`。在 `internal/models/rerank/reranker.go`、`protocol.go`、`llm_debug.go`、`langfuse_wrapper.go` 中新增并透传 `QueryLimiter`/`MaxQueryRunes`，并将 `maxContextTokens` 接入 `protocolReranker.MaxPassageRunes`。在 `internal/reranking/rerank.go` 中于调用模型前先执行 `fitQuery` 与 `fitPassages`（仅裁剪打分输入，不修改原始 `SearchResult.Content`），并在 `scoreCandidates` 遇到上游 400/422 `maximum context length` 报错时按报错 token 上限收紧截断并最多重试一次，清晰记录警告日志，失败仍走原降级路径。在 `internal/models/rerank/passage_limit_test.go` 与 `internal/reranking/rerank_test.go` 补充全链路单测。
+- **Check** `go test -count=1 ./internal/models/rerank/... ./internal/reranking/... ./internal/application/service/chat_pipeline/... ./internal/models/parity/...`（含 `TestCatalogMigrationBaseline` 及 200 条单请求不拆批、512 上限事前裁剪、400 重试成功/二次收缩/失败降级等专项单测）、`go vet ./internal/models/rerank/... ./internal/reranking/... ./internal/application/service/chat_pipeline/...`、`gofmt -l` 及 `make build && make clean` 全部通过。本机未安装 `golangci-lint`，`make lint` 留待 PR CI 执行。本次为纯后端改动，未修改前端、catalog JSON 与数据库迁移。
+- **Act** 在独立 worktree 的 `agy/fix/rerank-context-limit` 分支显式暂存并提交推送，经 PR 合入 `main` 后，从最新 `main` 构建 `linux/amd64` 后端镜像并按生产核验流程仅热换正式服 `192.168.95.82` 的 `app` 容器。
+
 ## 0271 第271批－按模型视觉能力自动开放 MCP ask 图片解析并补齐默认 VLM 回退与入参兼容（修复，2026-12-30）
 
 - **Plan** 解决外部 MCP 调用方在调用 `ask` 传图时出现 `McpAskError · MCP ask does not support images` 以及图片解析受限于智能体手动开关的问题。当端点绑定智能体未显式开启 `image_upload_enabled` 但已配置视觉对话模型或空间/平台具备可用 VLM 时，自动开放 `ask.images` 并支持图片解析；同时保留第 0270 批 `images: null`/空数组及无视觉能力场景下的纯文字兼容降级，并增强内联 Base64/Data URI 入参兼容（仍严格拒绝 URL 与 `file_id`）。
