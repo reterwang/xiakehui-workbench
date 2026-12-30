@@ -149,13 +149,13 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	var uploads []askImageUpload
-	if !agent.Config.ImageUploadEnabled {
+	if !s.askSupportsImages(ctx, agent) {
 		if hasSuppliedAskImages(req) {
 			if question == "" {
-				logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s agent=%s err=images_unsupported (image upload disabled)", ep.ID, agent.ID)
-				return mcp.NewToolResultError("images_unsupported: image upload is not enabled for the endpoint's agent"), nil
+				logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s agent=%s err=images_unsupported (image understanding unavailable)", ep.ID, agent.ID)
+				return mcp.NewToolResultError("images_unsupported: image upload is not enabled and no vision model is available for the endpoint's agent"), nil
 			}
-			logger.Warnf(ctx, "[mcpserver] ignoring ask images on text question: endpoint=%s agent=%s (image upload disabled)", ep.ID, agent.ID)
+			logger.Warnf(ctx, "[mcpserver] ignoring ask images on text question: endpoint=%s agent=%s (image understanding unavailable)", ep.ID, agent.ID)
 		}
 	} else {
 		uploads, err = parseAskImages(req)

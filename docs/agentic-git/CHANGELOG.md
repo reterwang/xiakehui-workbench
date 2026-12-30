@@ -2,6 +2,13 @@
 
 本文件保存中文批次记录，最新记录置顶，当前规则见根目录 AGENTS.md。历史记录反映当时的决策与执行，不作为当前指令；0001 中的旧审批、索引及回滚说明已由当前规范替代，其历史校验结论不代表本轮重新验证。
 
+## 0271 第271批－按模型视觉能力自动开放 MCP ask 图片解析并补齐默认 VLM 回退与入参兼容（修复，2026-12-30）
+
+- **Plan** 解决外部 MCP 调用方在调用 `ask` 传图时出现 `McpAskError · MCP ask does not support images` 以及图片解析受限于智能体手动开关的问题。当端点绑定智能体未显式开启 `image_upload_enabled` 但已配置视觉对话模型或空间/平台具备可用 VLM 时，自动开放 `ask.images` 并支持图片解析；同时保留第 0270 批 `images: null`/空数组及无视觉能力场景下的纯文字兼容降级，并增强内联 Base64/Data URI 入参兼容（仍严格拒绝 URL 与 `file_id`）。
+- **Do** 在 `internal/mcpserver/server.go` 为 `Server` 注入 `interfaces.ModelService`（由 `dig` 容器自动装配），`filterTools` 与 `internal/mcpserver/tools_ask.go` 的 `handleAsk` 统一改用 `askSupportsImages` 判定图片能力；在 `internal/mcpserver/ask_images.go` 新增 `askSupportsImages`（覆盖智能体 `ImageUploadEnabled`、`VLMModelID`、`ModelID` 视觉能力及工作空间/平台 `types.PickDefaultModel(..., ModelTypeVLLM)`），并在 `parseAskImages` 兼容 `data:image/jpg` 别名、空白/换行/无填充 Base64、纯字符串 Data URI 及可选 `mime_type`/`mimeType`/`type:"image"` 字段。在 `internal/application/service/session_chat_images.go` 新增 `resolveQAVLMModelID`，于 `requireQAImageDescription` 及 `internal/application/service/session_knowledge_qa.go` 中为要求图片理解且无显式 `VLMModelID` 的带图请求自动回退默认 VLM。同步更新 `NewServer` 测试调用，并在 `internal/mcpserver/ask_contract_test.go` 与 `internal/application/service/session_chat_images_test.go` 补充专项单测。
+- **Check** `go test -count=1 ./internal/mcpserver/... ./internal/router/... ./internal/container/...`、`go test -v -count=1 -run 'TestResolveQAVLMModelIDAndRequireDescriptionFallback' ./internal/application/service`、`go vet ./internal/mcpserver/... ./internal/router/... ./internal/application/service/... ./internal/container/...`、`make build && make clean`、`git diff --check` 全部通过。本地启动 `image-fix` 后端实测 `tools/list` 正常暴露 `ask.images`，`tools/call` 发送红底白字 `TEST 2026` PNG 准确识别出红色背景与“TEST 2026”文字（会话 `9ca30273-99c8-4118-96af-64b62308b06f`）。本次为纯后端改动，未修改前端与数据库迁移。
+- **Act** 在 `orca/image-fix` 分支完成显式暂存、本地提交并推送至 `origin`，待用户创建并合并 PR 至 `main` 后，从最新 `main` 构建 `linux/amd64` 后端镜像并按生产发布核验流程上线正式服 `192.168.95.82`。
+
 ## 0270 第270批－修复 MCP ask 未开启图片上传时的兼容性并按智能体能力隐藏 images 参数（修复，2026-12-29）
 
 - **Plan** 第 0269 批上线正式服 `192.168.95.82` 后，「智能客服Ai」端点（绑定 `builtin-quick-answer`，其 `image_upload_enabled=false`）出现调用方 101ms 内返回 `McpAskError` 且未写入 `messages` 的问题；已立即回滚至旧镜像恢复。定位原因系合入 `codex/mcp-ask-images-evidence` 后，`tools/list` 无条件向调用方暴露了 `ask.images` 参数，且 `handleAsk` 在入口对 `images`（含 `images: null`、非 `{data}` 格式或任意带图参数）直接报错拒绝。本次修复在不影响开启图片上传端点的前提下恢复纯文字调用兼容性，并补齐入口错误日志便于后续排查。

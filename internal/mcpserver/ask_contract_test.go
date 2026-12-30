@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,32 @@ func askPNG(t *testing.T, shade color.RGBA) ([]byte, string) {
 	return out.Bytes(), base64.StdEncoding.EncodeToString(out.Bytes())
 }
 
+func askJPEG(t *testing.T, shade color.RGBA) ([]byte, string) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.SetRGBA(0, 0, shade)
+	var out bytes.Buffer
+	require.NoError(t, jpeg.Encode(&out, img, nil))
+	return out.Bytes(), base64.StdEncoding.EncodeToString(out.Bytes())
+}
+
+type stubAskModelService struct {
+	interfaces.ModelService
+	byID   map[string]*types.Model
+	models []*types.Model
+}
+
+func (s *stubAskModelService) GetModelByID(_ context.Context, id string) (*types.Model, error) {
+	if m := s.byID[id]; m != nil {
+		return m, nil
+	}
+	return nil, fmt.Errorf("model %s not found", id)
+}
+
+func (s *stubAskModelService) ListModels(_ context.Context) ([]*types.Model, error) {
+	return s.models, nil
+}
+
 func askArguments(args map[string]any) mcp.CallToolRequest {
 	return mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}}
 }
@@ -92,25 +119,71 @@ func TestAskAdvertisesWebImageSchema(t *testing.T) {
 func TestAskParsesOnlyInlineImagesAndEnforcesLimits(t *testing.T) {
 	data, encoded := askPNG(t, color.RGBA{R: 255, A: 255})
 	canonical := "data:image/png;base64," + encoded
-	for _, input := range []string{canonical, encoded} {
+	for _, input := range []string{
+		canonical,
+		encoded,
+		"  " + encoded[:12] + "\n" + encoded[12:] + "  ",
+		strings.TrimRight(encoded, "="),
+	} {
 		uploads, err := parseAskImages(askArguments(map[string]any{"images": []any{map[string]any{"data": input}}}))
 		require.NoError(t, err)
 		require.Equal(t, []askImageUpload{{dataURI: canonical, data: data, mediaType: "image/png"}}, uploads)
 	}
+	t.Run("compatible inline shapes", func(t *testing.T) {
+		jpgBytes, jpgEncoded := askJPEG(t, color.RGBA{G: 200, A: 255})
+		jpgCanonical := "data:image/jpeg;base64," + jpgEncoded
+		cases := []struct {
+			name string
+			item any
+			want askImageUpload
+		}{
+			{
+				name: "string data URI",
+				item: canonical,
+				want: askImageUpload{dataURI: canonical, data: data, mediaType: "image/png"},
+			},
+			{
+				name: "mime_type field",
+				item: map[string]any{"data": encoded, "mime_type": "image/png"},
+				want: askImageUpload{dataURI: canonical, data: data, mediaType: "image/png"},
+			},
+			{
+				name: "MCP image block shape",
+				item: map[string]any{"type": "image", "data": encoded, "mimeType": "image/png"},
+				want: askImageUpload{dataURI: canonical, data: data, mediaType: "image/png"},
+			},
+			{
+				name: "image/jpg alias",
+				item: map[string]any{"data": "data:image/jpg;base64," + jpgEncoded, "mime_type": "image/jpg"},
+				want: askImageUpload{dataURI: jpgCanonical, data: jpgBytes, mediaType: "image/jpeg"},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				uploads, err := parseAskImages(askArguments(map[string]any{"images": []any{tc.item}}))
+				require.NoError(t, err)
+				require.Equal(t, []askImageUpload{tc.want}, uploads)
+			})
+		}
+	})
 	t.Run("null", func(t *testing.T) {
 		uploads, err := parseAskImages(askArguments(map[string]any{"images": nil}))
 		require.NoError(t, err)
 		require.Empty(t, uploads)
 	})
 	for name, images := range map[string]any{
-		"not an array": "encoded", "too many": make([]any, chatimage.MaxCount+1),
-		"URL":           []any{map[string]any{"data": "https://example.test/image.png"}},
-		"file ID":       []any{map[string]any{"file_id": "image123"}},
-		"URL plus data": []any{map[string]any{"url": "https://example.test/image.png", "data": canonical}},
-		"empty":         []any{map[string]any{"data": ""}},
-		"wrong MIME":    []any{map[string]any{"data": "data:image/jpeg;base64," + encoded}},
-		"not image":     []any{map[string]any{"data": "data:image/png;base64,aGk="}},
-		"oversized":     []any{map[string]any{"data": strings.Repeat("A", base64.StdEncoding.EncodedLen(chatimage.MaxBytes)+1)}},
+		"not an array":       "encoded",
+		"too many":           make([]any, chatimage.MaxCount+1),
+		"URL":                []any{map[string]any{"data": "https://example.test/image.png"}},
+		"string URL":         []any{"https://example.test/image.png"},
+		"file ID":            []any{map[string]any{"file_id": "image123"}},
+		"URL plus data":      []any{map[string]any{"url": "https://example.test/image.png", "data": canonical}},
+		"conflicting mime":   []any{map[string]any{"data": encoded, "mimeType": "image/jpeg"}},
+		"invalid block type": []any{map[string]any{"type": "resource", "data": encoded}},
+		"empty":              []any{map[string]any{"data": ""}},
+		"wrong MIME":         []any{map[string]any{"data": "data:image/jpeg;base64," + encoded}},
+		"not image":          []any{map[string]any{"data": "data:image/png;base64,aGk="}},
+		"oversized":          []any{map[string]any{"data": strings.Repeat("A", base64.StdEncoding.EncodedLen(chatimage.MaxBytes)+1)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseAskImages(askArguments(map[string]any{"images": images}))
@@ -311,4 +384,108 @@ func TestFilterToolsHidesAskImagesWhenAgentDisablesUpload(t *testing.T) {
 	enabled := s.filterTools(ctx, all)
 	require.Len(t, enabled, 1)
 	require.Contains(t, enabled[0].InputSchema.Properties, "images")
+}
+
+func TestFilterToolsAndHandleAskAutoEnableImagesFromModelCapability(t *testing.T) {
+	_, red64 := askPNG(t, color.RGBA{R: 255, A: 255})
+	canonical := "data:image/png;base64," + red64
+	all := []mcp.Tool{askTool()}
+
+	cases := []struct {
+		name        string
+		agentModel  string
+		models      *stubAskModelService
+		wantExposed bool
+	}{
+		{
+			name:       "no vision model keeps images hidden",
+			agentModel: "text-chat",
+			models: &stubAskModelService{
+				byID: map[string]*types.Model{
+					"text-chat": {ID: "text-chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+				},
+				models: []*types.Model{
+					{ID: "text-chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+				},
+			},
+			wantExposed: false,
+		},
+		{
+			name:       "vision chat model enables images without agent switch",
+			agentModel: "vision-chat",
+			models: &stubAskModelService{
+				byID: map[string]*types.Model{
+					"vision-chat": {
+						ID: "vision-chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive,
+						Parameters: types.ModelParameters{SupportsVision: true},
+					},
+				},
+			},
+			wantExposed: true,
+		},
+		{
+			name:       "workspace default VLM enables images without agent switch",
+			agentModel: "text-chat",
+			models: &stubAskModelService{
+				byID: map[string]*types.Model{
+					"text-chat": {ID: "text-chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+				},
+				models: []*types.Model{
+					{ID: "text-chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+					{ID: "vlm-default", Type: types.ModelTypeVLLM, Status: types.ModelStatusActive, IsDefault: true},
+				},
+			},
+			wantExposed: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ep := &types.MCPEndpoint{
+				ID: "ep-auto", TenantID: 1, DefaultAgentID: types.BuiltinQuickAnswerID,
+				Tools: types.StringArray{types.MCPEndpointToolAsk},
+			}
+			ctx := mcpCallContext(1, ep)
+			s := newScopeTestServer(&types.KnowledgeBase{ID: "kb", TenantID: 1})
+			qa := &imageAskSessionService{answer: "parsed image answer"}
+			messages := &imageAskMessageService{}
+			storage := &askUploadFileService{}
+			s.sessionService, s.messageService, s.fileService = qa, messages, storage
+			s.modelService = tc.models
+			s.agentService = &stubAgentService{agents: map[string]*types.CustomAgent{
+				types.BuiltinQuickAnswerID: {
+					ID: types.BuiltinQuickAnswerID, IsBuiltin: true,
+					Config: types.CustomAgentConfig{
+						AgentMode:          types.AgentModeQuickAnswer,
+						ModelID:            tc.agentModel,
+						ImageUploadEnabled: false,
+					},
+				},
+			}}
+
+			filtered := s.filterTools(ctx, all)
+			require.Len(t, filtered, 1)
+			if tc.wantExposed {
+				require.Contains(t, filtered[0].InputSchema.Properties, "images")
+				result, err := s.handleAsk(ctx, askArguments(map[string]any{
+					"question": "图里是什么？",
+					"images":   []any{map[string]any{"data": red64, "mimeType": "image/png"}},
+				}))
+				require.NoError(t, err)
+				require.False(t, result.IsError, "%v", result.Content)
+				require.True(t, qa.request.RequireImageUnderstanding)
+				require.Equal(t, []string{canonical}, qa.request.ImageURLs)
+				require.Len(t, storage.data, 1)
+			} else {
+				require.NotContains(t, filtered[0].InputSchema.Properties, "images")
+				result, err := s.handleAsk(ctx, askArguments(map[string]any{
+					"images": []any{map[string]any{"data": red64}},
+				}))
+				require.NoError(t, err)
+				require.True(t, result.IsError)
+				require.Contains(t, result.Content[0].(mcp.TextContent).Text, "images_unsupported")
+				require.Empty(t, storage.data)
+			}
+		})
+	}
 }

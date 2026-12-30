@@ -57,6 +57,7 @@ type Server struct {
 	storageResolver   interfaces.StorageBackendResolver
 	artifactCollector *service.ArtifactCollector
 	endpointRepo      interfaces.MCPEndpointRepository
+	modelService      interfaces.ModelService
 	db                *gorm.DB
 	cfg               *config.Config
 
@@ -86,6 +87,7 @@ func NewServer(
 	fileService interfaces.FileService,
 	storageResolver interfaces.StorageBackendResolver,
 	artifactCollector *service.ArtifactCollector,
+	modelService interfaces.ModelService,
 ) *Server {
 	s := &Server{
 		kbService:         kbService,
@@ -98,6 +100,7 @@ func NewServer(
 		kbShareService:    kbShareService,
 		tenantService:     tenantService,
 		endpointRepo:      endpointRepo,
+		modelService:      modelService,
 		db:                db,
 		cfg:               cfg,
 		resourceCatalog:   resourceCatalog,
@@ -161,7 +164,7 @@ func endpointFromContext(ctx context.Context) (*types.MCPEndpoint, error) {
 }
 
 // filterTools hides catalog entries the endpoint did not enable, and strips
-// ask.images when the endpoint's agent does not allow image uploads.
+// ask.images when the endpoint's agent cannot understand images.
 func (s *Server) filterTools(ctx context.Context, all []mcp.Tool) []mcp.Tool {
 	ep, err := endpointFromContext(ctx)
 	if err != nil {
@@ -174,7 +177,7 @@ func (s *Server) filterTools(ctx context.Context, all []mcp.Tool) []mcp.Tool {
 		}
 		if t.Name == types.MCPEndpointToolAsk && s.agentService != nil {
 			agent, err := s.resolveAskAgent(ctx, ep)
-			if err != nil || !agent.Config.ImageUploadEnabled {
+			if err != nil || !s.askSupportsImages(ctx, agent) {
 				copied := t
 				props := make(map[string]any, len(t.InputSchema.Properties))
 				for k, v := range t.InputSchema.Properties {
