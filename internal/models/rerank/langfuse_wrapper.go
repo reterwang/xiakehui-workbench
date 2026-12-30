@@ -26,6 +26,9 @@ func (l *langfuseReranker) GetModelID() string   { return l.inner.GetModelID() }
 // MaxPassageRunes forwards the wrapped reranker's limit.
 func (l *langfuseReranker) MaxPassageRunes(query string) int { return MaxPassageRunes(l.inner, query) }
 
+// MaxQueryRunes forwards the wrapped reranker's limit.
+func (l *langfuseReranker) MaxQueryRunes() int { return MaxQueryRunes(l.inner) }
+
 func (l *langfuseReranker) Rerank(ctx context.Context, query string, documents []string) ([]RankResult, error) {
 	mgr := langfuse.GetManager()
 	if !mgr.Enabled() {

@@ -3,10 +3,14 @@ package reranking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -308,5 +312,207 @@ func TestRerank_maxCandidatesKeepsBestRetrievalScores(t *testing.T) {
 	}
 	if len(res.Indices) != 2 || res.Indices[0] != 1 || res.Indices[1] != 3 {
 		t.Fatalf("indices = %v, want [1 3]", res.Indices)
+	}
+}
+
+type contextLimitedReranker struct {
+	maxTokens int
+	calls     int
+	queries   []string
+	docsSeen  [][]string
+	handler   func(call int, query string, docs []string) ([]rerank.RankResult, error)
+}
+
+func (c *contextLimitedReranker) GetModelName() string { return "bge-reranker-base" }
+func (c *contextLimitedReranker) GetModelID() string   { return "rerank-512" }
+
+func (c *contextLimitedReranker) MaxQueryRunes() int {
+	return rerank.MaxQueryRunesForTokens(c.maxTokens)
+}
+
+func (c *contextLimitedReranker) MaxPassageRunes(query string) int {
+	return rerank.MaxPassageRunesForTokens(c.maxTokens, query)
+}
+
+func (c *contextLimitedReranker) Rerank(
+	_ context.Context, query string, documents []string,
+) ([]rerank.RankResult, error) {
+	c.calls++
+	c.queries = append(c.queries, query)
+	c.docsSeen = append(c.docsSeen, append([]string(nil), documents...))
+	if c.handler != nil {
+		return c.handler(c.calls, query, documents)
+	}
+	out := make([]rerank.RankResult, len(documents))
+	for i := range documents {
+		out[i] = rerank.RankResult{Index: i, RelevanceScore: 0.9 - float64(i)*0.01}
+	}
+	return out, nil
+}
+
+func TestRerank_trimsLongQueryAndPassagesForShortContextModel(t *testing.T) {
+	t.Parallel()
+	model := &contextLimitedReranker{maxTokens: 512}
+	longQuery := strings.Repeat("查", 500)
+	longDoc := strings.Repeat("文", 900)
+	in := rows(longDoc, "短文档")
+
+	res := Rerank(context.Background(), model, longQuery, in, Options{Threshold: 0.3})
+	if model.calls != 1 {
+		t.Fatalf("calls = %d, want 1", model.calls)
+	}
+	if !res.Diagnostics.Applied || res.Diagnostics.Outcome != types.RerankOutcomeOK {
+		t.Fatalf("diagnostics = %+v", res.Diagnostics)
+	}
+	sentQueryRunes := utf8.RuneCountInString(model.queries[0])
+	wantQueryLimit := rerank.MaxQueryRunesForTokens(512)
+	if sentQueryRunes != wantQueryLimit {
+		t.Fatalf("sent query runes = %d, want %d", sentQueryRunes, wantQueryLimit)
+	}
+	sentPassageRunes := utf8.RuneCountInString(model.docsSeen[0][0])
+	wantPassageLimit := rerank.MaxPassageRunesForTokens(512, model.queries[0])
+	if sentPassageRunes != wantPassageLimit {
+		t.Fatalf("sent long passage runes = %d, want %d", sentPassageRunes, wantPassageLimit)
+	}
+	if model.docsSeen[0][1] != "短文档" {
+		t.Fatalf("short passage mutated: %q", model.docsSeen[0][1])
+	}
+	// Original search result content must stay intact for downstream LLM prompting.
+	if utf8.RuneCountInString(in[0].Content) != 900 {
+		t.Fatalf("input row content was truncated: %d", utf8.RuneCountInString(in[0].Content))
+	}
+}
+
+func TestRerank_retriesOnceOnContextLength400ForUnknownModel(t *testing.T) {
+	t.Parallel()
+	prodErr := &api.HTTPError{
+		StatusCode: http.StatusBadRequest,
+		Body:       `{"error":{"message":"{\"object\":\"error\",\"message\":\"This model's maximum context length is 512 tokens. However, you requested 572 tokens in the input for embedding generation. Please reduce the length of the input.\",\"type\":\"BadRequestError\",\"param\":null,\"code\":400}","type":"invalid_request_error"}}`,
+	}
+	model := &contextLimitedReranker{
+		maxTokens: 0, // simulates an uncatalogued model with no pre-trim limit
+		handler: func(call int, query string, docs []string) ([]rerank.RankResult, error) {
+			if call == 1 {
+				return nil, prodErr
+			}
+			maxAllowed := rerank.MaxPassageRunesForTokens(512, query)
+			for i, d := range docs {
+				if utf8.RuneCountInString(d) > maxAllowed {
+					return nil, fmt.Errorf("doc %d still too long: %d > %d", i, utf8.RuneCountInString(d), maxAllowed)
+				}
+			}
+			out := make([]rerank.RankResult, len(docs))
+			for i := range docs {
+				out[i] = rerank.RankResult{Index: i, RelevanceScore: 0.85}
+			}
+			return out, nil
+		},
+	}
+
+	in := make([]*types.SearchResult, 200)
+	for i := range in {
+		content := fmt.Sprintf("普通候选文档 %d", i)
+		if i == 137 {
+			content = strings.Repeat("超长表格数据单元格，", 150)
+		}
+		in[i] = &types.SearchResult{ID: fmt.Sprintf("c%d", i), Content: content, Score: 0.5}
+	}
+
+	res := Rerank(context.Background(), model, "业务查询问题", in, Options{Threshold: 0.3, TopK: 5, MaxCandidates: 200})
+	if model.calls != 2 {
+		t.Fatalf("calls = %d, want 2 (initial + 1 retry)", model.calls)
+	}
+	if !res.Diagnostics.Applied || res.Diagnostics.Outcome != types.RerankOutcomeOK {
+		t.Fatalf("diagnostics = %+v", res.Diagnostics)
+	}
+	if len(res.Results) != 5 {
+		t.Fatalf("results = %d, want 5", len(res.Results))
+	}
+	if utf8.RuneCountInString(model.docsSeen[1][137]) >= utf8.RuneCountInString(model.docsSeen[0][137]) {
+		t.Fatalf("oversized doc was not tightened on retry: before=%d after=%d",
+			utf8.RuneCountInString(model.docsSeen[0][137]), utf8.RuneCountInString(model.docsSeen[1][137]))
+	}
+}
+
+func TestRerank_retriesOnceWithProportionalShrinkWhenPreTrimmedStillExceeds512(t *testing.T) {
+	t.Parallel()
+	prodErr := &api.HTTPError{
+		StatusCode: http.StatusBadRequest,
+		Body:       `{"error":{"message":"This model's maximum context length is 512 tokens. However, you requested 572 tokens in the input."}}`,
+	}
+	model := &contextLimitedReranker{
+		maxTokens: 512,
+		handler: func(call int, _ string, docs []string) ([]rerank.RankResult, error) {
+			if call == 1 {
+				return nil, prodErr
+			}
+			out := make([]rerank.RankResult, len(docs))
+			for i := range docs {
+				out[i] = rerank.RankResult{Index: i, RelevanceScore: 0.8}
+			}
+			return out, nil
+		},
+	}
+
+	denseSymbols := strings.Repeat("|1,2,3;4|", 80)
+	res := Rerank(context.Background(), model, "查询", rows(denseSymbols, "普通文本"), Options{Threshold: 0.3})
+	if model.calls != 2 {
+		t.Fatalf("calls = %d, want 2", model.calls)
+	}
+	if !res.Diagnostics.Applied || res.Diagnostics.Outcome != types.RerankOutcomeOK {
+		t.Fatalf("diagnostics = %+v", res.Diagnostics)
+	}
+	firstLen := utf8.RuneCountInString(model.docsSeen[0][0])
+	retryLen := utf8.RuneCountInString(model.docsSeen[1][0])
+	if retryLen >= firstLen {
+		t.Fatalf("expected proportional shrink on retry: first=%d retry=%d", firstLen, retryLen)
+	}
+}
+
+func TestRerank_degradesAfterSingleContextRetryFails(t *testing.T) {
+	t.Parallel()
+	prodErr := &api.HTTPError{
+		StatusCode: http.StatusBadRequest,
+		Body:       `{"error":{"message":"This model's maximum context length is 512 tokens. However, you requested 600 tokens."}}`,
+	}
+	model := &contextLimitedReranker{
+		maxTokens: 0,
+		handler: func(_ int, _ string, _ []string) ([]rerank.RankResult, error) {
+			return nil, prodErr
+		},
+	}
+
+	in := rows(strings.Repeat("超长内容", 300), "短内容")
+	res := Rerank(context.Background(), model, "问题", in, Options{Threshold: 0.3})
+	if model.calls != 2 {
+		t.Fatalf("calls = %d, want at most 2 (initial + 1 retry)", model.calls)
+	}
+	if res.Diagnostics.Outcome != types.RerankOutcomeModelError || res.Diagnostics.Applied {
+		t.Fatalf("diagnostics = %+v, want model_error fallback", res.Diagnostics)
+	}
+	if len(res.Results) != 2 || res.Results[0] != in[0] || res.Results[1] != in[1] {
+		t.Fatalf("expected retrieval order fallback, got %#v", res.Results)
+	}
+}
+
+func TestRerank_doesNotRetryOnNonContext400(t *testing.T) {
+	t.Parallel()
+	other400 := &api.HTTPError{
+		StatusCode: http.StatusBadRequest,
+		Body:       `{"error":{"message":"invalid model name"}}`,
+	}
+	model := &contextLimitedReranker{
+		maxTokens: 0,
+		handler: func(_ int, _ string, _ []string) ([]rerank.RankResult, error) {
+			return nil, other400
+		},
+	}
+
+	res := Rerank(context.Background(), model, "问题", rows(strings.Repeat("内容", 300)), Options{Threshold: 0.3})
+	if model.calls != 1 {
+		t.Fatalf("calls = %d, want 1 (must not retry non-context 400)", model.calls)
+	}
+	if res.Diagnostics.Outcome != types.RerankOutcomeModelError {
+		t.Fatalf("diagnostics = %+v", res.Diagnostics)
 	}
 }
