@@ -10,11 +10,31 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
+func resolveQAVLMModelID(ctx context.Context, req *types.QARequest, models interfaces.ModelService) string {
+	if req != nil && req.CustomAgent != nil {
+		if id := strings.TrimSpace(req.CustomAgent.Config.VLMModelID); id != "" {
+			return id
+		}
+	}
+	if models == nil || req == nil || !req.RequireImageUnderstanding || len(req.ImageURLs) == 0 {
+		return ""
+	}
+	list, err := models.ListModels(ctx)
+	if err != nil {
+		return ""
+	}
+	if vlmModel := types.PickDefaultModel(list, types.ModelTypeVLLM); vlmModel != nil {
+		return vlmModel.ID
+	}
+	return ""
+}
+
 func requireQAImageDescription(ctx context.Context, req *types.QARequest, models interfaces.ModelService) (string, error) {
-	if req.CustomAgent == nil || req.CustomAgent.Config.VLMModelID == "" {
+	vlmModelID := resolveQAVLMModelID(ctx, req, models)
+	if vlmModelID == "" {
 		return "", chatimage.ErrUnderstanding
 	}
-	model, err := models.GetVLMModel(ctx, req.CustomAgent.Config.VLMModelID)
+	model, err := models.GetVLMModel(ctx, vlmModelID)
 	if err != nil || model == nil {
 		return "", chatimage.ErrUnderstanding
 	}

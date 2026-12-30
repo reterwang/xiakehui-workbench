@@ -108,6 +108,9 @@ func (s *sessionService) KnowledgeQA(
 	if req.CustomAgent != nil {
 		vlmModelID = req.CustomAgent.Config.VLMModelID
 	}
+	if vlmModelID == "" && !chatModelSupportsVision && req.RequireImageUnderstanding && len(req.ImageURLs) > 0 {
+		vlmModelID = resolveQAVLMModelID(ctx, req, s.modelService)
+	}
 
 	// Resolve retrieval tenant scope using shared helper
 	retrievalTenantID := s.resolveRetrievalTenantID(ctx, req)
