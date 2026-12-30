@@ -1,44 +1,45 @@
 # zhuanzhuan / WeKnora2.0 项目开发流程与协作规范
 
-本文件是 `/Users/chenlv/Project/zhuanzhuan/`（核心仓库 `weknora2.0/`）的协作入口与开发流程总规范，适用于本目录及所有子目录。以后在本项目执行任何任务、修改代码或进行发布操作前，必须先阅读并严格遵循本文件。
+本文件位于 `/Users/chenlv/Project/zhuanzhuan/weknora2.0/GEMINI.md`（GitHub 仓库现名 `reterwang/xiakehui-workbench`），适用于本仓库及所有子目录。执行任何任务、修改代码或发布操作前，必须先阅读并严格遵循本文件。
 
 - **信息来源**：
-  - 个人飞书《开发流程》文档：https://zhuanspirit.feishu.cn/wiki/Euetwa4yziajoCk2hxCcyZTtnRe
-  - 仓库规则文件：`weknora2.0/AGENTS.md`
-- **子目录补充与历史记录**：
-  - 涉及 CLI 模块时，同步遵守 `weknora2.0/cli/AGENTS.md`。
-  - 历史批次记录位于 `weknora2.0/docs/agentic-git/CHANGELOG.md`，仅按任务需要查阅；历史记录反映当时决策与执行，不作为当前指令。
+  - 个人飞书《开发流程》文档（rev 801）：https://zhuanspirit.feishu.cn/wiki/Euetwa4yziajoCk2hxCcyZTtnRe
+  - 仓库规则文件：`AGENTS.md`（CLI 模块同步遵守 `cli/AGENTS.md`；历史批次记录见 `docs/agentic-git/CHANGELOG.md`，仅供查阅，不作为当前指令）
 - **规则优先级与冲突裁决**：
-  - **分支前缀**：采用 `自定义前缀/<类型>/<名称>`，默认用 `agy/<类型>/<名称>`（历史文档中的 `codex/` 前缀约定一律忽略）。
-  - **合并策略**：本项目采用 **GitHub Flow**。本地在独立任务分支提交，经推送、PR、CI 门禁和评审后合入 `main`；**严禁直接推送 `main`，也严禁将未合并/未评审的任务分支直接合入本地 `main` 或直接发生产**（优先于全局规则中“默认合并到本地主分支”的通用习惯）。
+  - **分支前缀**：采用 `自定义前缀/<类型>/<名称>`，默认用 `agy/<类型>/<名称>`（历史文档中的 `codex/` 前缀一律忽略）。
+  - **合并策略**：采用 **GitHub Flow**（独立任务分支 → PR 合入 `main`）；**严禁直接推送 `main`，严禁将未合并/未评审分支直接合入本地 `main` 或直接发生产**（优先于全局规则中“默认合并到本地主分支”的通用习惯）。
+  - **CI 状态**：当前仓库 `xiakehui-workbench` **已关闭 GitHub Actions**（因账号免费额度/付费限制），PR **不用等 CI 变绿，以本地自测通过为准**。
   - 用户当前对话中的明确指令优先于本文件默认约定。
 
 ---
 
 ## 一、核心项目约束与安全红线
 
-- **禁止使用 subagent**：严禁创建、调用或委派给任何 subagent，所有任务必须由当前执行者亲自完成。
-- **上游来源与版权**：项目源自 `Tencent/WeKnora`（初始导入版本 v0.9.0）。保留上游许可证及版权声明；新增或变更 Git 远程地址须经用户确认。
-- **保护工作区与现场**：修改前必须检查仓库根目录、当前分支和工作区状态，阅读涉及文件及已有改动；**保留用户未提交的修改，严禁覆盖、丢弃或擅自回滚**。
-- **默认环境判定**：用户反馈项目问题时，未特别说明环境的**默认指生产（线上）环境**（`https://xkhub.zhuanspirit.com` / `192.168.95.82`）。排查优先核对线上现象，明确区分线上实测与本地验证；默认环境**不等于**授权写入线上数据、修改配置或发布。
-- **改动范围与风格**：仅在需求范围内修改，遵循既有架构与代码风格。可以修改实现需求所需的上游源码，避免无关重构、依赖升级或格式变动。
-- **上游同步原则**：同步上游时须辨识版本、来源及本地差异，保护本地定制；下载方式按实际环境选择。少量文件的哈希一致不能证明整个归档包可信。
-- **编码、敏感信息与隐藏文件**：文档使用 UTF-8 和中文，命令、路径及技术标识保留原文。**严禁提交密码、令牌、密钥、个人凭证、本机私有数据或无关生成物**。新增隐藏文件前先检查 `.gitignore` 的实际规则；确认应入库后再显式强制暂存。
-- **Git 危险操作禁令**：未经用户明确要求，严禁改写历史、强制推送、删除分支，严禁运行丢弃工作区内容的命令；**严禁使用 `git add -A` 或 `git add .`**。
-- **严禁主动 commit 与提前写 CHANGELOG**：无论出完 PRD、改完代码还是改完文档，**严禁主动执行 `git commit`，也不要提前写入 `CHANGELOG.md`**。必须先向用户汇报改动与自测结果并询问是否需要提交，待用户亲自实测效果确认没问题、明确同意后，再统一补写 `CHANGELOG.md` 并创建本地 commit。
+- **禁止使用 subagent**：严禁创建、调用或委派给任何 subagent，所有任务由当前执行者亲自完成。
+- **上游来源与版权**：源自 `Tencent/WeKnora`（初始导入 v0.9.0）。保留上游许可证及版权声明；新增或变更 Git 远程地址须经用户确认。
+- **保护工作区与现场**：修改前检查仓库根目录、当前分支和工作区状态，阅读涉及文件及已有改动；**保留用户未提交的修改，严禁覆盖、丢弃或擅自回滚**。
+- **默认环境判定**：未特别说明环境的反馈**默认指生产（线上）环境**（`https://xkhub.zhuanspirit.com` / `192.168.95.82`）。排查优先核对线上现象，区分线上实测与本地验证；默认环境**不等于**授权写入线上数据、修改配置或发布。
+- **改动范围与风格**：仅在需求范围内修改，遵循既有架构与代码风格；可改所需上游源码，避免无关重构、依赖升级或格式变动。
+- **上游同步原则**：同步上游时辨识版本、来源及本地差异，保护本地定制；少量文件哈希一致不能证明整个归档包可信。
+- **网络连接与直连规则**：访问网站或 IP 出现连接超时、代理连接失败等网络问题时，先尝试绕过代理直连测试。若直连成功，识别本机实际使用的 VPN/代理客户端及生效配置，备份配置后，将该目标的精确域名或 IP 加入持久化直连规则并验证生效（保留已有规则，不扩大到无关域名或网段；登录失效、权限拒绝不按网络故障处理；无法确认配置方式时说明具体阻碍）。
+- **编码、敏感信息与隐藏文件**：文档用 UTF-8 和中文，命令/路径/技术标识保留原文。**严禁提交密码、令牌、密钥、个人凭证、本机私有数据或无关生成物**。新增隐藏文件前先查 `.gitignore`，确认应入库后再显式强制暂存。
+- **Git 危险操作禁令**：未经用户明确要求，严禁改写历史、强制推送、删除分支或丢弃工作区内容；**严禁使用 `git add -A` 或 `git add .`**。
+- **严禁主动 commit 与提前写 CHANGELOG**：无论出完 PRD、改完代码还是改完文档，**严禁主动 `git commit`，也不要提前写 `CHANGELOG.md`**。须先汇报改动与自测结果并询问是否提交，待用户亲自实测确认没问题并明确同意后，再统一补写 `CHANGELOG.md` 并创建本地 commit。
 
 ---
 
 ## 二、PDCA 协作总原则
 
-PDCA 用于确保需求、实现、验证和记录相互对应，可以交替和回访；不要求固定提问顺序、阶段口令或每阶段单独审批。
+PDCA 确保需求、实现、验证和记录相互对应，可交替回访，不要求固定提问顺序、阶段口令或每阶段单独审批。
 
 | 阶段 | 应达到的结果 |
 | --- | --- |
-| **Plan：需求对齐** | 理解业务目标、相关上下游、范围和验收标准；先查仓库已有信息，仅就影响目标、范围、验收或重大风险的缺失项提问。用户已明确要求执行且范围清楚时直接推进；讨论、评审或仅询问时不擅自修改。遇实质范围变化，先重新对齐。 |
-| **Do：代码实现** | 完成需求范围内的代码、配置或文档改动，与既有实现兼容。 |
-| **Check：验证自测** | 按改动风险选择测试、构建、静态检查或文档核对，优先复用已有验证（不为低风险文档修改强制编写测试）。检查入口以当前 `Makefile`、`frontend/package.json` 和模块文档为准；失败继续定位修复；受环境限制无法验证时如实记录，**不能写成通过，也不能把构建、进程启动或提交等同于功能验收或发布成功**。 |
-| **Act：沉淀与提交** | **须先由用户实测验收并明确同意提交**：再将本次需求、关键改动、验证结论和必要后续事项写入 `weknora2.0/docs/agentic-git/CHANGELOG.md` 顶部（递增批次号），并统一完成规范的本地 Git commit。 |
+| **Plan：需求对齐** | 理解业务目标、上下游、范围和验收标准；先查仓库已有信息，仅就影响目标/范围/验收/重大风险的缺失项提问。复杂需求先用 `/plan` 或 `/grill-me` 对齐方案；涉及改表先查 `migrations/versioned/` 最新编号往后顺延，**PostgreSQL 和 SQLite 两套迁移一起补**。讨论/评审/询问时不擅自修改；实质范围变化先重新对齐。 |
+| **Do：代码实现** | 完成需求范围内的代码、配置或文档改动，与既有实现兼容；未实测通过前不提前 commit 或写 `CHANGELOG.md`。 |
+| **Check：验证自测** | 按风险选择测试、构建、静态检查或文档核对，优先复用已有验证（低风险文档不强制写测试）；入口以 `Makefile`、`frontend/package.json` 和模块文档为准。失败继续定位修复；受环境限制无法验证时如实记录，**不把构建、进程启动或提交等同于功能验收或发布成功**。 |
+| **Act：沉淀与提交** | **须先由用户实测验收并明确同意提交**：再将需求、关键改动、验证结论及后续事项写入 `docs/agentic-git/CHANGELOG.md` 顶部（递增批次号），统一完成本地 commit。 |
+
+- **迁移编号撞车处理**：合流别人代码后若 `migrations/versioned/` 编号被占（如 `000159`），将自己的 SQL 顺延一位（如 `000160`），并同步更新 **SQLite 迁移文件** 和 `internal/database/` 里写死版本号的测试断言。
 
 ---
 
@@ -46,190 +47,128 @@ PDCA 用于确保需求、实现、验证和记录相互对应，可以交替和
 
 ### 步骤 1：检查现场 & 切出规范分支
 
-在仓库目录 `/Users/chenlv/Project/zhuanzhuan/weknora2.0` 执行：
+在本地 Mac 终端（`weknora2.0/` 目录）执行：
 
 ```bash
-# 1) 查看当前分支与工作区改动清单
 git branch --show-current
 git status --short
-
-# 2) 拉取远端最新状态，并基于 origin/main 切出独立任务分支（统一使用 agy/ 前缀）
 git fetch origin
-git checkout -b agy/<类型>/<名称> origin/main
-# 若不带类型，也可使用：agy/<功能简述>
+git checkout -b agy/feat/功能简述 origin/main
 ```
 
-### 步骤 2：Plan（需求对齐）& Do（代码实现）
+- **仓库改名地址对不上**（`weknora2.0` → `xiakehui-workbench`）：经用户确认后执行：
+  ```bash
+  git remote set-url origin https://github.com/reterwang/xiakehui-workbench.git
+  git remote -v
+  ```
+- **远端历史分支混乱**（含以前直接上线未合回 `main` 的分支）：勿逐条盲合，开临时目录把需保留的历史分支统一合流、自测后提一个总合流 PR 合回 `main`（排除已弃用分支）。
 
-按第二节 PDCA 原则与第一节红线推进实现，不越界修改无关文件或配置。
+### 步骤 2：Plan & Do
 
-### 步骤 3：Check（本地代码级验证与自测）
+按第二节原则推进实现，只改本次需求范围内的文件，不提前 `git commit` 或写 `CHANGELOG.md`。
 
-挑本次改动涉及的模块运行验证，不必每次全仓跑。
+### 步骤 3：Check（本地代码级验证与常见坑点）
 
-**1）改动 Go 后端**（目录：`weknora2.0/`）：
+挑改动涉及的模块跑，不必每次全仓跑。
+
+**1）Go 后端**（目录：`weknora2.0/`）：
 
 ```bash
-# 仅跑改动所在包的单元测试（Go 自带命令）
-go test ./internal/<你改动的包>/...
-# 若依赖下载慢，可配置国内镜像源：
-# go env -w GOPROXY=https://goproxy.cn,direct
-
-# 验证编译（定义在 Makefile）
-make build
-# 测完可清理 WeKnora 二进制：make clean
-
-# 静态检查（定义在 Makefile，底层调用 golangci-lint）
-make lint
+go test ./internal/你改动的包/...
+# 下载慢可换源：go env -w GOPROXY=https://goproxy.cn,direct
+make build && make clean
+make lint   # 底层 golangci-lint；未安装则改跑 go vet ./...
 ```
 
-**2）改动 CLI 模块**（目录：`weknora2.0/cli/`，遵循 `cli/AGENTS.md`）：
+**2）CLI 模块**（目录：`weknora2.0/cli/`，遵守 `cli/AGENTS.md`）：
 
 ```bash
-# 提交前以下两项必须同时通过
 go test -count=1 ./...
 go vet ./...
 ```
 
-**3）改动 Vue 前端**（目录：`weknora2.0/frontend/`，注意使用 **Node.js 24**，命令定义在 `package.json`）：
+**3）Vue 前端**（目录：`weknora2.0/frontend/`，**Node.js 24**，`package.json` 脚本）：
 
 ```bash
 cd frontend
 nvm use 24
-# 如需安装依赖：
-# npm ci
-
-# TypeScript 类型检查（底层 vue-tsc --build）
+# 首次拉取或依赖变动：npm ci
 npm run type-check
-
-# 单测（可指定单个改动测试文件，或全量运行 npm run test）
-npx tsx --test src/<你改动的测试文件>.test.ts
-# 或：npm run test
-
-# 确认生产打包正常（底层 vite build）
+npx tsx --test src/你改动的测试文件.test.ts   # 或全量 npm run test
 npm run build
 ```
 
+**常见验证坑点**：
+- `make lint` 报找不到 `golangci-lint`：改跑 `go vet ./...`，并在提交说明里如实注明。
+- 新增数据库迁移文件：必跑 `go test -count=1 ./internal/database/...`。
+- Apifox 调 `127.0.0.1:8080` 连不上（本机 `nginx` 占用了 IPv4 `8080`）：改用 `http://localhost:8080/...` 或 `http://localhost:5173/...`。
+- **MCP 边界必测**：除正常纯文字提问外，顺手测 `"images": null`、带图片字段请求，并查 `tools/list` 确认未暴露当前智能体不支持的功能。
+
 ### 步骤 4：本地启动与首次环境初始化（联调时使用）
 
-**日常启动（3 个终端，工作目录均为 `/Users/chenlv/Project/zhuanzhuan/weknora2.0`）**：
+**日常三终端启动**（目录均为 `/Users/chenlv/Project/zhuanzhuan/weknora2.0`）：
 
 ```bash
-# 终端 1：启动依赖基础设施
-# 通过 docker-compose.dev.yml 后台拉起 PostgreSQL(ParadeDB:5432)、Redis(6379)、DocReader(50051)、Langfuse(3000)
-# 首次执行前赋予脚本执行权限（一次性）：
-chmod +x scripts/dev.sh scripts/get_version.sh
+# 终端 1：基础设施（首次需 chmod +x scripts/dev.sh scripts/get_version.sh）
+# docker-compose.dev.yml 拉起 PostgreSQL(5432)、Redis(6379)、DocReader(50051)、Langfuse(3000)
 make dev-start
-
-# 终端 2：启动 Go 后端
+# 终端 2：Go 后端
 make dev-app
-
-# 终端 3：启动 Vue 前端（访问 http://localhost:5173）
+# 终端 3：Vue 前端（http://localhost:5173）
 make dev-frontend
 ```
 
-不用本地服务时，关闭前后端终端，再执行 `make dev-stop` 停掉 Docker 容器。
+停服务：关前后端终端，再执行 `make dev-stop`。
 
-**首次一次性初始化清单（仅空库首次配置，后续不用重复）**：
-
-1. **创建管理员邀请码并注册账号**（在 `weknora2.0/` 目录执行）：
-
+**首次一次性初始化清单**（仅空库首次配置）：
+1. **管理员邀请码与注册**：
    ```bash
-   # 先查看用户表与邀请码表
-   docker exec -i WeKnora-postgres-dev psql -U postgres -d WeKnora \
-     -c "select username, email, is_system_admin, is_active from users;"
-   docker exec -i WeKnora-postgres-dev psql -U postgres -d WeKnora \
-     -c "select code from admin_invitations;"
-
-   # 生成 48 位十六进制邀请码并写入数据库（成功应输出 INSERT 0 1）
-   CODE=$(openssl rand -hex 24)
-   echo "$CODE"
-   docker exec -i WeKnora-postgres-dev psql -U postgres -d WeKnora \
-     -c "insert into admin_invitations (id, code, updated_by) values (1, '$CODE', 'local-bootstrap');"
-
-   # 确认入库
-   docker exec -i WeKnora-postgres-dev psql -U postgres -d WeKnora \
-     -c "select id, code from admin_invitations;"
+   docker exec -i WeKnora-postgres-dev psql -U postgres -d WeKnora -c "select username, email, is_system_admin, is_active from users;"
+   CODE=$(openssl rand -hex 24); echo "$CODE"
+   docker exec -i WeKnora-postgres-dev psql -U postgres -d WeKnora -c "insert into admin_invitations (id, code, updated_by) values (1, '$CODE', 'local-bootstrap');"
    ```
-
-   打开 `http://localhost:5173/adminlogin`，切到「注册」页签：用户名至少 2 个字符（如 `root`）、合法邮箱（如 `root@weknora.local`）、密码 8–32 位至少含字母和数字，管理员邀请码粘贴 `$CODE`。
-
-2. **SSRF 防护白名单**：在「全部设置 → 系统设置 → 网络安全 → SSRF 防护白名单」提前添加 `tokenhub.zhuanspirit.com` 和 `algoagent.zhuaninc.com`。
-
+   打开 `http://localhost:5173/adminlogin` 切到「注册」：用户名 ≥2 字符（如 `root`）、合法邮箱、密码 8–32 位含字母数字，粘贴 `$CODE`。
+2. **SSRF 防护白名单**：「全部设置 → 系统设置 → 网络安全 → SSRF 防护白名单」添加 `tokenhub.zhuanspirit.com`、`algoagent.zhuaninc.com`。
 3. **模型配置（密钥已脱敏，严禁写入仓库或规则文件）**：
-   - **LLM（语言模型）**：模型名 `deepseek-v4-flash`（响应较快），显示名 `deepseek-v4-flash（tokenhub）`，Base URL `https://tokenhub.zhuanspirit.com/codex/v1`；API Key 请查阅飞书原文档 4.4 节。
-   - **Embedding（向量模型）**：模型名 `bge-m3`，地址 `http://algoagent.zhuaninc.com/algo/embeddings`（若配置项要求填 Base URL，填 `http://algoagent.zhuaninc.com/algo`，**不要额外加 `/v1`**）；Key 请查阅飞书原文档 4.5 节。
-   - **Rerank（重排模型）**：模型名 `bge-reranker-base`，地址 `http://algoagent.zhuaninc.com/algo/rerank`；Key 请查阅飞书原文档 4.5 节。
-
-4. **创建飞书企业自建应用并开通权限**：
-   - 打开 `https://open.feishu.cn/app`（用公司飞书账号登录，右上角确保选中**公司企业**）→「创建企业自建应用」（如 `weknora-local-test`）。
-   - 在「凭证与基础信息」复制 **App ID**（`cli_` 开头）和 **App Secret**。
-   - 在「权限管理 → 开通权限」选择 **「用户身份（User）」**，开通以下 10 项权限：
-     - `offline_access`
-     - `wiki:node:read`
-     - `wiki:node:retrieve`
-     - `docs:permission.member:auth`
-     - `docs:document:export`
-     - `docs:document:content:read`
-     - `docx:document:readonly`
-     - `docs:document.media:download`
-     - `board:whiteboard:node:read`
-     - `drive:file:download`
+   - LLM：`deepseek-v4-flash`，显示名 `deepseek-v4-flash（tokenhub）`，Base URL `https://tokenhub.zhuanspirit.com/codex/v1`（Key 见飞书文档 4.4 节）。
+   - Embedding：`bge-m3`，`http://algoagent.zhuaninc.com/algo/embeddings`（填 Base URL 用 `http://algoagent.zhuaninc.com/algo`，**不加 `/v1`**；Key 见 4.5 节）。
+   - Rerank：`bge-reranker-base`，`http://algoagent.zhuaninc.com/algo/rerank`（Key 见 4.5 节）。
+4. **飞书企业自建应用**（`https://open.feishu.cn/app`，选公司企业）：取 App ID（`cli_` 开头）与 App Secret，在「权限管理 → 开通权限 → 用户身份（User）」开通 10 项：`offline_access`、`wiki:node:read`、`wiki:node:retrieve`、`docs:permission.member:auth`、`docs:document:export`、`docs:document:content:read`、`docx:document:readonly`、`docs:document.media:download`、`board:whiteboard:node:read`、`drive:file:download`。
 
 ### 步骤 5：Act（经用户实测确认后，统一写 CHANGELOG & 本地 `git commit`）
 
-> **前置红线（严禁跳过）**：出完 PRD 或改完代码并完成自测后，**不允许主动 commit，也不要提前写 `CHANGELOG.md`**。先向用户汇报改动、验证结论并询问是否需要提交；待用户实测验收确认没问题并明确同意后，再按以下步骤统一执行。
+> **前置红线（严禁跳过）**：出完 PRD 或改完代码并完成自测后，**不允许主动 commit，也不要提前写 `CHANGELOG.md`**。待用户实测验收确认没问题并明确同意后，再按以下步骤执行。
 
-1. **更新唯一批次记录入口**：
-   - 在 `weknora2.0/docs/agentic-git/CHANGELOG.md` **顶部**新增一条记录，沿用递增批次号（格式如 `## 0194 第194批－标题（类别，YYYY-MM-DD）`）。
-   - 每条写明 `- **Plan**`、`- **Do**`、`- **Check**`、`- **Act**`；详略与任务复杂度相称，足以恢复上下文；发布、数据迁移或回滚安排仅在相关时说明。
-   - 不在 `AGENTS.md` 或 `GEMINI.md` 中维护重复批次索引。
-
-2. **显式暂存并核对 staged diff（禁止 `git add .` / `git add -A`）**：
-
+1. **更新批次记录**：在 `docs/agentic-git/CHANGELOG.md` **顶部**新增递增批次（如 `## 0194 第194批－标题（类别，YYYY-MM-DD）`），写明 `- **Plan**`、`- **Do**`、`- **Check**`、`- **Act**`。不在 `AGENTS.md`/`GEMINI.md` 维护重复索引。
+2. **显式暂存与核对**（禁止 `git add .` / `git add -A`）：
    ```bash
    git status --short
    git add 文件A 文件B 文件C
    git diff --staged --stat
    git diff --staged
    ```
-
-   确认无调试代码、密钥、本机私有数据或无关改动。
-
-3. **按中文规范创建本地 Commit**：
-   - **仅在用户实测通过并明确同意提交后执行**；提交前必须复核累计完整 diff 和相关验证结果，确认无遗漏或无关改动后再执行 commit。
-   - **标题**：必须采用 `类别：内容`（如 `功能：`、`修复：`、`运维：`、`文档：`、`测试：`）。
-   - **正文**：简述原因、主要改动、验证结论和关联批次号（不复制整段 `CHANGELOG.md`）。
-   - 示例：
-     ```bash
-     git commit -m "修复：修正知识库页面提示文案" -m "调整知识库空状态提示并补充接口说明。验证：go test ./internal/handler/... 通过，前端测试通过。关联第0194批，仅本地提交，尚未发布。"
-     ```
-   - 若提交身份未配置或钩子阻止提交，如实说明阻碍和已完成状态，**不伪造作者、不修改全局 Git 配置**。
+3. **中文 Commit**：标题用 `类别：内容`（`功能：`、`修复：`、`运维：`、`文档：`、`测试：`）；正文简述原因、改动、验证结论与关联批次号（不复制整段 CHANGELOG）。
+   ```bash
+   git commit -m "修复：修正知识库页面提示文案" -m "调整空状态提示并补充接口说明。验证：go test ./internal/handler/... 通过，前端测试通过。关联第0194批，仅本地提交，尚未发布。"
+   ```
+   提交身份未配置或钩子阻止时如实说明，**不伪造作者、不改全局 Git 配置**。
 
 ### 步骤 6：推送分支、提 PR 与合入 `main`
 
-1. **推送前同步并核对完整差异**：
-
+1. **同步并核对差异**：
    ```bash
    git fetch origin
    git log --oneline origin/main..HEAD
    git diff --stat origin/main...HEAD
    ```
-
-   若期间 `origin/main` 有新提交：先 `git merge origin/main` 解决冲突（最常见是 `CHANGELOG.md` 顶部批次号冲突——**双方记录都要保留，把自己的批次号往后顺延**），解冲突后**必须重跑相关单测和类型检查**。
-
-2. **经用户确认后再推送**：
-   - 准备推送 GitHub 前，先向用户汇报本批改动、验证结果和 PR 建议。
-   - 用户确认后再推送任务分支（**不要直接推 `main`，也不强推**）：
-     ```bash
-     git push -u origin agy/<任务名>
-     ```
-
-3. **创建 Pull Request（PR）并过 CI 门禁**：
-   - 在 GitHub 点击 `New pull request`：左侧 base 目标分支选 `main`，右侧 compare 选 `agy/<任务名>`，确认出现 `✓ Able to merge`。
-   - 填写标题、正文和评审人后创建 PR。
-   - 等待 GitHub Actions CI 全部变绿（Go 单测、Go Lint、前端测试、TS 类型检查、构建等必需检查）；若失败，在本地任务分支修复后 `commit` + `push`，PR 会自动重跑。
-   - CI 全绿后，@导师或另一位同事 Review，评审通过并满足必需检查后合入 `main`。
+   若 `origin/main` 有新提交：先 `git merge origin/main` 解冲突（`CHANGELOG.md` 批次号双方保留、自己的往后顺延），解完**重跑相关单测与类型检查**。
+2. **经用户确认后推送**（不直推 `main`、不强推）：`git push -u origin agy/<任务名>`。
+3. **创建 PR 并合入 `main`**：
+   - GitHub 点 `New pull request`：base 选 `main`，compare 选任务分支，确认 `✓ Able to merge`。
+   - 填标题、正文和评审人后点 `Create pull request`。
+   - **当前 `xiakehui-workbench` 已关闭 GitHub Actions，不用等 CI 变绿，以本地自测通过为准**（若远端 Actions 跑红卡合并，联系仓库管理员在 `Settings → Actions` 关闭）。
+   - 确认没问题（需评审时 @导师 Review）后点 `Merge pull request` 合入 `main`。
+   - **合完顺手点 `Delete branch`** 删除远端临时分支（提交历史完整留在 `main`）。
 
 ---
 
@@ -237,47 +176,72 @@ make dev-frontend
 
 ### 1）专属测试环境（`192.168.24.143`，已下线）
 
-- `192.168.24.143` 测试环境**已下线，不再使用**；后续发布统一直接走下方正式服（`192.168.95.82`）发布流程，**严禁跳过 PR / 未经用户确认直接发正式服**。
+`192.168.24.143` 测试环境**已下线，不再使用**；后续发布统一走下方正式服（`192.168.95.82`）流程，**严禁跳过 PR / 未经用户确认直接发正式服**。
 
 ### 2）生产服上线与收尾（`192.168.95.82`，域名 `https://xkhub.zhuanspirit.com`）
 
-严格遵循 `weknora2.0/docs/deployment/侠客汇生产源码与发布核验.md`：**必须从同一 Git 提交构建，核对本地提交、GitHub `main` 和线上实际产物后才算发布完成；严禁拿未合并的开发分支上线。**
+遵循 `docs/deployment/侠客汇生产源码与发布核验.md`：**从同一 Git 提交构建，核对本地提交、GitHub `main` 与线上实际产物；严禁拿未合并分支上线。**
 
-1. **拉回合并后的最新 `main`**：
-
+1. **拉回最新 `main`**：
    ```bash
    cd /Users/chenlv/Project/zhuanzhuan/weknora2.0
-   git checkout main
-   git pull --ff-only
+   git checkout main && git pull --ff-only && git rev-parse HEAD
    ```
-
-2. **准备上线包（注意 Mac 与 Linux 架构差异）**：
-   - 只打本次改到的服务（通常是后端 `app`、前端 `frontend`，改了 Zloop 才加 `zloop-adapter`）。
-   - **前端**：纯静态网页文件，本机打包即可。
-   - **后端**：Mac 为 Apple Silicon，生产机为 Linux（`x86_64`），**必须使用 Docker 按 `linux/amd64` 打包，严禁直接上传 Mac 本地 `make build` 的二进制**。
-
-3. **连接 `192.168.95.82`，先备份、再换容器**：
-   - 登录与连接方式见飞书《交接》文档第九部分及 `weknora2.0/docs/deployment/服务器SSH共享连接说明.md`。
-   - 通过公司堡垒机 `rig.zhuanos.com` 登录 `work@192.168.95.82`，参考仓库 `weknora2.0/scripts/deploy/official-release.py` 执行发布，核心保证三件事：
-     1. **先备份**：备份数据库和旧配置，留好回退材料。
-     2. **只换改过的容器**：仅重启 `app` / `frontend` 等变动服务，**不碰**数据库和 Redis。
-     3. **自动体检**：检查容器健康与接口正常；体检不通过自动切回旧版。
-
-4. **线上验收与一键回滚**：
-   - 打开 `https://xkhub.zhuanspirit.com`，用自己账号点测新功能并确认老功能正常，再将上线结果补记到 `docs/agentic-git/CHANGELOG.md`。
-   - 若发现严重 Bug，在服务器本次发布目录执行以下命令切回上一版（不丢上线期间新数据）：
-
+2. **本机准备上线包**（放仓库外新文件夹，不弄脏 `weknora2.0/`）：
+   - **前端**：Node 24（`nvm use 24`）打包，**必带 `VITE_MCP_BASE_URL=http://192.168.95.82:8081`**；校验清单**排除 `config.js`**（线上启动时重写）。
+   - **后端**：Mac Apple Silicon vs 生产 Linux `x86_64`，必须用 Docker 按 `linux/amd64` 编且带 **`WITH_ANYDOC=1`**（约 3–7 分钟；严禁传 Mac `make build` 二进制）。
+   - **打包排障**：
+     - Docker 拉 `golang:1.26-bookworm` 超时/`EOF`：
+       ```bash
+       docker pull --platform linux/amd64 docker.m.daocloud.io/library/golang:1.26-bookworm
+       docker tag docker.m.daocloud.io/library/golang:1.26-bookworm golang:1.26-bookworm
+       ```
+     - 报 `build-anydoc-lib.sh: Permission denied`：导出源码目录补 `chmod +x scripts/*.sh`。
+3. **连服务器并上传上线包**（连接见飞书《交接》第九部分及 `docs/deployment/服务器SSH共享连接说明.md`）：
+   - 在已通过堡垒机连上 `work@192.168.95.82` 的终端建目录（保持窗口不关）：
      ```bash
-     python3 official-release.py --restore
+     mkdir -p -m 700 /home/work/apps/weknora-official-xxxx
      ```
-
-5. **本地收尾清理**：
-
+   - 在本地 Mac **新开终端**建临时共享通道（自行输密码，看到 `INPUT:` 后保持开启，让 Agent 复用通道传包且不暴露密码）：
+     ```bash
+     ssh -M -S /tmp/rig-share.sock -o ControlPersist=30m -tt chenlv@rig.zhuanos.com
+     ```
+   - **生产库名**：不是 `WeKnora`，而是 `weknora_copy82_migration_0166_r2`（业务账号 `weknora_app`）；不确定时用 `docker inspect` 查 `weknora-core82-zloop-app` 的 `DB_NAME` / `DB_USER`。
+4. **跑发布脚本（先备份、再换容器）**（参考 `scripts/deploy/official-release.py`，不动数据库与 Redis）：
    ```bash
-   cd /Users/chenlv/Project/zhuanzhuan/weknora2.0
-   git checkout main
-   git pull --ff-only
-   git branch -d agy/<任务名>
+   python3 /home/work/apps/weknora-official-xxxx/release-xxxx.py
    ```
+   - **三大坑点**：
+     - `pg_dump` 报 `permission denied for schema tiger`：改用超级用户 `-U postgres`（约 640MB，需等 1–2 分钟）。
+     - 线上 **`AUTO_MIGRATE=false`**：有新增 SQL 须在脚本中显式升级并改版本号；未改表则把脚本期望版本对齐线上当前版本。
+     - 体检报 `Connection refused` 误回滚：后端先起但前端 `nginx` 晚半秒监听 `8081`，脚本需等待重试，离线前端镜像须保留原启动脚本并加 `chmod -R a+rX /usr/share/nginx/html`。
+5. **线上验收 & 应急排查/回滚**：
+   - 打开 `https://xkhub.zhuanspirit.com`，`Cmd + Shift + R` 强制刷新清缓存，点测新功能（含实际 MCP 请求）与老功能，把结果补记到 `docs/agentic-git/CHANGELOG.md`。
+   - **一键回滚**（不丢上线期间新数据）：
+     ```bash
+     python3 /home/work/apps/weknora-official-xxxx/release-xxxx.py --restore
+     ```
+   - **秒报错应急**（先留日志再回滚 → 查库排查 → 新切分支修复重发）：
+     ```bash
+     docker logs --tail 150 weknora-core82-zloop-app > /home/work/apps/weknora-official-xxxx/failure-app.log 2>&1; python3 /home/work/apps/weknora-official-xxxx/release-xxxx.py --restore
+     ```
+     日志被轮询刷掉时查数据库 `messages`、`mcp_endpoints`、`custom_agents` 表。
+6. **本地收尾清理**：
+   ```bash
+   ssh -S /tmp/rig-share.sock -O exit chenlv@rig.zhuanos.com
+   cd /Users/chenlv/Project/zhuanzhuan/weknora2.0
+   git checkout main && git pull --ff-only && git branch -d agy/你的任务名
+   ```
+   不用本地服务时关前后端终端，运行 `make dev-stop`，按需清理仓库外临时打包文件夹与临时镜像。
 
-   不用本地服务时，关闭前后端终端并运行 `make dev-stop`。
+---
+
+## 五、附录：192.168.95.82 生产服磁盘与关键目录速查
+
+宿主机 `tjtx168-95-82.zhuanos.com`：系统盘 `/`（50G，已用约 29G / `/home/work/apps/` 占约 22G），数据盘 `/opt`（301G，已用约 32G）。
+
+- **版本机制**：`/home/work/apps/<批次>/` 与 `/opt/docker/` 镜像**并列留存**（便于一键回滚）；`/opt/services/weknora-core82-zloop-20261126/compose.json` 与变动容器**原地覆盖切换**；数据库/Redis/知识库文件持久化复用。
+- **发版归档区** `/home/work/apps/weknora-official-xxxx/`：含 `backend.tar.gz`、`app-resources.tar.gz`、`frontend.tar.gz`、`manifest.json`、`release-xxxx.py`、`compose.before.json`、`deployment.before.env`、`database.before.dump`、`protected.before.json`、`images.json`、`operations.log`、`verified.json`。
+- **线上运行底座** `/opt/services/weknora-core82-zloop-20261126/`（`root:root 700`，普通 `work` 账号无权直接 `ls`）：含 `compose.json`、`deployment.env`、`files/`（`app:/data/files`）、`app-zloop/`（`app:/etc/weknora-zloop`）、`adapter/`（`zloop-adapter:/etc/zloop`）、`releases/<rev>/nginx.runtime.template`。独立监控在 `/opt/services/grafana/`（`:3000`）。
+- **持久化卷** `/opt/docker/volumes/`：`weknora-core82-zloop_{pgdata,redisdata,docreader,zloop_state}`、`weknora-feishu-<hash>`（×7）、`grafana_data`（历史停用副本卷 `weknora-copy82_*`）。
+- **⚠️ 防误删红线**：系统盘 `/` 仅 50G，清理 `/home/work/apps/` 历史目录腾空间时，**切勿删除 `/home/work/apps/weknora-official-0218/feishu-wiki.secret`**（当前线上 `app` 容器仍直接挂载该文件）。

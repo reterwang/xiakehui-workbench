@@ -58,6 +58,7 @@ type Server struct {
 	artifactCollector *service.ArtifactCollector
 	endpointRepo      interfaces.MCPEndpointRepository
 	modelService      interfaces.ModelService
+	evalCapture       interfaces.AIEvalAutoCaptureRecorder
 	db                *gorm.DB
 	cfg               *config.Config
 
@@ -127,6 +128,11 @@ func NewServer(
 		server.WithStateLess(true),
 	)
 	return s
+}
+
+// SetEvalCaptureRecorder attaches the optional live evaluation auto-capture hook.
+func (s *Server) SetEvalCaptureRecorder(recorder interfaces.AIEvalAutoCaptureRecorder) {
+	s.evalCapture = recorder
 }
 
 // Handler returns the http.Handler to mount under /mcp/:endpoint_id. The
@@ -210,7 +216,7 @@ func (s *Server) guardTool(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 			return mcp.NewToolResultError("rate limit exceeded for this endpoint, retry shortly"), nil
 		}
 		s.touchLastUsed(ctx, ep.ID)
-		result, err := next(ctx, req)
+		result, err := s.executeObservedTool(ctx, ep, req, next)
 		if err != nil {
 			return result, err
 		}

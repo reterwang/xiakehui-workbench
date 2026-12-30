@@ -31,7 +31,7 @@ func (l *langfuseReranker) MaxQueryRunes() int { return MaxQueryRunes(l.inner) }
 
 func (l *langfuseReranker) Rerank(ctx context.Context, query string, documents []string) ([]RankResult, error) {
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return l.inner.Rerank(ctx, query, documents)
 	}
 
@@ -44,7 +44,7 @@ func (l *langfuseReranker) Rerank(ctx context.Context, query string, documents [
 		Name:  "rerank",
 		Model: l.inner.GetModelName(),
 		Input: map[string]interface{}{
-			"query":             query,
+			"query":             langfuse.SanitizeTraceQuery(query, 200),
 			"document_count":    len(documents),
 			"documents_preview": previewDocs(documents, langfuseRerankPreviewDocs),
 		},
@@ -162,15 +162,11 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "..."
 }
 
-// wrapRerankerLangfuse applies the Langfuse decorator when the manager is
-// enabled. Called from NewReranker after the debug wrapper so both sinks see
-// the same calls.
+// wrapRerankerLangfuse applies the Langfuse decorator so both Langfuse export
+// and per-request AI evaluation TraceRecorders observe rerank calls.
 func wrapRerankerLangfuse(r Reranker, err error) (Reranker, error) {
 	if err != nil || r == nil {
 		return r, err
-	}
-	if !langfuse.GetManager().Enabled() {
-		return r, nil
 	}
 	return &langfuseReranker{inner: r}, nil
 }

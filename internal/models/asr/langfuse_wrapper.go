@@ -21,7 +21,7 @@ func (l *langfuseASR) GetModelID() string   { return l.inner.GetModelID() }
 
 func (l *langfuseASR) Transcribe(ctx context.Context, audioBytes []byte, fileName string) (*TranscriptionResult, error) {
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return l.inner.Transcribe(ctx, audioBytes, fileName)
 	}
 
@@ -73,13 +73,11 @@ func (l *langfuseASR) Transcribe(ctx context.Context, audioBytes []byte, fileNam
 	return result, err
 }
 
-// wrapASRLangfuse applies the Langfuse decorator when the manager is enabled.
+// wrapASRLangfuse applies the Langfuse decorator so both Langfuse export and
+// per-request AI evaluation TraceRecorders observe ASR calls.
 func wrapASRLangfuse(a ASR, err error) (ASR, error) {
 	if err != nil || a == nil {
 		return a, err
-	}
-	if !langfuse.GetManager().Enabled() {
-		return a, nil
 	}
 	return &langfuseASR{inner: a}, nil
 }

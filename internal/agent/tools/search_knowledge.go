@@ -17,6 +17,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/searchutil"
+	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -867,12 +868,27 @@ func (t *SearchKnowledgeTool) rerankResults(
 			}
 		}
 	}
-	res := reranking.Rerank(ctx, t.rerankModel, query, rows, opts)
+	rerankCtx, rerankSpan := langfuse.GetManager().StartSpan(ctx, langfuse.SpanOptions{
+		Name: "rerank",
+		Input: map[string]interface{}{
+			"query":           langfuse.SanitizeTraceQuery(query, 200),
+			"candidate_count": len(rows),
+			"threshold":       reranking.JSONSafeFloat(threshold),
+			"order_only":      orderOnly,
+		},
+	})
+	res := reranking.Rerank(rerankCtx, t.rerankModel, query, rows, opts)
 	if res.Diagnostics.Outcome == types.RerankOutcomeModelError {
+		rerankSpan.Finish(map[string]interface{}{
+			"stage":           "api_error_fallback",
+			"candidate_count": len(rows),
+			"error":           res.Diagnostics.Error,
+		}, nil, nil)
 		logger.Warnf(ctx, "[Tool][SearchKnowledge] Rerank model failed, using raw retrieval results: %s",
 			res.Diagnostics.Error)
 		return results, nil
 	}
+	rerankSpan.Finish(reranking.BuildRerankSpanOutput(res, threshold, opts.TopK), nil, nil)
 
 	reranked := make([]*searchResultWithMeta, 0, len(res.Results))
 	for i, row := range res.Results {

@@ -2,12 +2,56 @@ package langfuse
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-const defaultHitPreviewLimit = 25
+const (
+	defaultHitPreviewLimit   = 25
+	defaultTraceQueryMaxRune = 200
+)
+
+var (
+	traceBearerPattern = regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9\-._~+/]+=*`)
+	traceSecretPattern = regexp.MustCompile(
+		`(?i)\b(sk-[A-Za-z0-9_-]{12,}|(?:api[_-]?key|token|password|secret)\s*[:=]\s*[^\s,;]+)`,
+	)
+	traceEmailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+	tracePhonePattern = regexp.MustCompile(`\b1[3-9]\d{9}\b`)
+)
+
+// SanitizeTraceQuery redacts common secrets/PII and truncates a user query at
+// rune boundaries before attaching it to externalized Langfuse span inputs.
+func SanitizeTraceQuery(query string, maxRunes int) string {
+	if maxRunes <= 0 {
+		maxRunes = defaultTraceQueryMaxRune
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(query))
+	if cleaned == "" {
+		return ""
+	}
+	cleaned = traceBearerPattern.ReplaceAllString(cleaned, "${1}[REDACTED]")
+	cleaned = traceSecretPattern.ReplaceAllString(cleaned, "[REDACTED]")
+	cleaned = traceEmailPattern.ReplaceAllString(cleaned, "[EMAIL]")
+	cleaned = tracePhonePattern.ReplaceAllStringFunc(cleaned, func(m string) string {
+		if len(m) != 11 {
+			return m
+		}
+		return m[:3] + "****" + m[7:]
+	})
+	return TruncateRunes(cleaned, maxRunes)
+}
 
 // TruncateRunes shortens s to at most maxRunes runes for trace payloads.
 func TruncateRunes(s string, maxRunes int) string {

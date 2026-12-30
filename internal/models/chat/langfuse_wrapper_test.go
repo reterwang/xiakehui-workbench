@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -109,5 +111,51 @@ func TestBuildLangfuseChatMetadataIncludesMCPCatalog(t *testing.T) {
 func TestTruncateLangfuseText(t *testing.T) {
 	if got := truncateLangfuseText("一二三四五", 3); got != "一二三…" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+type stubInnerChat struct{}
+
+func (s *stubInnerChat) Chat(_ context.Context, _ []Message, _ *ChatOptions) (*types.ChatResponse, error) {
+	return &types.ChatResponse{
+		Content:      "ok",
+		FinishReason: "stop",
+		Usage:        types.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+	}, nil
+}
+
+func (s *stubInnerChat) ChatStream(
+	_ context.Context,
+	_ []Message,
+	_ *ChatOptions,
+) (<-chan types.StreamResponse, error) {
+	return nil, nil
+}
+
+func (s *stubInnerChat) GetModelName() string { return "stub-model" }
+func (s *stubInnerChat) GetModelID() string   { return "stub-id" }
+
+func TestWrapChatLangfuseRecordsWhenLangfuseDisabled(t *testing.T) {
+	wrapped, err := wrapChatLangfuse(&stubInnerChat{}, nil)
+	if err != nil {
+		t.Fatalf("wrapChatLangfuse err = %v", err)
+	}
+	rec := langfuse.NewTraceRecorder()
+	ctx := langfuse.WithTraceRecorder(context.Background(), rec)
+	if _, err := wrapped.Chat(ctx, []Message{{Role: "user", Content: "hi"}}, nil); err != nil {
+		t.Fatalf("Chat err = %v", err)
+	}
+	spans := rec.Spans()
+	var found bool
+	for _, sp := range spans {
+		if sp.ObsType == "generation" && sp.Name == "chat.completion" {
+			found = true
+			if sp.Usage == nil || sp.Usage.Total != 15 {
+				t.Fatalf("unexpected usage: %+v", sp.Usage)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected chat.completion generation to be recorded, got %+v", spans)
 	}
 }

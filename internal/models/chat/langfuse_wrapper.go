@@ -23,7 +23,7 @@ func (l *langfuseChat) GetModelID() string   { return l.inner.GetModelID() }
 
 func (l *langfuseChat) Chat(ctx context.Context, messages []Message, opts *ChatOptions) (*types.ChatResponse, error) {
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return l.inner.Chat(ctx, messages, opts)
 	}
 
@@ -52,7 +52,7 @@ func (l *langfuseChat) Chat(ctx context.Context, messages []Message, opts *ChatO
 
 func (l *langfuseChat) ChatStream(ctx context.Context, messages []Message, opts *ChatOptions) (<-chan types.StreamResponse, error) {
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return l.inner.ChatStream(ctx, messages, opts)
 	}
 
@@ -281,15 +281,11 @@ func convertUsage(u *types.TokenUsage) *langfuse.TokenUsage {
 	}
 }
 
-// wrapChatLangfuse wraps a Chat in a Langfuse-aware decorator when the
-// manager is enabled. Called from NewChat after the debug wrapper so both
-// sinks observe the same call.
+// wrapChatLangfuse wraps a Chat in a Langfuse-aware decorator so both Langfuse
+// export and per-request AI evaluation TraceRecorders observe the call.
 func wrapChatLangfuse(c Chat, err error) (Chat, error) {
 	if err != nil || c == nil {
 		return c, err
-	}
-	if !langfuse.GetManager().Enabled() {
-		return c, nil
 	}
 	return &langfuseChat{inner: c}, nil
 }

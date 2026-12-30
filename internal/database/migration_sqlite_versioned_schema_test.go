@@ -51,11 +51,17 @@ var versionedSQLiteTables = []string{
 	"session_folders",
 	"session_shares",
 	"feishu_wiki_oauth_grants",
+	"ai_eval_datasets",
+	"ai_eval_cases",
+	"ai_eval_runs",
+	"ai_eval_results",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
+	"ai_eval_datasets":         {"name", "tags"},
+	"ai_eval_runs":             {"source_session_id"},
 	"feishu_wiki_oauth_grants": {"granted_scopes", "revision"},
 	"data_sources":             {"feishu_user_id", "feishu_grant_revision"},
 	"workspace_root_copies":    {"transfer_owner"},
@@ -99,7 +105,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 77
+const expectedSQLiteMigrationVersion = 79
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -132,6 +138,12 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 		"SQLite migrations must add the session/created_at index") // 000106
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_live_attachments"),
 		"SQLite migrations must index live user message references")
+	require.True(t, sqliteIndexExists(t, db, "idx_ai_eval_runs_auto_session"),
+		"SQLite migrations must add partial unique index for auto-captured eval sessions")
+	require.True(t, sqliteIndexExists(t, db, "idx_ai_eval_runs_tenant_updated"),
+		"SQLite migrations must index eval runs by updated_at")
+	require.True(t, sqliteIndexExists(t, db, "idx_ai_eval_runs_auto_retention"),
+		"SQLite migrations must index auto-captured eval runs for retention sweeps")
 	require.True(t, sqliteColumnExists(t, db, "tenant_skill_catalog", "zloop_origin"))
 	require.True(t, sqliteIndexExists(t, db, "uq_tenant_skill_catalog_zloop_origin"))
 	assertSQLiteAgentHistoryQueriesUseTheIndex(t, db)

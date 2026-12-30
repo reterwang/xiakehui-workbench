@@ -516,6 +516,16 @@
                   :title="$t('agent.addToKnowledgeBase')">
                   <ChatActionIcon name="bookmark-add" />
                 </t-button>
+                <t-button v-if="!embeddedMode && authStore.hasRole('contributor') && sessionIdForArtifacts && messageIdForArtifacts"
+                  size="small" variant="outline" shape="round" @click.stop="handleDiagnoseMessage"
+                  :title="$t('aiEvaluation.diagnoseProcess')" :aria-label="$t('aiEvaluation.diagnoseProcess')">
+                  <t-icon name="chart-analytics" size="14px" />
+                </t-button>
+                <t-button v-if="!embeddedMode && authStore.hasRole('contributor') && sessionIdForArtifacts && messageIdForArtifacts"
+                  size="small" variant="outline" shape="round" @click.stop="openAddEvalCaseDialog"
+                  :title="$t('aiEvaluation.addToEvalDataset')" :aria-label="$t('aiEvaluation.addToEvalDataset')">
+                  <t-icon name="task-add" size="14px" />
+                </t-button>
                 <!-- Includes files delivered by child agents. Embedded assistants
                      use the same entry and open the artifact drawer. -->
                 <span v-if="hasArtifacts || artifactsCollecting" class="answer-toolbar__artifact"
@@ -745,11 +755,50 @@
     :artifacts="liveArtifacts"
     :preview-index="artifactPreviewIndex"
   />
+  <t-dialog
+    v-model:visible="evalCaseDialogVisible"
+    :header="$t('aiEvaluation.addToEvalDataset')"
+    width="min(440px, calc(100vw - 32px))"
+    attach="body"
+    placement="center"
+    :z-index="2500"
+    destroy-on-close
+    :close-on-overlay-click="!evalCaseSaving"
+    :cancel-btn="{ content: $t('common.cancel'), disabled: evalCaseSaving }"
+    :confirm-btn="evalCaseConfirmBtn"
+    @confirm="handleEvalCaseDialogConfirm"
+  >
+    <div v-if="evalDatasetsLoading" class="eval-case-dialog__loading">
+      <t-loading size="small" />
+    </div>
+    <div v-else-if="!evalDatasets.length" class="eval-case-dialog__empty">
+      <div class="eval-case-dialog__empty-icon" aria-hidden="true">
+        <t-icon name="folder-open" size="18px" />
+      </div>
+      <p class="eval-case-dialog__empty-text">{{ $t('aiEvaluation.noDatasetHint') }}</p>
+    </div>
+    <div v-else class="eval-case-dialog__field">
+      <label class="eval-case-dialog__label">{{ $t('aiEvaluation.selectDataset') }}</label>
+      <t-select
+        v-model="selectedEvalDatasetId"
+        filterable
+        :placeholder="$t('aiEvaluation.selectDataset')"
+      >
+        <t-option v-for="ds in evalDatasets" :key="ds.id" :value="ds.id" :label="ds.name">
+          <span class="eval-case-dialog__opt">
+            <span class="eval-case-dialog__opt-name">{{ ds.name }}</span>
+            <span class="eval-case-dialog__opt-count">{{ $t('aiEvaluation.datasets.caseCountUnit', { count: ds.case_count }) }}</span>
+          </span>
+        </t-option>
+      </t-select>
+    </div>
+  </t-dialog>
 </template>
 
 <script setup lang="ts">
 import { readDocumentReferences } from '@/utils/readDocumentReferences';
 import { feishuPermissionNotices, feishuScopeLabel } from '@/utils/feishuPermissions';
+import { createEvalCaseFromMessage, listEvalDatasets, type AIEvalDataset } from '@/api/aiEvaluation';
 import { isAssistantTurnComplete } from '@/utils/steerStreamFork';
 import { isAwaitingInput } from '@/composables/useChatStreamHandler';
 import { inject, ref, computed, watch, onMounted, onBeforeUnmount, onUpdated, nextTick } from 'vue';
@@ -3484,6 +3533,78 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
   MessagePlugin.info(t('agentStream.saveToKb.editorOpened'));
 };
+
+const evalCaseDialogVisible = ref(false);
+const evalDatasetsLoading = ref(false);
+const evalCaseSaving = ref(false);
+const evalDatasets = ref<AIEvalDataset[]>([]);
+const selectedEvalDatasetId = ref('');
+
+const handleDiagnoseMessage = () => {
+  const sessionId = sessionIdForArtifacts.value;
+  const messageId = messageIdForArtifacts.value;
+  if (!sessionId || !messageId) return;
+  const href = router.resolve({
+    path: '/platform/evaluation/playground',
+    query: { mode: 'replay', sessionId, messageId },
+  }).href;
+  window.open(href, '_blank', 'noopener,noreferrer');
+};
+
+const evalCaseConfirmBtn = computed(() => {
+  if (!evalDatasetsLoading.value && !evalDatasets.value.length) {
+    return { content: t('aiEvaluation.goCreateDataset'), theme: 'primary' as const };
+  }
+  return {
+    content: t('common.confirm'),
+    loading: evalCaseSaving.value,
+    disabled: evalDatasetsLoading.value || !selectedEvalDatasetId.value,
+  };
+});
+
+const handleEvalCaseDialogConfirm = () => {
+  if (!evalDatasetsLoading.value && !evalDatasets.value.length) {
+    goToEvalDatasets();
+    return;
+  }
+  void confirmAddEvalCase();
+};
+
+const openAddEvalCaseDialog = async () => {
+  evalCaseDialogVisible.value = true;
+  evalDatasetsLoading.value = true;
+  try {
+    evalDatasets.value = await listEvalDatasets();
+    if (!selectedEvalDatasetId.value && evalDatasets.value.length) {
+      selectedEvalDatasetId.value = evalDatasets.value[0].id;
+    }
+  } catch {
+    evalDatasets.value = [];
+  } finally {
+    evalDatasetsLoading.value = false;
+  }
+};
+
+const goToEvalDatasets = () => {
+  evalCaseDialogVisible.value = false;
+  openRouteInNewTab('/platform/evaluation/datasets');
+};
+
+const confirmAddEvalCase = async () => {
+  const sessionId = sessionIdForArtifacts.value;
+  const messageId = messageIdForArtifacts.value;
+  if (!selectedEvalDatasetId.value || !sessionId || !messageId) return;
+  evalCaseSaving.value = true;
+  try {
+    await createEvalCaseFromMessage(selectedEvalDatasetId.value, sessionId, messageId);
+    MessagePlugin.success(t('aiEvaluation.addedToEvalDataset'));
+    evalCaseDialogVisible.value = false;
+  } catch (err: unknown) {
+    MessagePlugin.error(err instanceof Error ? err.message : t('aiEvaluation.addFailed'));
+  } finally {
+    evalCaseSaving.value = false;
+  }
+};
 </script>
 
 <style lang="less" scoped>
@@ -4378,4 +4499,85 @@ const handleAddToKnowledge = (answerEvent: any) => {
      descriptor during the build and crash with "reading 'scoped'". -->
 <style lang="less">
 @import "@/components/css/wiki-graph-drawer.less";
+
+// 「加入测试集」弹窗经 attach="body" 挂载到 body，使用扁平命名前缀样式确保生效。
+.eval-case-dialog__loading {
+  padding: var(--app-space-6) 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.eval-case-dialog__empty {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-3);
+  padding: var(--app-space-4);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.eval-case-dialog__empty-icon {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.eval-case-dialog__empty-text {
+  margin: 0;
+  font-size: var(--app-text-md);
+  line-height: 1.6;
+  color: var(--td-text-color-secondary);
+}
+
+.eval-case-dialog__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-space-2);
+}
+
+.eval-case-dialog__label {
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+  color: var(--td-text-color-secondary);
+}
+
+.eval-case-dialog__opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-space-2);
+}
+
+.eval-case-dialog__opt-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eval-case-dialog__opt-count {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+  font-family: var(--app-font-family-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+}
 </style>

@@ -165,7 +165,7 @@ func (l *langfuseReranker) RerankImages(ctx context.Context, query string, image
 		return nil, err
 	}
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return inner.RerankImages(ctx, query, images)
 	}
 	described := describeImages(images)
@@ -173,7 +173,7 @@ func (l *langfuseReranker) RerankImages(ctx context.Context, query string, image
 		Name:  "rerank.images",
 		Model: l.inner.GetModelName(),
 		Input: map[string]interface{}{
-			"query":          query,
+			"query":          langfuse.SanitizeTraceQuery(query, 200),
 			"document_count": len(images),
 			"images":         previewDocs(described, langfuseRerankPreviewDocs),
 		},

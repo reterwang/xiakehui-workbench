@@ -16,7 +16,7 @@ type langfuseEmbedder struct {
 
 func (l *langfuseEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return l.inner.Embed(ctx, text)
 	}
 	genCtx, gen := mgr.StartGeneration(ctx, langfuse.GenerationOptions{
@@ -43,7 +43,7 @@ func (l *langfuseEmbedder) Embed(ctx context.Context, text string) ([]float32, e
 
 func (l *langfuseEmbedder) BatchEmbed(ctx context.Context, texts []string) ([][]float32, error) {
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return l.inner.BatchEmbed(ctx, texts)
 	}
 	genCtx, gen := mgr.StartGeneration(ctx, langfuse.GenerationOptions{
@@ -91,7 +91,7 @@ func (l *langfuseEmbedder) BatchEmbedImages(ctx context.Context, images []Image)
 		return nil, err
 	}
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return inner.BatchEmbedImages(ctx, images)
 	}
 	genCtx, gen := mgr.StartGeneration(ctx, langfuse.GenerationOptions{

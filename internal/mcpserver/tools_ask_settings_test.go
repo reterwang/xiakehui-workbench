@@ -216,3 +216,150 @@ func TestAskAppliesPromptNotePlainTextAndCondenseRules(t *testing.T) {
 		require.Contains(t, text, "session_id: session-settings-1")
 	})
 }
+
+type askTelemetrySessionService struct {
+	interfaces.SessionService
+	agentMode bool
+}
+
+func (s *askTelemetrySessionService) CreateSession(_ context.Context, session *types.Session) (*types.Session, error) {
+	session.ID = "session-telemetry-1"
+	return session, nil
+}
+
+func (s *askTelemetrySessionService) SetSessionOwnerID(context.Context, uint64, string, string) error {
+	return nil
+}
+
+func (s *askTelemetrySessionService) AgentQA(ctx context.Context, req *types.QARequest, bus *event.EventBus) error {
+	usage := &types.TokenUsage{PromptTokens: 120, CompletionTokens: 30, TotalTokens: 150}
+	steps := []types.AgentStep{{
+		Iteration: 0,
+		Thought:   "先检索退货规则",
+		ToolCalls: []types.ToolCall{{
+			ID:       "tc-1",
+			Name:     "search_knowledge",
+			Args:     map[string]any{"query": "退货规则"},
+			Result:   &types.ToolResult{Success: true, Output: "7天无理由"},
+			Duration: 42,
+		}},
+	}}
+	return bus.EmitAndWait(ctx, event.Event{
+		Type: event.EventAgentComplete,
+		Data: event.AgentCompleteData{
+			MessageID:       req.AssistantMessageID,
+			FinalAnswer:     "支持7天无理由退货。",
+			TotalDurationMs: 321,
+			AgentSteps:      steps,
+			Usage:           usage,
+		},
+	})
+}
+
+func (s *askTelemetrySessionService) KnowledgeQA(ctx context.Context, req *types.QARequest, bus *event.EventBus) error {
+	if err := bus.EmitAndWait(ctx, event.Event{
+		Type: event.EventAgentToolCall,
+		Data: event.AgentToolCallData{
+			ToolCallID: "s1",
+			ToolName:   "knowledge_search",
+			Arguments:  map[string]any{"query": req.Query},
+		},
+	}); err != nil {
+		return err
+	}
+	if err := bus.EmitAndWait(ctx, event.Event{
+		Type: event.EventAgentToolResult,
+		Data: event.AgentToolResultData{
+			ToolCallID: "s1",
+			ToolName:   "knowledge_search",
+			Success:    true,
+			Output:     "命中 1 条",
+			Duration:   88,
+		},
+	}); err != nil {
+		return err
+	}
+	if err := bus.EmitAndWait(ctx, event.Event{
+		Type: event.EventAgentThought,
+		Data: event.AgentThoughtData{Content: "根据片段总结回答"},
+	}); err != nil {
+		return err
+	}
+	return bus.EmitAndWait(ctx, event.Event{
+		Type: event.EventAgentFinalAnswer,
+		Data: event.AgentFinalAnswerData{Content: "这是快速问答回复。", Done: true},
+	})
+}
+
+func TestAskPersistsTelemetryForAgentAndQuickModes(t *testing.T) {
+	t.Run("agent mode persists agent_id, model_id, duration, steps, and usage", func(t *testing.T) {
+		f := newResourceURLFixture(t)
+		msgs := &askSettingsMessageService{}
+		f.srv.sessionService = &askTelemetrySessionService{agentMode: true}
+		f.srv.messageService = msgs
+		f.srv.agentService = &stubAgentService{agents: map[string]*types.CustomAgent{
+			"agent-smart": {
+				ID:       "agent-smart",
+				TenantID: 1,
+				Config: types.CustomAgentConfig{
+					AgentMode: types.AgentModeSmartReasoning,
+					ModelID:   "model-chat-1",
+				},
+			},
+		}}
+		ep := &types.MCPEndpoint{ID: "ep-t1", TenantID: 1, DefaultAgentID: "agent-smart"}
+		ctx := context.WithValue(f.ctx, types.MCPEndpointContextKey, ep)
+
+		res, err := f.srv.handleAsk(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
+			Arguments: map[string]any{"question": "可以退货吗"},
+		}})
+		require.NoError(t, err)
+		require.False(t, res.IsError)
+		require.Len(t, msgs.updated, 1)
+		saved := msgs.updated[0]
+		require.Equal(t, "agent-smart", saved.AgentID)
+		require.Equal(t, "model-chat-1", saved.ModelID)
+		require.Equal(t, int64(321), saved.AgentDurationMs)
+		require.NotNil(t, saved.Usage)
+		require.Equal(t, 150, saved.Usage.TotalTokens)
+		require.Len(t, saved.AgentSteps, 1)
+		require.Len(t, saved.AgentSteps[0].ToolCalls, 1)
+		require.Equal(t, "search_knowledge", saved.AgentSteps[0].ToolCalls[0].Name)
+	})
+
+	t.Run("quick answer mode persists timeline tool calls, reasoning, and duration", func(t *testing.T) {
+		f := newResourceURLFixture(t)
+		msgs := &askSettingsMessageService{}
+		f.srv.sessionService = &askTelemetrySessionService{}
+		f.srv.messageService = msgs
+		f.srv.agentService = &stubAgentService{agents: map[string]*types.CustomAgent{
+			types.BuiltinQuickAnswerID: {
+				ID:        types.BuiltinQuickAnswerID,
+				IsBuiltin: true,
+				Config: types.CustomAgentConfig{
+					AgentMode: types.AgentModeQuickAnswer,
+					ModelID:   "model-quick-1",
+				},
+			},
+		}}
+		ep := &types.MCPEndpoint{ID: "ep-t2", TenantID: 1, DefaultAgentID: types.BuiltinQuickAnswerID}
+		ctx := context.WithValue(f.ctx, types.MCPEndpointContextKey, ep)
+
+		res, err := f.srv.handleAsk(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{
+			Arguments: map[string]any{"question": "怎么报销"},
+		}})
+		require.NoError(t, err)
+		require.False(t, res.IsError)
+		require.Len(t, msgs.updated, 1)
+		saved := msgs.updated[0]
+		require.Equal(t, types.BuiltinQuickAnswerID, saved.AgentID)
+		require.Equal(t, "model-quick-1", saved.ModelID)
+		require.GreaterOrEqual(t, saved.AgentDurationMs, int64(0))
+		require.Len(t, saved.AgentSteps, 1)
+		require.Equal(t, "根据片段总结回答", saved.AgentSteps[0].ReasoningContent)
+		require.Len(t, saved.AgentSteps[0].ToolCalls, 1)
+		require.Equal(t, "knowledge_search", saved.AgentSteps[0].ToolCalls[0].Name)
+		require.Equal(t, types.PipelineToolCallIDPrefix+"s1", saved.AgentSteps[0].ToolCalls[0].ID)
+		require.Equal(t, int64(88), saved.AgentSteps[0].ToolCalls[0].Duration)
+	})
+}

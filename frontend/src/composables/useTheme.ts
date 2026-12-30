@@ -17,6 +17,11 @@ function loadTheme(): ThemeMode {
 
 // Shared reactive state across all consumers
 const currentTheme = ref<ThemeMode>(loadTheme())
+const resolvedTheme = ref<'light' | 'dark'>(
+  currentTheme.value === 'system'
+    ? (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : currentTheme.value,
+)
 
 let lastEffective: 'light' | 'dark' | null = null
 
@@ -26,7 +31,7 @@ function getSystemTheme(): 'light' | 'dark' {
 
 /** Wails：与原生窗口底色 / 系统深浅色一致，减轻 Ctrl+R 整窗白闪（浅色与 --td-bg-color-page #eee 对齐） */
 function syncWailsNativeChrome(effective: 'light' | 'dark') {
-  const bg = effective === 'dark' ? '#181818' : '#eeeeee'
+  const bg = effective === 'dark' ? '#1e232a' : '#eeeeee'
   document.documentElement.style.background = bg
   document.documentElement.style.minHeight = '100%'
   document.documentElement.style.colorScheme = effective === 'dark' ? 'dark' : 'light'
@@ -50,7 +55,7 @@ function syncWailsNativeChrome(effective: 'light' | 'dark') {
   try {
     if (effective === 'dark') {
       w.WindowSetDarkTheme?.()
-      w.WindowSetBackgroundColour(24, 24, 24, 255)
+      w.WindowSetBackgroundColour(30, 35, 42, 255)
     } else {
       w.WindowSetLightTheme?.()
       w.WindowSetBackgroundColour(238, 238, 238, 255)
@@ -62,6 +67,7 @@ function syncWailsNativeChrome(effective: 'light' | 'dark') {
 
 function applyTheme(mode: ThemeMode) {
   const effective = mode === 'system' ? getSystemTheme() : mode
+  resolvedTheme.value = effective
   if (lastEffective === effective) return
   lastEffective = effective
   document.documentElement.setAttribute('theme-mode', effective)
@@ -77,7 +83,13 @@ export function useTheme() {
     return true
   }
 
-  return { currentTheme, setTheme }
+  function toggleTheme(): ThemeMode {
+    const next: ThemeMode = resolvedTheme.value === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    return next
+  }
+
+  return { currentTheme, resolvedTheme, setTheme, toggleTheme }
 }
 
 /** Call once in main.ts to initialise theme and listen for OS changes. */

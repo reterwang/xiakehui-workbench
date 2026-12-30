@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/chatimage"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -198,10 +200,38 @@ func (s *Server) handleAsk(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 			}
 		}
 	}
+	var captureMeta = mcpCaptureFromContext(ctx)
+	if captureMeta != nil {
+		captureMeta.mu.Lock()
+		captureMeta.sessionID = session.ID
+		captureMeta.sessionTitle = session.Title
+		captureMeta.query = query
+		captureMeta.agentID = strings.TrimSpace(agent.ID)
+		captureMeta.agentSnapshot = &types.EvalAgentSnapshot{
+			AgentID:          strings.TrimSpace(agent.ID),
+			Name:             agent.Name,
+			AgentMode:        agent.Config.AgentMode,
+			ModelID:          strings.TrimSpace(agent.Config.ModelID),
+			RerankModelID:    agent.Config.RerankModelID,
+			KnowledgeBaseIDs: agent.Config.KnowledgeBases,
+			Temperature:      agent.Config.Temperature,
+			MaxIterations:    agent.Config.MaxIterations,
+			WebSearchEnabled: false,
+		}
+		captureMeta.mu.Unlock()
+	}
 	message, err := s.runQA(ctx, ep, session, agent, question, query, kbIDs, uploads, reportProgress)
 	if err != nil {
 		logger.Warnf(ctx, "[mcpserver] ask error: endpoint=%s session=%s err=%v", ep.ID, session.ID, err)
 		return mcp.NewToolResultErrorFromErr("failed to answer", err), nil
+	}
+	if captureMeta != nil {
+		captureMeta.mu.Lock()
+		captureMeta.messageID = message.ID
+		captureMeta.answer = message.Content
+		captureMeta.durationMs = message.AgentDurationMs
+		captureMeta.tokenUsage = message.Usage
+		captureMeta.mu.Unlock()
 	}
 	answer, refs := message.Content, summarizeReferences(message.KnowledgeReferences)
 	structured := map[string]any{
@@ -382,6 +412,9 @@ func (s *Server) runQA(
 	if err != nil {
 		return nil, err
 	}
+	startedAt := time.Now()
+	agentID := strings.TrimSpace(agent.ID)
+	modelID := strings.TrimSpace(agent.Config.ModelID)
 	requestID := uuid.New().String()
 	userMsg, err := s.messageService.CreateMessage(ctx, &types.Message{
 		SessionID:   session.ID,
@@ -389,9 +422,10 @@ func (s *Server) runQA(
 		Content:     question,
 		Images:      images,
 		RequestID:   requestID,
-		CreatedAt:   time.Now(),
+		CreatedAt:   startedAt,
 		IsCompleted: true,
 		Channel:     askChannel,
+		AgentID:     agentID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create user message: %w", err)
@@ -400,9 +434,11 @@ func (s *Server) runQA(
 		SessionID:   session.ID,
 		Role:        "assistant",
 		RequestID:   requestID,
-		CreatedAt:   time.Now(),
+		CreatedAt:   startedAt,
 		IsCompleted: false,
 		Channel:     askChannel,
+		AgentID:     agentID,
+		ModelID:     modelID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create assistant message: %w", err)
@@ -413,6 +449,7 @@ func (s *Server) runQA(
 	stopProgress := startAskProgress(ctx, askProgressInterval, reportProgress)
 	defer stopProgress()
 
+	useAgent := agent.IsAgentMode()
 	var (
 		mu              sync.Mutex
 		answer          strings.Builder
@@ -422,6 +459,14 @@ func (s *Server) runQA(
 		fallback        bool
 		agentIncomplete bool
 		artifacts       types.MessageArtifacts
+		agentDurationMs int64
+		agentSteps      types.AgentSteps
+		usage           *types.TokenUsage
+		ttftMs          atomic.Int64
+		quickPending    = make(map[string]map[string]any)
+		quickStartedAt  = make(map[string]time.Time)
+		quickToolCalls  = make([]types.ToolCall, 0)
+		quickReasoning  strings.Builder
 		done            = make(chan struct{})
 		complete        = make(chan struct{})
 		doneOnce        sync.Once
@@ -429,12 +474,118 @@ func (s *Server) runQA(
 	)
 	closeDone := func() { doneOnce.Do(func() { close(done) }) }
 	closeComplete := func() { compOnce.Do(func() { close(complete) }) }
+	applyTelemetry := func(msg *types.Message) {
+		if msg == nil {
+			return
+		}
+		mu.Lock()
+		durationMs := agentDurationMs
+		steps := agentSteps
+		msgUsage := usage
+		var fallbackStep *types.AgentStep
+		if len(steps) == 0 && (len(quickToolCalls) > 0 || strings.TrimSpace(quickReasoning.String()) != "") {
+			callsCopy := append([]types.ToolCall(nil), quickToolCalls...)
+			fallbackStep = &types.AgentStep{
+				Iteration:        0,
+				Timestamp:        startedAt,
+				ReasoningContent: quickReasoning.String(),
+				ToolCalls:        callsCopy,
+			}
+		}
+		mu.Unlock()
+		if durationMs <= 0 {
+			durationMs = time.Since(startedAt).Milliseconds()
+		}
+		msg.AgentID = agentID
+		msg.ModelID = modelID
+		msg.AgentDurationMs = durationMs
+		if len(steps) > 0 {
+			msg.AgentSteps = steps
+		} else if fallbackStep != nil {
+			msg.AgentSteps = agenttools.SanitizeAgentStepsForStorage([]types.AgentStep{*fallbackStep})
+		}
+		if msgUsage != nil {
+			msg.Usage = msgUsage
+		}
+	}
 
 	bus := event.NewEventBus()
+	if !useAgent {
+		bus.On(event.EventAgentThought, func(_ context.Context, evt event.Event) error {
+			data, ok := evt.Data.(event.AgentThoughtData)
+			if !ok || data.Content == "" {
+				return nil
+			}
+			mu.Lock()
+			quickReasoning.WriteString(data.Content)
+			mu.Unlock()
+			return nil
+		})
+		bus.On(event.EventAgentToolCall, func(_ context.Context, evt event.Event) error {
+			data, ok := evt.Data.(event.AgentToolCallData)
+			if !ok || !isAskQuickTimelineTool(data.ToolName) || data.ToolCallID == "" {
+				return nil
+			}
+			mu.Lock()
+			quickPending[data.ToolCallID] = data.Arguments
+			quickStartedAt[data.ToolCallID] = time.Now()
+			mu.Unlock()
+			return nil
+		})
+		bus.On(event.EventAgentToolResult, func(_ context.Context, evt event.Event) error {
+			data, ok := evt.Data.(event.AgentToolResultData)
+			if !ok || !isAskQuickTimelineTool(data.ToolName) || data.ToolCallID == "" {
+				return nil
+			}
+			mu.Lock()
+			args := quickPending[data.ToolCallID]
+			delete(quickPending, data.ToolCallID)
+			started, hasStart := quickStartedAt[data.ToolCallID]
+			delete(quickStartedAt, data.ToolCallID)
+			duration := data.Duration
+			if duration == 0 && hasStart {
+				duration = time.Since(started).Milliseconds()
+			}
+			call := types.ToolCall{
+				ID:   types.PipelineToolCallIDPrefix + data.ToolCallID,
+				Name: data.ToolName,
+				Args: args,
+				Result: &types.ToolResult{
+					Success: data.Success,
+					Output:  data.Output,
+					Error:   data.Error,
+					Data:    data.Data,
+				},
+				Duration: duration,
+			}
+			replaced := false
+			for i := range quickToolCalls {
+				if quickToolCalls[i].ID == call.ID {
+					quickToolCalls[i] = call
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				quickToolCalls = append(quickToolCalls, call)
+			}
+			mu.Unlock()
+			return nil
+		})
+	}
 	bus.On(event.EventAgentFinalAnswer, func(_ context.Context, evt event.Event) error {
 		data, ok := evt.Data.(event.AgentFinalAnswerData)
 		if !ok {
 			return nil
+		}
+		if data.Content != "" {
+			if ttftMs.CompareAndSwap(0, time.Since(startedAt).Milliseconds()) {
+				if meta := mcpCaptureFromContext(ctx); meta != nil {
+					meta.mu.Lock()
+					meta.ttftMs = ttftMs.Load()
+					meta.mu.Unlock()
+				}
+			}
 		}
 		mu.Lock()
 		answer.WriteString(data.Content)
@@ -477,6 +628,15 @@ func (s *Server) runQA(
 		final = completed.Content
 		artifacts = completed.Artifacts
 		agentIncomplete = incomplete
+		if data.TotalDurationMs > 0 {
+			agentDurationMs = data.TotalDurationMs
+		}
+		if steps, ok := data.AgentSteps.([]types.AgentStep); ok && len(steps) > 0 {
+			agentSteps = agenttools.SanitizeAgentStepsForStorage(steps)
+		}
+		if u, ok := data.Usage.(*types.TokenUsage); ok && u != nil {
+			usage = u
+		}
 		if len(data.KnowledgeRefs) > 0 {
 			var completeRefs []*types.SearchResult
 			collectReferences(&completeRefs, data.KnowledgeRefs)
@@ -510,7 +670,6 @@ func (s *Server) runQA(
 		return nil
 	})
 
-	useAgent := agent.IsAgentMode()
 	go func() {
 		if useAgent {
 			defer closeDone()
@@ -565,6 +724,7 @@ func (s *Server) runQA(
 			timer.Stop()
 		}
 	case <-ctx.Done():
+		applyTelemetry(assistantMsg)
 		assistantMsg.Content = "The answer was interrupted before completion."
 		assistantMsg.IsCompleted = true
 		if updateErr := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); updateErr != nil {
@@ -593,6 +753,7 @@ func (s *Server) runQA(
 		}
 	}
 	if runErr != nil && (strings.TrimSpace(text) == "" || len(uploads) > 0) {
+		applyTelemetry(assistantMsg)
 		assistantMsg.Content = "The answer failed: " + runErr.Error()
 		assistantMsg.IsCompleted = true
 		if updateErr := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); updateErr != nil {
@@ -628,6 +789,7 @@ func (s *Server) runQA(
 	if !isFallback && !incomplete && runErr == nil {
 		evidence = s.resolveAskEvidence(ctx, text, kbIDs, collected)
 	}
+	applyTelemetry(assistantMsg)
 	assistantMsg.Content = text
 	assistantMsg.IsCompleted = true
 	assistantMsg.Artifacts = completedArtifacts
@@ -637,7 +799,27 @@ func (s *Server) runQA(
 	if err := s.messageService.UpdateMessage(context.WithoutCancel(ctx), assistantMsg); err != nil {
 		logger.Warnf(ctx, "[mcpserver] failed to persist assistant message: %v", err)
 	}
+	if meta := mcpCaptureFromContext(ctx); meta != nil {
+		meta.mu.Lock()
+		meta.messageID = assistantMsg.ID
+		meta.answer = assistantMsg.Content
+		meta.durationMs = assistantMsg.AgentDurationMs
+		meta.tokenUsage = assistantMsg.Usage
+		if v := ttftMs.Load(); v > 0 {
+			meta.ttftMs = v
+		}
+		meta.mu.Unlock()
+	}
 	return assistantMsg, nil
+}
+
+func isAskQuickTimelineTool(name string) bool {
+	switch name {
+	case "query_understand", "knowledge_search", "attachment_parsing", "image_analysis":
+		return true
+	default:
+		return false
+	}
 }
 
 func collectReferences(dst *[]*types.SearchResult, raw interface{}) {

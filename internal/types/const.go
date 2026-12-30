@@ -92,6 +92,12 @@ const (
 	// request lifecycle. Defined here (not inside the langfuse package) so
 	// that logger.CloneContext can preserve it without importing langfuse.
 	LangfuseTraceContextKey ContextKey = "LangfuseTrace"
+	// LangfuseTraceRecorderContextKey carries an optional in-process
+	// *langfuse.TraceRecorder for AI evaluation runs.
+	LangfuseTraceRecorderContextKey ContextKey = "LangfuseTraceRecorder"
+	// LangfuseTraceParentSpanContextKey carries the active recorded parent
+	// span ID so nested spans keep their hierarchy even when OTel is disabled.
+	LangfuseTraceParentSpanContextKey ContextKey = "LangfuseTraceParentSpan"
 	// SystemAdminContextKey is the context key indicating whether the user is a system administrator
 	SystemAdminContextKey ContextKey = "SystemAdmin"
 	// BackgroundTaskContextKey marks a context whose model calls originate from

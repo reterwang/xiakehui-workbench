@@ -1,0 +1,50 @@
+// AI 测评工作台共享视觉令牌（参考 Vercel 精密工程风，适配浅色/深色双主题与 WeKnora 宿主令牌）
+:root {
+  --eval-canvas: color-mix(in srgb, var(--td-bg-color-secondarycontainer) 55%, var(--td-bg-color-container));
+  --eval-surface: var(--td-bg-color-container);
+  --eval-surface-subtle: var(--td-bg-color-secondarycontainer);
+  --eval-surface-hover: var(--td-bg-color-container-hover);
+  --eval-hairline: var(--td-component-stroke);
+  --eval-hairline-strong: var(--td-component-border);
+
+  --eval-shadow-card:
+    0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
+    0 1px 2px color-mix(in srgb, var(--td-text-color-primary) 4%, transparent);
+  --eval-shadow-float:
+    0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 8%, transparent),
+    0 2px 4px color-mix(in srgb, var(--td-text-color-primary) 4%, transparent),
+    0 8px 16px -6px color-mix(in srgb, var(--td-text-color-primary) 6%, transparent);
+  --eval-shadow-segment:
+    0 1px 2px color-mix(in srgb, var(--td-text-color-primary) 9%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 6%, transparent);
+}
+
+:root[theme-mode="dark"] {
+  --eval-canvas: var(--td-bg-color-page);
+  --eval-surface: var(--td-bg-color-container);
+  --eval-surface-subtle: var(--td-bg-color-secondarycontainer);
+  --eval-surface-hover: var(--td-bg-color-container-hover);
+  --eval-hairline: var(--td-component-stroke);
+  --eval-hairline-strong: var(--td-component-border);
+
+  --eval-shadow-card:
+    0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 9%, transparent),
+    0 2px 6px color-mix(in srgb, var(--td-bg-color-page) 38%, transparent);
+  --eval-shadow-float:
+    0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 11%, transparent),
+    0 6px 18px color-mix(in srgb, var(--td-bg-color-page) 48%, transparent);
+  --eval-shadow-segment:
+    0 1px 2px color-mix(in srgb, var(--td-bg-color-page) 42%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 10%, transparent);
+}
+
+@keyframes eval-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+}
