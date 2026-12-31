@@ -363,7 +363,7 @@
       </div>
     </section>
 
-    <t-drawer v-model:visible="drawerVisible" attach="body" :header="t('aiEvaluation.runs.drawerTitle')" size="min(1120px, 94vw)" :footer="false">
+    <t-drawer v-model:visible="drawerVisible" attach="body" drawer-class-name="eval-trace-drawer" :header="t('aiEvaluation.runs.drawerTitle')" size="min(1120px, 94vw)" :footer="false">
       <EvalTraceInspector
         v-if="drawerResult"
         :result="drawerResult"
@@ -1524,5 +1524,14 @@ function verdictLabel(v: string) {
     background: var(--td-warning-color-1);
     border-color: var(--td-warning-color-2);
   }
+}
+</style>
+
+<style lang="less">
+/* 逐题链路诊断抽屉 teleport 到 body，需全局样式打通 body 高度链，使步骤轨迹左侧按窗口剩余高度自适应滚动 */
+.t-drawer.eval-trace-drawer .t-drawer__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 </style>
