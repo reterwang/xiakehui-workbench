@@ -2,7 +2,7 @@
     <div class="aside_box" :class="{ 'aside_box--collapsed': uiStore.sidebarCollapsed, 'aside_box--resizing': uiStore.sidebarResizing }">
         <!-- 展开时：品牌标识与助手、搜索和折叠按钮 -->
         <div class="sidebar-header" v-if="!uiStore.sidebarCollapsed">
-            <RouterLink class="sidebar-brand" :class="{ 'sidebar-brand--compact': uiStore.sidebarWidth < 250 }"
+            <RouterLink class="sidebar-brand" :class="{ 'sidebar-brand--compact': uiStore.sidebarWidth < 276 }"
                 to="/platform/knowledge-bases" aria-label="侠客汇知识平台" title="侠客汇知识平台">
                 <img class="sidebar-brand-mark" src="@/assets/img/xkhub-mark.svg" alt="" width="28" height="28">
                 <span class="sidebar-brand-name" aria-hidden="true">
@@ -25,6 +25,28 @@
                         :aria-label="t('menu.search')">
                         <img class="header-icon-img" :src="getImgSrc('search.svg')" alt="">
                     </div>
+                </t-tooltip>
+                <t-tooltip :content="themeToggleLabel" placement="bottom">
+                    <button type="button" class="header-icon-btn header-icon-btn--round"
+                        :aria-label="themeToggleLabel" @click="toggleTheme">
+                        <svg v-if="isDarkTheme" viewBox="0 0 20 20" width="16" height="16" fill="none"
+                            xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                            <circle cx="10" cy="10" r="3.75" stroke="currentColor" stroke-width="1.5" />
+                            <line x1="10" y1="2.25" x2="10" y2="3.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            <line x1="10" y1="16.25" x2="10" y2="17.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            <line x1="2.25" y1="10" x2="3.75" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            <line x1="16.25" y1="10" x2="17.75" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            <line x1="4.52" y1="4.52" x2="5.58" y2="5.58" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            <line x1="14.42" y1="14.42" x2="15.48" y2="15.48" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            <line x1="15.48" y1="4.52" x2="14.42" y2="5.58" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            <line x1="5.58" y1="14.42" x2="4.52" y2="15.48" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                        </svg>
+                        <svg v-else viewBox="0 0 20 20" width="16" height="16" fill="none"
+                            xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                            <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a6.75 6.75 0 1 0 8.8 8.8Z"
+                                stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </button>
                 </t-tooltip>
                 <div class="sidebar-toggle" @click="uiStore.toggleSidebar" :title="t('menu.collapseSidebar')">
                     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -88,6 +110,33 @@
                     <AssistantButton data-guide="assistant-entry" class="assistant-sidebar-entry" icon-only :icon-size="18"
                         :label="assistantName" :active="assistantStore.visible" @click="assistantStore.toggle()" />
                 </t-tooltip>
+                <t-tooltip :content="themeToggleLabel" placement="right">
+                    <div class="menu_item menu_item--theme" role="button" tabindex="0"
+                        :aria-label="themeToggleLabel" @click="toggleTheme"
+                        @keydown.enter.prevent="toggleTheme" @keydown.space.prevent="toggleTheme">
+                        <div class="menu_item-box">
+                            <div class="menu_icon">
+                                <svg v-if="isDarkTheme" viewBox="0 0 20 20" width="16" height="16" fill="none"
+                                    xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                    <circle cx="10" cy="10" r="3.75" stroke="currentColor" stroke-width="1.5" />
+                                    <line x1="10" y1="2.25" x2="10" y2="3.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                    <line x1="10" y1="16.25" x2="10" y2="17.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                    <line x1="2.25" y1="10" x2="3.75" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                    <line x1="16.25" y1="10" x2="17.75" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                    <line x1="4.52" y1="4.52" x2="5.58" y2="5.58" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                    <line x1="14.42" y1="14.42" x2="15.48" y2="15.48" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                    <line x1="15.48" y1="4.52" x2="14.42" y2="5.58" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                    <line x1="5.58" y1="14.42" x2="4.52" y2="15.48" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                </svg>
+                                <svg v-else viewBox="0 0 20 20" width="16" height="16" fill="none"
+                                    xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                    <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a6.75 6.75 0 1 0 8.8 8.8Z"
+                                        stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                            </div>
+                        </div>
+                    </div>
+                </t-tooltip>
             </div>
             <div class="menu_box" :class="{ 'menu_box--sticky': item.children && !uiStore.sidebarCollapsed }"
                 v-for="(item, index) in topMenuItems" :key="index">
@@ -97,7 +146,8 @@
                         :class="['menu_item', item.childrenPath && item.childrenPath == currentpath ? 'menu_item_c_active' : isMenuItemActive(item.path) ? 'menu_item_active' : '']">
                         <div class="menu_item-box">
                             <div class="menu_icon" :class="`menu_icon--${item.icon}`">
-                                <img class="icon"
+                                <t-icon v-if="item.icon === 'evaluation'" name="chart-analytics" size="18px" />
+                                <img v-else class="icon"
                                     :src="getImgSrc(item.icon == 'zhishiku' ? knowledgeIcon : item.icon == 'agent' ? agentIcon : item.icon == 'artifact' ? artifactIcon : item.icon == 'automation' ? automationIcon : item.icon == 'toolbox' ? toolboxIcon : item.icon == 'organization' ? organizationIcon : item.icon == 'logout' ? logoutIcon : item.icon == 'setting' ? settingIcon : prefixIcon)"
                                     alt="">
                             </div>
@@ -284,6 +334,7 @@ import SessionSidebarRow from './SessionSidebarRow.vue';
 import SessionShareDialog from './SessionShareDialog.vue';
 import { partitionWebSessions, type SidebarChat } from './sessionSidebarTree';
 import { copyToClipboard } from '@/utils/clipboard';
+import { useTheme } from '@/composables/useTheme';
 import PanelResizeHandle from './PanelResizeHandle.vue';
 import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/utils/sidebarWidth';
 import {
@@ -375,6 +426,9 @@ const PLATFORM_LOGO: Record<string, string> = {
 const platformLogo = (p: string): string => (p ? PLATFORM_LOGO[p] || '' : '');
 
 const { t } = useI18n();
+const { resolvedTheme, toggleTheme } = useTheme();
+const isDarkTheme = computed(() => resolvedTheme.value === 'dark');
+const themeToggleLabel = computed(() => (isDarkTheme.value ? t('theme.light') : t('theme.dark')));
 const usemenuStore = useMenuStore();
 const sessionActivity = useSessionActivityStore();
 const { entries: sessionActivityEntries, unread: sessionUnread } = storeToRefs(sessionActivity);
@@ -524,6 +578,8 @@ const isMenuItemActive = (itemPath: string): boolean => {
             return currentRoute === 'artifactLibrary';
         case 'automations':
             return currentRoute === 'automationList';
+        case 'evaluation':
+            return currentRoute === 'aiEvaluation';
         case 'organizations':
             return currentRoute === 'organizationList';
         case 'creatChat':
@@ -552,7 +608,7 @@ const getIconActiveState = (itemPath: string) => {
 };
 
 // 分离上下两部分菜单（使用 visibleMenuArr 以便 lite 模式过滤 logout）
-const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'organizations']);
+const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'evaluation', 'toolbox', 'organizations']);
 
 const topMenuItems = computed<MenuItem[]>(() => {
     return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => TOP_MENU_PATHS.has(item.path));
@@ -1407,6 +1463,8 @@ const handleMenuClick = async (path: string) => {
         }
     } else if (path === 'agents') {
         router.push('/platform/agents')
+    } else if (path === 'evaluation') {
+        router.push('/platform/evaluation')
     } else if (path === 'organizations') {
         // 组织菜单项：跳转到组织列表
         router.push('/platform/organizations')
@@ -2104,11 +2162,12 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     cursor: pointer;
     border-radius: var(--app-radius-sm);
     color: var(--td-text-color-secondary);
-    transition: background-color var(--app-motion-base) ease;
+    transition: background-color var(--app-motion-base) ease, color var(--app-motion-base) ease;
     box-sizing: border-box;
 
     &:hover {
         background: var(--td-bg-color-container-hover);
+        color: var(--td-text-color-primary);
     }
 
     &.is-active {
@@ -2116,11 +2175,26 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         color: var(--td-brand-color);
     }
 
+    &--round {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        border-radius: 50%;
+    }
+
     .header-icon-img {
         width: 18px;
         height: 18px;
         display: block;
     }
+}
+
+.menu_item--theme .menu_icon {
+    color: var(--td-text-color-secondary);
+}
+
+.menu_item--theme:hover .menu_icon {
+    color: var(--td-text-color-primary);
 }
 
 // 深色 tooltip 内容：标签 + 浅灰快捷键内联

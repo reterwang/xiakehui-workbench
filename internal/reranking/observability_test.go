@@ -53,3 +53,29 @@ func TestSelectionDiagnosticsDistinguishTopKFromModelRejection(t *testing.T) {
 	require.Equal(t, map[string]int{"kept": 1, "top_k_mmr_cut": 1}, out["image_decision_counts"])
 	require.Equal(t, "image", out["image_samples"].([]map[string]interface{})[0]["scored_as"])
 }
+
+func TestBuildRerankSpanOutputThresholdTypes(t *testing.T) {
+	finiteRes := &Result{
+		Diagnostics: types.RerankDiagnostics{
+			Outcome:            types.RerankOutcomeOK,
+			EffectiveThreshold: 0.25,
+		},
+	}
+	finiteOut := BuildRerankSpanOutput(finiteRes, 0.3, 5)
+	require.Equal(t, 0.3, finiteOut["threshold"])
+	require.Equal(t, 0.25, finiteOut["effective_threshold"])
+	_, err := json.Marshal(finiteOut)
+	require.NoError(t, err)
+
+	infRes := &Result{
+		Diagnostics: types.RerankDiagnostics{
+			Outcome:            types.RerankOutcomeOK,
+			EffectiveThreshold: math.NaN(),
+		},
+	}
+	infOut := BuildRerankSpanOutput(infRes, math.Inf(-1), 5)
+	require.Equal(t, "-Inf", infOut["threshold"])
+	require.Equal(t, "NaN", infOut["effective_threshold"])
+	_, err = json.Marshal(infOut)
+	require.NoError(t, err)
+}

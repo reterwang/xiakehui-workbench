@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
@@ -832,6 +833,51 @@ type sseStreamContext struct {
 	// mode releases on completion (the pipeline returns before the stream
 	// finishes); agent mode releases when AgentQA returns.
 	releaseTurn func()
+	// evalCaptureDone finalizes auto-capture once for ordinary Web chat turns.
+	evalCaptureDone func(status, errMsg string)
+}
+
+func (h *Handler) shouldAutoCaptureWebTurn(reqCtx *qaRequestContext) bool {
+	if h.evalCapture == nil || !h.evalCapture.AutoCaptureEnabled() {
+		return false
+	}
+	if reqCtx == nil || reqCtx.session == nil {
+		return false
+	}
+	if reqCtx.session.Kind != "" {
+		return false
+	}
+	if strings.HasPrefix(reqCtx.session.UserID, types.PrincipalMCPEndpoint+":") {
+		return false
+	}
+	ch := strings.ToLower(strings.TrimSpace(reqCtx.channel))
+	return ch == "" || ch == "web"
+}
+
+func buildWebEvalAgentSnapshot(reqCtx *qaRequestContext) *types.EvalAgentSnapshot {
+	if reqCtx == nil {
+		return nil
+	}
+	snap := &types.EvalAgentSnapshot{
+		KnowledgeBaseIDs: reqCtx.knowledgeBaseIDs,
+		WebSearchEnabled: reqCtx.webSearchEnabled,
+	}
+	if reqCtx.customAgent != nil {
+		snap.AgentID = reqCtx.customAgent.ID
+		snap.Name = reqCtx.customAgent.Name
+		snap.AgentMode = reqCtx.customAgent.Config.AgentMode
+		snap.ModelID = reqCtx.customAgent.Config.ModelID
+		snap.RerankModelID = reqCtx.customAgent.Config.RerankModelID
+		snap.Temperature = reqCtx.customAgent.Config.Temperature
+		snap.MaxIterations = reqCtx.customAgent.Config.MaxIterations
+		if len(snap.KnowledgeBaseIDs) == 0 {
+			snap.KnowledgeBaseIDs = reqCtx.customAgent.Config.KnowledgeBases
+		}
+	}
+	if snap.ModelID == "" {
+		snap.ModelID = reqCtx.summaryModelID
+	}
+	return snap
 }
 
 // setupSSEStream sets up the SSE streaming context
@@ -1525,10 +1571,53 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 		}
 	}
 
+	var (
+		captureRecorder  *langfuse.TraceRecorder
+		captureTraceID   string
+		captureFinish    func(output interface{}, metadata map[string]interface{})
+		captureStartedAt time.Time
+		captureSnap      *types.EvalAgentSnapshot
+		captureTTFT      atomic.Int64
+		captureOnce      sync.Once
+	)
+	if h.shouldAutoCaptureWebTurn(reqCtx) {
+		captureStartedAt = time.Now()
+		captureSnap = buildWebEvalAgentSnapshot(reqCtx)
+		captureRecorder = langfuse.NewTraceRecorder()
+		traceName := "POST /api/v1/knowledge-chat"
+		if mode == qaModeAgent {
+			traceName = "POST /api/v1/agent-chat"
+		}
+		var attachedCtx context.Context
+		attachedCtx, captureTraceID, captureFinish = langfuse.GetManager().AttachRecorder(
+			reqCtx.ctx,
+			captureRecorder,
+			langfuse.TraceOptions{
+				Name:      traceName,
+				UserID:    reqCtx.session.UserID,
+				SessionID: sessionID,
+				Input:     langfuse.SanitizeForTracing(map[string]interface{}{"query": reqCtx.query, "agent": captureSnap}),
+				Metadata: map[string]interface{}{
+					"channel":    "web",
+					"session_id": sessionID,
+					"request_id": reqCtx.requestID,
+				},
+				Tags: []string{"web", "auto-capture"},
+			},
+		)
+		reqCtx.ctx = attachedCtx
+	}
+
 	// Setup SSE stream
 	streamCtx := h.setupSSEStream(reqCtx, generateTitle, mode)
 	streamCtx.releaseTurn = releaseQATurn
 	if streamCtx.liveRunFailed {
+		if captureRecorder != nil {
+			if captureFinish != nil {
+				captureFinish(nil, map[string]interface{}{"status": "failed"})
+			}
+			captureRecorder.Close()
+		}
 		if streamCtx.cancel != nil {
 			streamCtx.cancel()
 		}
@@ -1542,6 +1631,82 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 			}
 		}
 		return
+	}
+
+	if captureRecorder != nil {
+		streamCtx.eventBus.On(event.EventAgentFinalAnswer, func(_ context.Context, evt event.Event) error {
+			if data, ok := evt.Data.(event.AgentFinalAnswerData); ok && data.Content != "" {
+				captureTTFT.CompareAndSwap(0, time.Since(captureStartedAt).Milliseconds())
+			}
+			return nil
+		})
+		streamCtx.evalCaptureDone = func(status, errMsg string) {
+			captureOnce.Do(func() {
+				suspended := streamCtx.streamHandler != nil && streamCtx.streamHandler.Suspension() != nil
+				finishedAt := time.Now()
+				msg := streamCtx.assistantMessage
+				actualAnswer := ""
+				msgID := ""
+				durationMs := finishedAt.Sub(captureStartedAt).Milliseconds()
+				var usage *types.TokenUsage
+				if msg != nil {
+					actualAnswer = msg.Content
+					msgID = msg.ID
+					if msg.AgentDurationMs > 0 {
+						durationMs = msg.AgentDurationMs
+					}
+					usage = msg.Usage
+				}
+				if captureFinish != nil {
+					captureFinish(langfuse.SanitizeForTracing(actualAnswer), map[string]interface{}{
+						"duration_ms": durationMs,
+						"ttft_ms":     captureTTFT.Load(),
+						"status":      status,
+					})
+				}
+				captureRecorder.Close()
+				if suspended {
+					return
+				}
+				spansJSON, _ := json.Marshal(captureRecorder.Spans())
+				runName := ""
+				if title := strings.TrimSpace(reqCtx.session.Title); title != "" {
+					runName = "Web 会话：" + title
+				} else {
+					runName = "Web 会话：" + langfuse.TruncateRunes(reqCtx.query, 40)
+				}
+				agentID := ""
+				if captureSnap != nil {
+					agentID = captureSnap.AgentID
+				}
+				h.evalCapture.EnqueueAutoCapture(interfaces.AIEvalCaptureRequest{
+					TenantID:        reqCtx.session.TenantID,
+					RunType:         types.EvalRunTypeWebChat,
+					RunName:         runName,
+					SourceSessionID: sessionID,
+					SourceMessageID: msgID,
+					CreatedBy:       reqCtx.session.UserID,
+					AgentID:         agentID,
+					AgentSnapshot:   captureSnap,
+					Query:           reqCtx.query,
+					ActualAnswer:    actualAnswer,
+					Status:          status,
+					ErrorMessage:    errMsg,
+					TraceID:         captureTraceID,
+					DurationMs:      durationMs,
+					TTFTMs:          captureTTFT.Load(),
+					TokenUsage:      usage,
+					RawSpansJSON:    spansJSON,
+					StartedAt:       captureStartedAt,
+					FinishedAt:      finishedAt,
+					Metadata: map[string]interface{}{
+						"channel":    "web",
+						"session_id": sessionID,
+						"request_id": reqCtx.requestID,
+					},
+				})
+			})
+		}
 	}
 
 	// Normal mode: register completion handler on EventAgentFinalAnswer
@@ -1671,6 +1836,16 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 				); err != nil {
 					logger.Warnf(updateCtx, "live run cleanup failed for session %s: %v", sessionID, err)
 				}
+				if streamCtx.evalCaptureDone != nil {
+					capStatus := types.EvalRunStatusCompleted
+					if streamCtx.asyncCtx.Err() != nil {
+						capStatus = types.EvalRunStatusCancelled
+					} else if streamCtx.assistantMessage != nil &&
+						streamCtx.assistantMessage.RunState == types.MessageRunStateAnswerFailed {
+						capStatus = types.EvalRunStatusFailed
+					}
+					streamCtx.evalCaptureDone(capStatus, "")
+				}
 				logger.Infof(streamCtx.asyncCtx, "Agent QA service completed for session: %s", sessionID)
 			}
 			// Knowledge mode normally releases on EventAgentFinalAnswer Done.
@@ -1678,6 +1853,16 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 			// until the Redis turn TTL expires.
 			if mode == qaModeNormal && streamCtx.releaseTurn != nil {
 				streamCtx.releaseTurn()
+			}
+			if mode == qaModeNormal && streamCtx.evalCaptureDone != nil {
+				capStatus := types.EvalRunStatusCompleted
+				if streamCtx.asyncCtx.Err() != nil {
+					capStatus = types.EvalRunStatusCancelled
+				} else if streamCtx.assistantMessage != nil &&
+					streamCtx.assistantMessage.RunState == types.MessageRunStateAnswerFailed {
+					capStatus = types.EvalRunStatusFailed
+				}
+				streamCtx.evalCaptureDone(capStatus, "")
 			}
 		}()
 
@@ -2203,6 +2388,16 @@ func (h *Handler) completeQuickAnswerTurn(
 		})
 	}
 	h.completeStreamAssistantMessage(ctx, streamCtx, query, userMessageID)
+	if streamCtx.evalCaptureDone != nil {
+		capStatus := types.EvalRunStatusCompleted
+		if query == "" {
+			capStatus = types.EvalRunStatusFailed
+		} else if streamCtx.assistantMessage != nil &&
+			streamCtx.assistantMessage.RunState == types.MessageRunStateAnswerFailed {
+			capStatus = types.EvalRunStatusFailed
+		}
+		streamCtx.evalCaptureDone(capStatus, "")
+	}
 	if streamCtx.releaseTurn != nil {
 		streamCtx.releaseTurn()
 	}

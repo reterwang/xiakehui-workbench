@@ -186,6 +186,12 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          path: "evaluation/:tab?",
+          name: "aiEvaluation",
+          component: () => import("../views/evaluation/EvaluationWorkspace.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           path: "agents",
           name: "agentList",
           component: () => import("../views/agent/AgentList.vue"),

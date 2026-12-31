@@ -187,6 +187,9 @@
                       <div v-if="authStore.hasRole('contributor')" class="popup-menu-item" @click="handleCopy(agent)">
                         <t-icon class="menu-icon" name="file-copy" /><span>{{ $t('common.copy') }}</span>
                       </div>
+                      <div class="popup-menu-item" @click="handleGoEvaluate(agent)">
+                        <t-icon class="menu-icon" name="chart-analytics" /><span>{{ $t('aiEvaluation.goEvaluate') }}</span>
+                      </div>
                       <div v-if="authStore.hasRole('admin')" class="popup-menu-item"
                         @click="handleToggleDisabled(agent)">
                         <t-icon class="menu-icon" name="poweroff" />
@@ -365,6 +368,10 @@
                       <div v-if="authStore.hasRole('contributor')" class="popup-menu-item" @click="handleCopy(agent)">
                         <t-icon class="menu-icon" name="file-copy" />
                         <span>{{ $t('common.copy') }}</span>
+                      </div>
+                      <div class="popup-menu-item" @click="handleGoEvaluate(agent)">
+                        <t-icon class="menu-icon" name="chart-analytics" />
+                        <span>{{ $t('aiEvaluation.goEvaluate') }}</span>
                       </div>
                       <div v-if="authStore.hasRole('admin')" class="popup-menu-item"
                         @click="handleToggleDisabled(agent)">
@@ -1461,6 +1468,11 @@ const handleDelete = (agent: AgentWithUI) => {
       }
     },
   })
+}
+
+const handleGoEvaluate = (agent: AgentWithUI) => {
+  openMoreAgentId.value = null
+  void router.push({ path: '/platform/evaluation/playground', query: { agentId: agent.id } })
 }
 
 const handleCopy = (agent: AgentWithUI) => {

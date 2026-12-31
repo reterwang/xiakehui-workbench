@@ -557,7 +557,9 @@ func CloneContext(ctx context.Context) context.Context {
 func CloneContextWithoutTrace(ctx context.Context) context.Context {
 	newCtx := context.Background()
 	for _, k := range types.ContextKeysClonedAcrossDetach() {
-		if k == types.LangfuseTraceContextKey {
+		if k == types.LangfuseTraceContextKey ||
+			k == types.LangfuseTraceRecorderContextKey ||
+			k == types.LangfuseTraceParentSpanContextKey {
 			continue
 		}
 		if v := ctx.Value(k); v != nil {

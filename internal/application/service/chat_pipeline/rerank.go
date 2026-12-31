@@ -89,7 +89,7 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 	rerankCtx, rerankSpan := langfuse.GetManager().StartSpan(ctx, langfuse.SpanOptions{
 		Name: "rerank",
 		Input: map[string]interface{}{
-			"query":           chatManage.RewriteQuery,
+			"query":           langfuse.SanitizeTraceQuery(chatManage.RewriteQuery, 200),
 			"candidate_count": len(chatManage.SearchResult),
 			"rerank_model_id": chatManage.RerankModelID,
 			"threshold":       chatManage.RerankThreshold,
@@ -181,46 +181,7 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 }
 
 func buildRerankSpanOutput(res *reranking.Result, chatManage *types.ChatManage) map[string]interface{} {
-	candidates, passages, modelScores := res.Candidates, res.Passages, res.ModelScores
-	modelRows := make([]map[string]interface{}, 0, len(modelScores))
-	for i, rr := range modelScores {
-		row := map[string]interface{}{
-			"rank":        i + 1,
-			"index":       rr.Index,
-			"model_score": rr.RelevanceScore,
-		}
-		if rr.Index >= 0 && rr.Index < len(candidates) {
-			row["chunk_id"] = candidates[rr.Index].ID
-			row["knowledge_id"] = candidates[rr.Index].KnowledgeID
-			row["knowledge_title"] = candidates[rr.Index].KnowledgeTitle
-			row["match_type"] = candidates[rr.Index].MatchType
-			row["retrieval_score"] = candidates[rr.Index].Score
-			if rr.Index < len(passages) {
-				row["preview"] = langfuse.TruncateRunes(passages[rr.Index], 160)
-			}
-		}
-		modelRows = append(modelRows, row)
-	}
-
-	out := map[string]interface{}{
-		"candidate_count":     len(candidates),
-		"model_result_count":  len(modelScores),
-		"composite_count":     len(res.Scored),
-		"final_count":         len(res.Results),
-		"threshold":           chatManage.RerankThreshold,
-		"effective_threshold": res.Diagnostics.EffectiveThreshold,
-		"rerank_top_k":        chatManage.RerankTopK,
-		"outcome":             res.Diagnostics.Outcome,
-		"threshold_degraded":  res.Diagnostics.Outcome == types.RerankOutcomeThresholdDegraded,
-		"passages_preview":    langfuse.SummarizePassagePreviews(candidates, passages, 25),
-		"model_scores":        langfuse.SummarizeRankScores(modelRows, 50),
-		"composite_results":   langfuse.SummarizeSearchResults(res.Scored, 25),
-		"final_results":       langfuse.SummarizeSearchResults(res.Results, 25),
-	}
-	if len(modelScores) > 50 {
-		out["model_scores_truncated"] = len(modelScores) - 50
-	}
-	return out
+	return reranking.BuildRerankSpanOutput(res, chatManage.RerankThreshold, chatManage.RerankTopK)
 }
 
 // skipDisabledGeneratedQuestions applies the live question-generation switch

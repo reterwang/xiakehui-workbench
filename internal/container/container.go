@@ -52,6 +52,7 @@ import (
 	tencentVectorDBRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/tencentvectordb"
 	weaviateRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/weaviate"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	aiEvalService "github.com/Tencent/WeKnora/internal/application/service/ai_eval"
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/application/service/file"
 	"github.com/Tencent/WeKnora/internal/application/service/memory"
@@ -278,6 +279,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewModelService))
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))
+	must(container.Provide(repository.NewAIEvaluationRepository))
+	must(container.Provide(aiEvalService.NewAIEvaluationService))
+	must(container.Provide(aiEvalService.NewAIEvalRetentionRunner))
 	must(container.Provide(service.NewUserService))
 	must(container.Provide(service.NewSystemSettingService))
 	must(container.Provide(service.NewModelCatalogService))
@@ -704,6 +708,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(handler.NewMeEnvVarHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
+	must(container.Provide(handler.NewAIEvaluationHandler))
+	must(container.Invoke(wireAIEvalAutoCaptureAndRetention))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(service.NewAdminAccessService))
 	must(container.Provide(func(cfg *config.Config, users interfaces.UserService, tenants interfaces.TenantService, settings interfaces.SystemSettingService, invites interfaces.TenantInvitationService, access *service.AdminAccessService) *handler.AuthHandler {
@@ -2331,6 +2337,30 @@ func startAuditLogRetention(
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("AuditLogRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+}
+
+func wireAIEvalAutoCaptureAndRetention(
+	aiEvalSvc interfaces.AIEvaluationService,
+	retention *aiEvalService.AIEvalRetentionRunner,
+	sessionHandler *session.Handler,
+	mcpSrv *mcpserver.Server,
+	cleaner interfaces.ResourceCleaner,
+) {
+	if sessionHandler != nil {
+		sessionHandler.SetEvalCaptureRecorder(aiEvalSvc)
+	}
+	if mcpSrv != nil {
+		mcpSrv.SetEvalCaptureRecorder(aiEvalSvc)
+	}
+	retention.Start(context.Background())
+	cleaner.RegisterWithName("AIEvalRetentionRunner", func() error {
+		retention.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+	cleaner.RegisterWithName("AIEvalAutoCapture", func() error {
+		aiEvalSvc.StopAutoCapture(cleanupStepTimeout)
 		return nil
 	})
 }

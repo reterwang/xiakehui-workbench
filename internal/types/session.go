@@ -80,6 +80,9 @@ const SessionKindAssistant = "assistant"
 // SessionKindAgentDelegated retains a child transcript outside ordinary listings.
 const SessionKindAgentDelegated = "agent_delegated"
 
+// SessionKindEvaluation isolates AI evaluation sessions from ordinary chat listings.
+const SessionKindEvaluation = "evaluation"
+
 // IsValidSessionKind restricts API kinds to ordinary chats (empty) and assistant history.
 func IsValidSessionKind(kind string) bool {
 	return kind == "" || kind == SessionKindAssistant

@@ -10,7 +10,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/imageprep"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
-	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -156,9 +155,7 @@ func NewEmbedder(config Config, pooler EmbedderPooler, ollamaService *ollama.Oll
 	if logger.LLMDebugEnabled() {
 		e = &debugEmbedder{inner: e}
 	}
-	if langfuse.GetManager().Enabled() {
-		e = &langfuseEmbedder{inner: e}
-	}
+	e = &langfuseEmbedder{inner: e}
 	return e, nil
 }
 

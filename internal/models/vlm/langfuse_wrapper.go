@@ -26,7 +26,7 @@ func (l *langfuseVLM) PredictWithOptions(
 	ctx context.Context, imgBytes [][]byte, prompt string, opts *PredictOptions,
 ) (string, error) {
 	mgr := langfuse.GetManager()
-	if !mgr.Enabled() {
+	if !mgr.ShouldObserve(ctx) {
 		return l.inner.PredictWithOptions(ctx, imgBytes, prompt, opts)
 	}
 
@@ -66,13 +66,11 @@ func (l *langfuseVLM) PredictWithOptions(
 	return result, err
 }
 
-// wrapVLMLangfuse applies the Langfuse decorator when the manager is enabled.
+// wrapVLMLangfuse applies the Langfuse decorator so both Langfuse export and
+// per-request AI evaluation TraceRecorders observe VLM calls.
 func wrapVLMLangfuse(v VLM, err error) (VLM, error) {
 	if err != nil || v == nil {
 		return v, err
-	}
-	if !langfuse.GetManager().Enabled() {
-		return v, nil
 	}
 	return &langfuseVLM{inner: v}, nil
 }

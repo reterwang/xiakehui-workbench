@@ -81,6 +81,12 @@ type Handler struct {
 	stopCollaboration func(context.Context, string, string) error
 	delegatedPrompt   func(context.Context, *types.AgentPrompt) bool
 	background        *service.BackgroundWork
+	evalCapture       interfaces.AIEvalAutoCaptureRecorder
+}
+
+// SetEvalCaptureRecorder attaches the optional live Web chat evaluation capture hook.
+func (h *Handler) SetEvalCaptureRecorder(recorder interfaces.AIEvalAutoCaptureRecorder) {
+	h.evalCapture = recorder
 }
 
 // NewHandler creates a new instance of Handler with all necessary dependencies

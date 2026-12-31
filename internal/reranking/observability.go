@@ -3,11 +3,21 @@ package reranking
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 )
+
+// JSONSafeFloat preserves finite floats as JSON numbers while turning
+// non-finite values (-Inf, +Inf, NaN) into strings so json.Marshal never fails.
+func JSONSafeFloat(v float64) interface{} {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return fmt.Sprint(v)
+	}
+	return v
+}
 
 // Observe selection in the shared implementation: agent tools and quick answers
 // must expose the same decisions, including early exits and model-error fallback.
@@ -118,4 +128,53 @@ func summarizeSelection(input []*types.SearchResult, res *Result, opts Options,
 		"max_candidates": opts.MaxCandidates, "top_k": opts.TopK,
 		"top_model_score": fmt.Sprint(res.Diagnostics.TopScore),
 	}
+}
+
+// BuildRerankSpanOutput builds the canonical Langfuse/TraceRecorder output
+// payload for an outer rerank span, shared by both the fast-answer RAG
+// pipeline and the Agent search_knowledge tool.
+func BuildRerankSpanOutput(res *Result, threshold float64, topK int) map[string]interface{} {
+	if res == nil {
+		return map[string]interface{}{"candidate_count": 0, "final_count": 0}
+	}
+	candidates, passages, modelScores := res.Candidates, res.Passages, res.ModelScores
+	modelRows := make([]map[string]interface{}, 0, len(modelScores))
+	for i, rr := range modelScores {
+		row := map[string]interface{}{
+			"rank":        i + 1,
+			"index":       rr.Index,
+			"model_score": rr.RelevanceScore,
+		}
+		if rr.Index >= 0 && rr.Index < len(candidates) {
+			row["chunk_id"] = candidates[rr.Index].ID
+			row["knowledge_id"] = candidates[rr.Index].KnowledgeID
+			row["knowledge_title"] = candidates[rr.Index].KnowledgeTitle
+			row["match_type"] = candidates[rr.Index].MatchType
+			row["retrieval_score"] = candidates[rr.Index].Score
+			if rr.Index < len(passages) {
+				row["preview"] = langfuse.TruncateRunes(passages[rr.Index], 160)
+			}
+		}
+		modelRows = append(modelRows, row)
+	}
+
+	out := map[string]interface{}{
+		"candidate_count":     len(candidates),
+		"model_result_count":  len(modelScores),
+		"composite_count":     len(res.Scored),
+		"final_count":         len(res.Results),
+		"threshold":           JSONSafeFloat(threshold),
+		"effective_threshold": JSONSafeFloat(res.Diagnostics.EffectiveThreshold),
+		"rerank_top_k":        topK,
+		"outcome":             res.Diagnostics.Outcome,
+		"threshold_degraded":  res.Diagnostics.Outcome == types.RerankOutcomeThresholdDegraded,
+		"passages_preview":    langfuse.SummarizePassagePreviews(candidates, passages, 25),
+		"model_scores":        langfuse.SummarizeRankScores(modelRows, 50),
+		"composite_results":   langfuse.SummarizeSearchResults(res.Scored, 25),
+		"final_results":       langfuse.SummarizeSearchResults(res.Results, 25),
+	}
+	if len(modelScores) > 50 {
+		out["model_scores_truncated"] = len(modelScores) - 50
+	}
+	return out
 }
