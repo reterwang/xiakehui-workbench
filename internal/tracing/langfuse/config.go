@@ -34,6 +34,10 @@ type Config struct {
 	// PublicKey / SecretKey are the project credentials used for Basic Auth.
 	PublicKey string
 	SecretKey string
+	// ProjectID is the optional Langfuse project ID used to build v4 UI links
+	// (/project/{projectID}/traces/{traceID} and /project/{projectID}). When
+	// empty, Manager discovers it asynchronously via GET /api/public/projects.
+	ProjectID string
 	// FlushAt flushes the queued events once the buffer reaches this size.
 	FlushAt int
 	// FlushInterval is the maximum time between automatic flushes.
@@ -67,6 +71,7 @@ func LoadConfigFromEnv() Config {
 		Host:           firstNonEmpty(os.Getenv("LANGFUSE_HOST"), "https://cloud.langfuse.com"),
 		PublicKey:      strings.TrimSpace(os.Getenv("LANGFUSE_PUBLIC_KEY")),
 		SecretKey:      strings.TrimSpace(os.Getenv("LANGFUSE_SECRET_KEY")),
+		ProjectID:      strings.TrimSpace(os.Getenv("LANGFUSE_PROJECT_ID")),
 		Release:        strings.TrimSpace(os.Getenv("LANGFUSE_RELEASE")),
 		Environment:    strings.TrimSpace(os.Getenv("LANGFUSE_ENVIRONMENT")),
 		FlushAt:        15,

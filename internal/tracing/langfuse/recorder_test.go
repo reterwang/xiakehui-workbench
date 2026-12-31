@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -303,4 +304,278 @@ func TestAttachRecorderAndSanitizeForTracing(t *testing.T) {
 	imgs := sanitized["images"].([]interface{})
 	img := imgs[0].(map[string]interface{})
 	require.Contains(t, img["data_uri"].(string), "image payload omitted")
+}
+
+func TestProjectIDExplicitConfig(t *testing.T) {
+	var discoveryHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/public/projects" {
+			discoveryHits.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	mgr, err := Init(Config{
+		Enabled:        true,
+		Host:           srv.URL + "/",
+		PublicKey:      "pk-test",
+		SecretKey:      "sk-test",
+		ProjectID:      "  proj-explicit  ",
+		FlushInterval:  time.Hour,
+		RequestTimeout: time.Second,
+	})
+	require.NoError(t, err)
+	defer func() { _ = mgr.Shutdown(context.Background()) }()
+
+	require.Equal(t, srv.URL+"/project/proj-explicit", mgr.Status().UIBaseURL)
+	require.Equal(t, srv.URL+"/project/proj-explicit/traces/trace-123", mgr.TraceURL("  trace-123  "))
+	require.Equal(t, srv.URL+"/project/proj-explicit/traces/trace%2Fwith%20space", mgr.TraceURL("trace/with space"))
+	time.Sleep(30 * time.Millisecond)
+	require.Zero(t, discoveryHits.Load(), "explicit ProjectID must not trigger /api/public/projects")
+}
+
+func TestProjectIDAutoDiscovery(t *testing.T) {
+	var (
+		hits      atomic.Int32
+		gotMethod atomic.Value
+		gotPath   atomic.Value
+		gotAuth   atomic.Value
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/public/projects" {
+			hits.Add(1)
+			gotMethod.Store(r.Method)
+			gotPath.Store(r.URL.Path)
+			gotAuth.Store(r.Header.Get("Authorization"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"cmy9y39fj00e9nu07s72vxhb0","name":"侠客汇工作台","organization":{"id":"org-1","name":"侠客汇AI评测"},"metadata":{}}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	mgr, err := Init(Config{
+		Enabled:        true,
+		Host:           srv.URL + "/",
+		PublicKey:      "pk-test",
+		SecretKey:      "sk-test",
+		FlushInterval:  time.Hour,
+		RequestTimeout: 2 * time.Second,
+	})
+	require.NoError(t, err)
+	defer func() { _ = mgr.Shutdown(context.Background()) }()
+
+	wantTraceURL := srv.URL + "/project/cmy9y39fj00e9nu07s72vxhb0/traces/trace-abc"
+	wantUIBaseURL := srv.URL + "/project/cmy9y39fj00e9nu07s72vxhb0"
+	require.Eventually(t, func() bool {
+		return mgr.TraceURL("trace-abc") == wantTraceURL
+	}, 2*time.Second, 10*time.Millisecond)
+
+	require.Equal(t, http.MethodGet, gotMethod.Load())
+	require.Equal(t, "/api/public/projects", gotPath.Load())
+	require.Equal(t, "Basic "+base64.StdEncoding.EncodeToString([]byte("pk-test:sk-test")), gotAuth.Load())
+	require.Equal(t, wantUIBaseURL, mgr.Status().UIBaseURL)
+
+	// Repeated reads should reuse the cached project ID without extra HTTP calls.
+	for i := 0; i < 5; i++ {
+		require.Equal(t, wantUIBaseURL, mgr.Status().UIBaseURL)
+		require.Equal(t, wantTraceURL, mgr.TraceURL("trace-abc"))
+	}
+	require.Equal(t, int32(1), hits.Load())
+}
+
+func TestProjectIDFallbackAndLazyRetry(t *testing.T) {
+	t.Run("non-200 falls back and retries after cooldown", func(t *testing.T) {
+		var (
+			hits    atomic.Int32
+			recover atomic.Bool
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/public/projects" {
+				hits.Add(1)
+				if !recover.Load() {
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte("upstream error"))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":[{"id":"proj-recovered"}]}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		mgr, err := Init(Config{
+			Enabled:        true,
+			Host:           srv.URL,
+			PublicKey:      "pk-test",
+			SecretKey:      "sk-test",
+			FlushInterval:  time.Hour,
+			RequestTimeout: 2 * time.Second,
+		})
+		require.NoError(t, err)
+		defer func() { _ = mgr.Shutdown(context.Background()) }()
+
+		require.Eventually(t, func() bool {
+			mgr.projectMu.RLock()
+			done := !mgr.projectFetchInFlight && !mgr.projectLastAttempt.IsZero()
+			mgr.projectMu.RUnlock()
+			return hits.Load() == 1 && done
+		}, 2*time.Second, 10*time.Millisecond)
+
+		require.Equal(t, srv.URL, mgr.Status().UIBaseURL)
+		require.Equal(t, srv.URL+"/trace/t1", mgr.TraceURL("t1"))
+		// Within cooldown window, repeated calls must not re-hit the endpoint.
+		for i := 0; i < 3; i++ {
+			require.Equal(t, srv.URL, mgr.Status().UIBaseURL)
+			require.Equal(t, srv.URL+"/trace/t1", mgr.TraceURL("t1"))
+		}
+		require.Equal(t, int32(1), hits.Load())
+
+		recover.Store(true)
+		mgr.projectMu.Lock()
+		mgr.projectRetryCooldown = 15 * time.Millisecond
+		mgr.projectMu.Unlock()
+		time.Sleep(25 * time.Millisecond)
+
+		// First call after cooldown triggers async retry while falling back immediately.
+		require.Equal(t, srv.URL+"/trace/t1", mgr.TraceURL("t1"))
+		require.Eventually(t, func() bool {
+			return mgr.TraceURL("t1") == srv.URL+"/project/proj-recovered/traces/t1"
+		}, 2*time.Second, 10*time.Millisecond)
+		require.Equal(t, srv.URL+"/project/proj-recovered", mgr.Status().UIBaseURL)
+		require.Equal(t, int32(2), hits.Load())
+	})
+
+	t.Run("empty projects list falls back cleanly", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/public/projects" {
+				hits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":[]}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		mgr, err := Init(Config{
+			Enabled:        true,
+			Host:           srv.URL,
+			PublicKey:      "pk-test",
+			SecretKey:      "sk-test",
+			FlushInterval:  time.Hour,
+			RequestTimeout: 2 * time.Second,
+		})
+		require.NoError(t, err)
+		defer func() { _ = mgr.Shutdown(context.Background()) }()
+
+		require.Eventually(t, func() bool {
+			mgr.projectMu.RLock()
+			done := !mgr.projectFetchInFlight && !mgr.projectLastAttempt.IsZero()
+			mgr.projectMu.RUnlock()
+			return hits.Load() == 1 && done
+		}, 2*time.Second, 10*time.Millisecond)
+
+		require.Equal(t, srv.URL, mgr.Status().UIBaseURL)
+		require.Equal(t, srv.URL+"/trace/t2", mgr.TraceURL("t2"))
+	})
+
+	t.Run("slow server does not block Init or URL helpers", func(t *testing.T) {
+		reqStarted := make(chan struct{})
+		release := make(chan struct{})
+		var closeOnce sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/public/projects" {
+				closeOnce.Do(func() { close(reqStarted) })
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		defer close(release)
+
+		start := time.Now()
+		mgr, err := Init(Config{
+			Enabled:        true,
+			Host:           srv.URL,
+			PublicKey:      "pk-test",
+			SecretKey:      "sk-test",
+			FlushInterval:  time.Hour,
+			RequestTimeout: 2 * time.Second,
+		})
+		require.NoError(t, err)
+		require.Equal(t, srv.URL, mgr.Status().UIBaseURL)
+		require.Equal(t, srv.URL+"/trace/t3", mgr.TraceURL("t3"))
+		require.Less(t, time.Since(start), 200*time.Millisecond)
+
+		select {
+		case <-reqStarted:
+		case <-time.After(time.Second):
+			t.Fatal("expected async project discovery request to start")
+		}
+
+		shutdownStart := time.Now()
+		require.NoError(t, mgr.Shutdown(context.Background()))
+		require.Less(t, time.Since(shutdownStart), 500*time.Millisecond)
+	})
+
+	t.Run("unreachable host falls back without error", func(t *testing.T) {
+		closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		deadURL := closedSrv.URL
+		closedSrv.Close()
+
+		start := time.Now()
+		mgr, err := Init(Config{
+			Enabled:        true,
+			Host:           deadURL,
+			PublicKey:      "pk-test",
+			SecretKey:      "sk-test",
+			FlushInterval:  time.Hour,
+			RequestTimeout: 500 * time.Millisecond,
+		})
+		require.NoError(t, err)
+		defer func() { _ = mgr.Shutdown(context.Background()) }()
+
+		require.Equal(t, deadURL, mgr.Status().UIBaseURL)
+		require.Equal(t, deadURL+"/trace/t-dead", mgr.TraceURL("t-dead"))
+		require.Less(t, time.Since(start), 200*time.Millisecond)
+	})
+}
+
+func TestProjectIDSkippedInTestExporterMode(t *testing.T) {
+	var discoveryHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/public/projects" {
+			discoveryHits.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	mgr, err := Init(Config{
+		Enabled:        true,
+		Host:           srv.URL,
+		PublicKey:      "pk-test",
+		SecretKey:      "sk-test",
+		RequestTimeout: time.Second,
+		testExporter:   tracetest.NewInMemoryExporter(),
+	})
+	require.NoError(t, err)
+	defer func() { _ = mgr.Shutdown(context.Background()) }()
+
+	require.Equal(t, srv.URL, mgr.Status().UIBaseURL)
+	require.Equal(t, srv.URL+"/trace/t4", mgr.TraceURL("t4"))
+	time.Sleep(30 * time.Millisecond)
+	require.Zero(t, discoveryHits.Load(), "testExporter mode must not call /api/public/projects")
 }
