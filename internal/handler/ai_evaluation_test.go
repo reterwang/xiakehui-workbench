@@ -20,6 +20,8 @@ type fakeAIEvalServiceForHandler struct {
 	calledResultID   string
 	calledModelID    string
 	lastReplayQuery  interfaces.AIEvalReplaySessionQuery
+	lastRunsQuery    interfaces.AIEvalRunListQuery
+	lastDetailQuery  interfaces.AIEvalResultListQuery
 	lastMsgSessionID string
 	lastMsgLimit     int
 	replayErr        error
@@ -148,6 +150,30 @@ func TestReplayListHandlersPassParamsAndPreserveForbidden(t *testing.T) {
 		require.Equal(t, 25, svc.lastMsgLimit)
 	})
 
+	t.Run("ListRuns and GetRunDetail pass keyword and pagination params", func(t *testing.T) {
+		svc := &fakeAIEvalServiceForHandler{}
+		h := NewAIEvaluationHandler(svc)
+		r := gin.New()
+		r.GET("/runs", h.ListRuns)
+		r.GET("/runs/:id", h.GetRunDetail)
+
+		w1 := httptest.NewRecorder()
+		r.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/runs?run_type=web_chat&keyword=报销&limit=10&offset=20", nil))
+		require.Equal(t, http.StatusOK, w1.Code)
+		require.Equal(t, "web_chat", svc.lastRunsQuery.RunType)
+		require.Equal(t, "报销", svc.lastRunsQuery.Keyword)
+		require.Equal(t, 10, svc.lastRunsQuery.Limit)
+		require.Equal(t, 20, svc.lastRunsQuery.Offset)
+
+		w2 := httptest.NewRecorder()
+		r.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/runs/run-1?keyword=年假&limit=10&offset=10", nil))
+		require.Equal(t, http.StatusOK, w2.Code)
+		require.Equal(t, "年假", svc.lastDetailQuery.Keyword)
+		require.Equal(t, 10, svc.lastDetailQuery.Limit)
+		require.Equal(t, 10, svc.lastDetailQuery.Offset)
+		require.Contains(t, w2.Body.String(), `"results_total":25`)
+	})
+
 	t.Run("ListRuns and GetRunDetail preserve forbidden 403", func(t *testing.T) {
 		svc := &fakeAIEvalServiceForHandler{replayErr: errors.NewForbiddenError("forbidden")}
 		h := NewAIEvaluationHandler(svc)
@@ -167,19 +193,21 @@ func TestReplayListHandlersPassParamsAndPreserveForbidden(t *testing.T) {
 }
 
 func (f *fakeAIEvalServiceForHandler) ListRuns(
-	_ context.Context, _ interfaces.AIEvalRunListQuery,
+	_ context.Context, q interfaces.AIEvalRunListQuery,
 ) ([]*types.AIEvalRun, int64, error) {
+	f.lastRunsQuery = q
 	if f.replayErr != nil {
 		return nil, 0, f.replayErr
 	}
-	return nil, 0, nil
+	return []*types.AIEvalRun{}, 0, nil
 }
 
 func (f *fakeAIEvalServiceForHandler) GetRunDetail(
-	_ context.Context, _ string, _ interfaces.AIEvalResultListQuery,
-) (*types.AIEvalRun, []*types.AIEvalResult, error) {
+	_ context.Context, _ string, q interfaces.AIEvalResultListQuery,
+) (*types.AIEvalRun, []*types.AIEvalResult, int64, error) {
+	f.lastDetailQuery = q
 	if f.replayErr != nil {
-		return nil, nil, f.replayErr
+		return nil, nil, 0, f.replayErr
 	}
-	return nil, nil, nil
+	return &types.AIEvalRun{ID: "run-1"}, []*types.AIEvalResult{}, 25, nil
 }

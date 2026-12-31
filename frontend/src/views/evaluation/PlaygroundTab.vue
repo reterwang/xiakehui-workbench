@@ -257,97 +257,95 @@
     </aside>
 
     <section class="eval-pg__stage">
-      <div class="eval-stage-card" :class="{ 'is-empty': !running && !currentResult }">
-        <header class="eval-stage-card__header">
-          <div class="eval-stage-card__title-group">
-            <div class="eval-stage-card__kicker">
-              <span
-                class="eval-stage-card__dot"
-                :class="{
-                  'is-running': running,
-                  'is-done': !running && currentResult && currentResult.status !== 'failed',
-                  'is-failed': !running && currentResult?.status === 'failed',
-                }"
-              />
-              <span class="eval-stage-card__status-text">
-                {{
-                  running
-                    ? t('aiEvaluation.playground.liveExecuting')
-                    : currentResult
-                      ? t('aiEvaluation.playground.diagnosisResult')
-                      : t('aiEvaluation.playground.traceDiagnosis')
-                }}
-              </span>
-              <template v-if="activeStageSubtitle">
-                <span class="eval-stage-card__sep">/</span>
-                <span class="eval-stage-card__query" :title="activeStageSubtitle">{{ activeStageSubtitle }}</span>
-              </template>
-            </div>
-          </div>
-          <div class="eval-stage-card__meta">
-            <span v-if="running" class="eval-stage-card__pill">{{ liveSpans.length }} spans</span>
-            <span v-else-if="currentResult" class="eval-stage-card__pill" :class="{ 'is-warn': currentResult.trace_completeness !== 'full' }">
+      <header class="eval-pg__stage-head">
+        <div class="eval-stage-card__title-group">
+          <div class="eval-stage-card__kicker">
+            <span
+              class="eval-stage-card__dot"
+              :class="{
+                'is-running': running,
+                'is-done': !running && currentResult && currentResult.status !== 'failed',
+                'is-failed': !running && currentResult?.status === 'failed',
+              }"
+            />
+            <span class="eval-stage-card__status-text">
               {{
-                currentResult.trace_completeness === 'full'
-                  ? t('aiEvaluation.playground.fullTrace')
-                  : t('aiEvaluation.playground.historySummary')
+                running
+                  ? t('aiEvaluation.playground.liveExecuting')
+                  : currentResult
+                    ? t('aiEvaluation.playground.diagnosisResult')
+                    : t('aiEvaluation.playground.traceDiagnosis')
               }}
             </span>
+            <template v-if="activeStageSubtitle">
+              <span class="eval-stage-card__sep">/</span>
+              <span class="eval-stage-card__query" :title="activeStageSubtitle">{{ activeStageSubtitle }}</span>
+            </template>
           </div>
-        </header>
+        </div>
+        <div class="eval-stage-card__meta">
+          <span v-if="running" class="eval-stage-card__pill">{{ liveSpans.length }} spans</span>
+          <span v-else-if="currentResult" class="eval-stage-card__pill" :class="{ 'is-warn': currentResult.trace_completeness !== 'full' }">
+            {{
+              currentResult.trace_completeness === 'full'
+                ? t('aiEvaluation.playground.fullTrace')
+                : t('aiEvaluation.playground.historySummary')
+            }}
+          </span>
+        </div>
+      </header>
 
-        <div class="eval-stage-card__body" :class="{ 'is-empty': !running && !currentResult }">
-          <div v-if="running" class="eval-live">
-            <div class="eval-live__head">
-              <t-loading size="small" />
-              <span class="eval-live__title">{{ t('aiEvaluation.playground.capturingSpans') }}</span>
-              <span class="eval-live__count">{{ liveSpans.length }} spans</span>
-            </div>
-            <div v-if="liveSpans.length" class="eval-live__terminal">
-              <div v-for="(sp, idx) in liveSpans.slice(-10)" :key="`${sp.span_id}-${idx}`" class="eval-live__row">
-                <span class="eval-live__idx">{{ String(idx + 1).padStart(2, '0') }}</span>
-                <span class="eval-live__dot" :class="{ 'is-llm': sp.obs_type === 'generation' }" />
-                <span class="eval-live__name">{{ sp.name }}</span>
-                <span class="eval-live__dur">{{ formatDuration(sp.duration_ms) }}</span>
-              </div>
-            </div>
-            <div v-if="liveAnswer" class="eval-live__answer-card">
-              <div class="eval-live__answer-head">OUTPUT STREAM</div>
-              <pre class="eval-live__answer">{{ liveAnswer }}</pre>
+      <div class="eval-pg__stage-body" :class="{ 'is-empty': !running && !currentResult }">
+        <div v-if="running" class="eval-live">
+          <div class="eval-live__head">
+            <t-loading size="small" />
+            <span class="eval-live__title">{{ t('aiEvaluation.playground.capturingSpans') }}</span>
+            <span class="eval-live__count">{{ liveSpans.length }} spans</span>
+          </div>
+          <div v-if="liveSpans.length" class="eval-live__terminal">
+            <div v-for="(sp, idx) in liveSpans.slice(-10)" :key="`${sp.span_id}-${idx}`" class="eval-live__row">
+              <span class="eval-live__idx">{{ String(idx + 1).padStart(2, '0') }}</span>
+              <span class="eval-live__dot" :class="{ 'is-llm': sp.obs_type === 'generation' }" />
+              <span class="eval-live__name">{{ sp.name }}</span>
+              <span class="eval-live__dur">{{ formatDuration(sp.duration_ms) }}</span>
             </div>
           </div>
+          <div v-if="liveAnswer" class="eval-live__answer-card">
+            <div class="eval-live__answer-head">OUTPUT STREAM</div>
+            <pre class="eval-live__answer">{{ liveAnswer }}</pre>
+          </div>
+        </div>
 
-          <EvalTraceInspector
-            v-if="currentResult"
-            :result="currentResult"
-            :preset-tags="presetTags"
-            :chat-models="chatModels"
-            :default-chat-model-id="defaultChatModelId"
-            :can-edit="canEdit"
-            :show-save-case="datasets.length > 0"
-            @updated="(r) => { currentResult = r }"
-            @rerun="handleRerunFromResult"
-            @save-case="openSaveCaseModal"
-          />
+        <EvalTraceInspector
+          v-if="currentResult"
+          :result="currentResult"
+          :preset-tags="presetTags"
+          :chat-models="chatModels"
+          :default-chat-model-id="defaultChatModelId"
+          :can-edit="canEdit"
+          :show-save-case="datasets.length > 0"
+          @updated="(r) => { currentResult = r }"
+          @rerun="handleRerunFromResult"
+          @save-case="openSaveCaseModal"
+        />
 
-          <div v-else-if="!running" class="eval-stage-empty">
-            <div class="eval-stage-empty__icon" aria-hidden="true">
-              <t-icon name="chart-analytics" size="22px" />
+        <div v-else-if="!running" class="eval-stage-empty">
+          <div class="eval-stage-empty__icon" aria-hidden="true">
+            <t-icon name="chart-analytics" size="22px" />
+          </div>
+          <div class="eval-stage-empty__title">{{ t('aiEvaluation.playground.readyTitle') }}</div>
+          <div class="eval-stage-empty__grid">
+            <div class="eval-stage-empty__step">
+              <span class="eval-stage-empty__num">01</span>
+              <span class="eval-stage-empty__text">{{ t('aiEvaluation.playground.readyStep1') }}</span>
             </div>
-            <div class="eval-stage-empty__title">{{ t('aiEvaluation.playground.readyTitle') }}</div>
-            <div class="eval-stage-empty__grid">
-              <div class="eval-stage-empty__step">
-                <span class="eval-stage-empty__num">01</span>
-                <span class="eval-stage-empty__text">{{ t('aiEvaluation.playground.readyStep1') }}</span>
-              </div>
-              <div class="eval-stage-empty__step">
-                <span class="eval-stage-empty__num">02</span>
-                <span class="eval-stage-empty__text">{{ t('aiEvaluation.playground.readyStep2') }}</span>
-              </div>
-              <div class="eval-stage-empty__step">
-                <span class="eval-stage-empty__num">03</span>
-                <span class="eval-stage-empty__text">{{ t('aiEvaluation.playground.readyStep3') }}</span>
-              </div>
+            <div class="eval-stage-empty__step">
+              <span class="eval-stage-empty__num">02</span>
+              <span class="eval-stage-empty__text">{{ t('aiEvaluation.playground.readyStep2') }}</span>
+            </div>
+            <div class="eval-stage-empty__step">
+              <span class="eval-stage-empty__num">03</span>
+              <span class="eval-stage-empty__text">{{ t('aiEvaluation.playground.readyStep3') }}</span>
             </div>
           </div>
         </div>
@@ -746,7 +744,7 @@ async function confirmSaveCase() {
   min-height: 0;
   display: flex;
   overflow: hidden;
-  background: var(--eval-canvas);
+  background: var(--eval-surface);
 
   @media (max-width: 960px) {
     flex-direction: column;
@@ -945,41 +943,32 @@ async function confirmSaveCase() {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--app-space-5) var(--app-space-6);
-  display: flex;
-  flex-direction: column;
-
-  @media (max-width: 960px) {
-    padding: var(--app-space-4);
-    overflow-y: visible;
-  }
-}
-
-.eval-stage-card {
-  border-radius: var(--app-radius-lg);
-  background: var(--eval-surface);
-  box-shadow: var(--eval-shadow-card);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  background: var(--eval-surface);
 
-  &.is-empty {
-    flex: 1;
-    min-height: 400px;
+  @media (max-width: 960px) {
+    overflow: visible;
   }
 }
 
-.eval-stage-card__header {
+.eval-pg__stage-head {
+  flex-shrink: 0;
+  min-height: 65px;
+  box-sizing: border-box;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--app-space-3);
-  height: 46px;
-  padding: 0 var(--app-space-5);
-  background: var(--eval-canvas);
+  padding: var(--app-space-4) var(--app-space-6) var(--app-space-3);
+  background: var(--eval-surface);
   border-bottom: 1px solid var(--eval-hairline);
-  flex-shrink: 0;
+
+  @media (max-width: 960px) {
+    min-height: 48px;
+    padding: var(--app-space-3) var(--app-space-4);
+  }
 }
 
 .eval-stage-card__title-group {
@@ -1058,15 +1047,22 @@ async function confirmSaveCase() {
   }
 }
 
-.eval-stage-card__body {
-  padding: var(--app-space-5);
+.eval-pg__stage-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--app-space-5) var(--app-space-6);
   display: flex;
   flex-direction: column;
   gap: var(--app-space-4);
 
   &.is-empty {
-    flex: 1;
     justify-content: center;
+  }
+
+  @media (max-width: 960px) {
+    overflow-y: visible;
+    padding: var(--app-space-4);
   }
 }
 

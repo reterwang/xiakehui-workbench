@@ -555,7 +555,7 @@ export async function replayEvalMessage(payload: EvalReplayPayload): Promise<{ r
 }
 
 export async function listEvalRuns(
-  params?: { run_type?: string; dataset_id?: string; status?: string; limit?: number; offset?: number },
+  params?: { run_type?: string; dataset_id?: string; status?: string; keyword?: string; limit?: number; offset?: number },
   signal?: AbortSignal,
 ): Promise<{ items: AIEvalRun[]; total: number }> {
   const res = await get<ApiEnvelope<{ items: AIEvalRun[]; total: number }>>(`${API_PREFIX}/runs`, { params, signal })
@@ -569,10 +569,13 @@ export async function createEvalBatchRun(payload: EvalBatchRunPayload): Promise<
 
 export async function getEvalRunDetail(
   runId: string,
-  params?: { status?: string; human_verdict?: string; tag?: string; keyword?: string },
+  params?: { status?: string; human_verdict?: string; tag?: string; keyword?: string; limit?: number; offset?: number },
   signal?: AbortSignal,
-): Promise<{ run: AIEvalRun; results: AIEvalResult[] }> {
-  const res = await get<ApiEnvelope<{ run: AIEvalRun; results: AIEvalResult[] }>>(`${API_PREFIX}/runs/${runId}`, { params, signal })
+): Promise<{ run: AIEvalRun; results: AIEvalResult[]; results_total?: number }> {
+  const res = await get<ApiEnvelope<{ run: AIEvalRun; results: AIEvalResult[]; results_total?: number }>>(
+    `${API_PREFIX}/runs/${runId}`,
+    { params, signal },
+  )
   return res.data
 }
 

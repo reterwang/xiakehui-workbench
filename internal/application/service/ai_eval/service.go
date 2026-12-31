@@ -749,23 +749,43 @@ func (s *aiEvaluationService) GetRunDetail(
 	ctx context.Context,
 	runID string,
 	q interfaces.AIEvalResultListQuery,
-) (*types.AIEvalRun, []*types.AIEvalResult, error) {
+) (*types.AIEvalRun, []*types.AIEvalResult, int64, error) {
 	tenantID := types.MustTenantIDFromContext(ctx)
 	run, err := s.repo.GetRun(ctx, tenantID, runID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	if !canAccessRun(ctx, run) {
-		return nil, nil, apperrors.NewForbiddenError("无权查看该测评报告")
+		return nil, nil, 0, apperrors.NewForbiddenError("无权查看该测评报告")
 	}
 	results, err := s.repo.ListResultsByRun(ctx, tenantID, runID, q)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
+	}
+	total := int64(len(results))
+	if q.Limit > 0 {
+		limit := q.Limit
+		if limit > 200 {
+			limit = 200
+		}
+		offset := q.Offset
+		if offset < 0 {
+			offset = 0
+		}
+		if offset >= len(results) {
+			results = []*types.AIEvalResult{}
+		} else {
+			end := offset + limit
+			if end > len(results) {
+				end = len(results)
+			}
+			results = results[offset:end]
+		}
 	}
 	for _, r := range results {
 		s.enrichResultLinks(r)
 	}
-	return run, results, nil
+	return run, results, total, nil
 }
 
 func (s *aiEvaluationService) cancelAndWaitHandles(tenantID uint64, runIDs []string) {

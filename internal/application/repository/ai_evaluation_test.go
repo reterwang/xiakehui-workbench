@@ -420,3 +420,73 @@ func TestAIEvaluationRepositoryAutoCaptureIndexesPermissionsAndPurge(t *testing.
 	require.Equal(t, int64(2), totalRem)
 	require.ElementsMatch(t, []string{"w1", "b1"}, []string{remaining[0].ID, remaining[1].ID})
 }
+
+func TestAIEvaluationRepositoryListRunsKeywordSearchScopedByType(t *testing.T) {
+	ctx := context.Background()
+	db := openEvalTestSQLite(t)
+	repo := NewAIEvaluationRepository(db)
+
+	now := time.Now()
+	runs := []*types.AIEvalRun{
+		{
+			ID: "web-1", TenantID: 1, RunType: types.EvalRunTypeWebChat,
+			Name: "Web 会话：差旅报销咨询", SourceSessionID: "s-web-1", CreatedBy: "u1",
+			Status: types.EvalRunStatusCompleted, CreatedAt: now, UpdatedAt: now.Add(3 * time.Minute),
+		},
+		{
+			ID: "web-2", TenantID: 1, RunType: types.EvalRunTypeWebChat,
+			Name: "Web 会话：年假制度", SourceSessionID: "s-web-2", CreatedBy: "u1",
+			Status: types.EvalRunStatusCompleted, CreatedAt: now, UpdatedAt: now.Add(2 * time.Minute),
+		},
+		{
+			ID: "batch-1", TenantID: 1, RunType: types.EvalRunTypeBatch,
+			Name: "差旅报销回归集", CreatedBy: "u1",
+			Status: types.EvalRunStatusCompleted, CreatedAt: now, UpdatedAt: now.Add(time.Minute),
+		},
+	}
+	for _, r := range runs {
+		require.NoError(t, repo.CreateRun(ctx, r))
+	}
+	require.NoError(t, repo.CreateResult(ctx, &types.AIEvalResult{
+		ID: "res-web-1", TenantID: 1, RunID: "web-1", SeqNo: 1,
+		Query: "差旅报销标准是多少", Status: types.EvalRunStatusCompleted, CreatedAt: now, UpdatedAt: now,
+	}))
+	require.NoError(t, repo.CreateResult(ctx, &types.AIEvalResult{
+		ID: "res-web-2", TenantID: 1, RunID: "web-2", SeqNo: 1,
+		Query: "司龄满五年有几天年假，顺便问下发票抬头", Status: types.EvalRunStatusCompleted, CreatedAt: now, UpdatedAt: now,
+	}))
+
+	// Searching inside web_chat by run name matches only web-1, not batch-1.
+	got, total, err := repo.ListRuns(ctx, 1, interfaces.AIEvalRunListQuery{
+		RunType:               types.EvalRunTypeWebChat,
+		Keyword:               "差旅报销",
+		IncludeAllAutoCapture: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+	require.Len(t, got, 1)
+	require.Equal(t, "web-1", got[0].ID)
+
+	// Searching inside web_chat also matches child result query text even if not in run name.
+	gotByQuery, totalByQuery, err := repo.ListRuns(ctx, 1, interfaces.AIEvalRunListQuery{
+		RunType:               types.EvalRunTypeWebChat,
+		Keyword:               "发票抬头",
+		IncludeAllAutoCapture: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), totalByQuery)
+	require.Len(t, gotByQuery, 1)
+	require.Equal(t, "web-2", gotByQuery[0].ID)
+
+	// Searching across all types matches both web-1 and batch-1 with pagination.
+	page1, totalAll, err := repo.ListRuns(ctx, 1, interfaces.AIEvalRunListQuery{
+		Keyword:               "差旅报销",
+		Limit:                 1,
+		Offset:                0,
+		IncludeAllAutoCapture: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), totalAll)
+	require.Len(t, page1, 1)
+	require.Equal(t, "web-1", page1[0].ID)
+}
