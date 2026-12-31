@@ -2,8 +2,10 @@ package langfuse
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"go.opentelemetry.io/otel/attribute"
@@ -19,6 +21,11 @@ import (
 // payloads). It is a package-level value rather than the global OTel
 // propagator so tests remain isolated and Init never mutates global state.
 var propagator = propagation.TraceContext{}
+
+const (
+	defaultProjectDiscoveryTimeout  = 4 * time.Second
+	defaultProjectDiscoveryCooldown = 30 * time.Second
+)
 
 // Manager is the public façade of the langfuse package. A singleton is
 // installed via Init(); callers should treat a nil *Manager as "disabled"
@@ -36,6 +43,16 @@ type Manager struct {
 	tp     *sdktrace.TracerProvider
 	tracer trace.Tracer
 
+	projectMu               sync.RWMutex
+	projectID               string
+	projectFetchInFlight    bool
+	projectLastAttempt      time.Time
+	projectDiscoveryTimeout time.Duration
+	projectRetryCooldown    time.Duration
+
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+
 	closed atomic.Bool
 }
 
@@ -51,8 +68,15 @@ func Init(cfg Config) (*Manager, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	m := &Manager{cfg: cfg}
+	cfg.ProjectID = strings.TrimSpace(cfg.ProjectID)
+	m := &Manager{
+		cfg:                     cfg,
+		projectID:               cfg.ProjectID,
+		projectDiscoveryTimeout: defaultProjectDiscoveryTimeout,
+		projectRetryCooldown:    defaultProjectDiscoveryCooldown,
+	}
 	if cfg.Enabled {
+		m.bgCtx, m.bgCancel = context.WithCancel(context.Background())
 		resAttrs := []attribute.KeyValue{
 			attribute.String("service.name", "weknora"),
 			attribute.String(attrLangfusePubKey, cfg.PublicKey),
@@ -106,6 +130,9 @@ func Init(cfg Config) (*Manager, error) {
 			"[Langfuse] enabled host=%s flush_at=%d flush_interval=%s sample_rate=%.2f (OTLP/OTel SDK)",
 			cfg.Host, cfg.FlushAt, cfg.FlushInterval, cfg.SampleRate,
 		)
+		if m.projectID == "" && cfg.testExporter == nil {
+			m.triggerProjectDiscoveryAsync()
+		}
 	}
 	return m, nil
 }
@@ -141,6 +168,9 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 	if !m.closed.CompareAndSwap(false, true) {
 		return nil
+	}
+	if m.bgCancel != nil {
+		m.bgCancel()
 	}
 	return m.tp.Shutdown(ctx)
 }

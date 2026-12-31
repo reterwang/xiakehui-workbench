@@ -2,6 +2,13 @@
 
 本文件保存中文批次记录，最新记录置顶，当前规则见根目录 AGENTS.md。历史记录反映当时的决策与执行，不作为当前指令；0001 中的旧审批、索引及回滚说明已由当前规范替代，其历史校验结论不代表本轮重新验证。
 
+## 0274 第274批－修复 Langfuse v4 Trace 跳转链接并支持自动发现项目 ID（修复，2026-12-31）
+
+- **Plan** 解决生产环境（`192.168.95.82`）对接自建 Langfuse v4.15.0（`events_only` 模式，`http://192.168.24.90:3000`）时，AI 测评页「在 Langfuse 中查看」使用旧短链 `{Host}/trace/{traceID}` 报错 `Trace not found` 的问题。在不改动数据库表结构与前端代码的前提下，支持显式配置或自动发现 Langfuse 项目 ID，并将 Trace 详情链接与顶部 UI 入口链接统一升级为 Langfuse v4 的 `/project/{projectID}/...` 格式，同时保证 Langfuse 不可达时不阻塞启动与接口请求并平滑回退。
+- **Do** 在 `internal/tracing/langfuse/config.go` 新增可选字段 `Config.ProjectID` 并从环境变量 `LANGFUSE_PROJECT_ID` 读取（去除首尾空白）。在 `internal/tracing/langfuse/manager.go` 增加受 `projectMu` 保护的项目 ID 缓存、并发去重与重试冷却字段（默认 4s 超时、30s 冷却），以及随 `Shutdown()` 取消的后台 `bgCtx`/`bgCancel`；当启用且未显式配置 `ProjectID` 且非 `testExporter` 测试模式时，`Init()` 异步触发项目发现。在 `internal/tracing/langfuse/scores.go` 实现通过 Basic Auth 调用 `GET {Host}/api/public/projects` 解析 `data[0].id` 的异步发现与冷却期懒重试逻辑，更新 `TraceURL()` 在有 `projectID` 时返回 `{Host}/project/{projectID}/traces/{traceID}`（对路径段做去空白与 `url.PathEscape` 转义）、未获取时回退 `{Host}/trace/{traceID}`，并更新 `Status().UIBaseURL` 在有 `projectID` 时返回 `{Host}/project/{projectID}`、否则回退 `{Host}`。在 `internal/tracing/langfuse/config_test.go` 与 `internal/tracing/langfuse/recorder_test.go` 补充环境变量解析、显式配置、Mock 自动发现与缓存复用、非 200/空列表/慢响应/不可达回退及冷却期懒重试、`testExporter` 跳过网络发现等单元测试。
+- **Check** `go test -race -count=1 ./internal/tracing/langfuse/...`、`go test -count=1 ./internal/tracing/langfuse/... ./internal/application/service/ai_eval/... ./internal/models/vlm/...`、`go vet ./internal/tracing/langfuse/... ./internal/application/service/ai_eval/...`、`make build && make clean` 与 `git diff --check` 均通过（本机未安装 `golangci-lint`，未执行 `make lint`；尚未在正式服联调验证线上跳转效果）。
+- **Act** 在 `agy/fix/langfuse-v4-trace-url` 分支（基于最新 `origin/main` `b5ea44e`）仅显式暂存本次任务相关的 6 个文件完成本地提交并推送至 `origin/agy/fix/langfuse-v4-trace-url`，保留工作区其他未提交修改不受影响；待 PR 合入 `main` 后按正式服核验流程构建上线并验证线上跳转链接。
+
 ## 0273 第273批－新增 AI 测评中台全链路观测、自动采集与可视化工作台（功能，2026-12-30）
 
 - **Plan** 建设面向智能体与知识库问答的 AI 测评中台，支持单题实测与历史会话回放、测评集管理与批量评测、全链路 Trace/Span 采集与 RAG 检索对比分析、LLM-as-a-Judge 自动打分与人工标注归因，并将普通 Web 会话及 MCP 工具调用自动纳入测评报告以便持续诊断线上质量；同时补齐消息快捷诊断/入库入口、深色主题优化及项目协作文档同步。因 `origin/main`（PR #37）已占用第 0272 批，本分支暂不合并 `main` 并直接顺延为第 0273 批。

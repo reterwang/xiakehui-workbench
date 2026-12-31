@@ -82,3 +82,17 @@ func TestConfigValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigFromEnv_ProjectID(t *testing.T) {
+	t.Setenv("LANGFUSE_PROJECT_ID", "  cmy9y39fj00e9nu07s72vxhb0  ")
+	cfg := LoadConfigFromEnv()
+	if cfg.ProjectID != "cmy9y39fj00e9nu07s72vxhb0" {
+		t.Fatalf("expected trimmed project ID, got %q", cfg.ProjectID)
+	}
+
+	t.Setenv("LANGFUSE_PROJECT_ID", "   ")
+	cfg = LoadConfigFromEnv()
+	if cfg.ProjectID != "" {
+		t.Fatalf("expected empty project ID for whitespace env, got %q", cfg.ProjectID)
+	}
+}
