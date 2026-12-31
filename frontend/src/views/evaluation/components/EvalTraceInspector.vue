@@ -1,5 +1,5 @@
 <template>
-  <div class="eval-inspector">
+  <div class="eval-inspector" :class="{ 'is-steps-view': viewTab === 'steps' }">
     <div class="eval-metrics-card">
       <div class="eval-metric-grid">
         <div class="eval-metric">
@@ -275,7 +275,18 @@ function onSelectStep(step: EvalStep) {
 .eval-inspector {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: var(--app-space-4);
+
+  &.is-steps-view {
+    flex: 1;
+    min-height: 0;
+
+    @media (max-width: 1080px) {
+      flex: 0 0 auto;
+      min-height: auto;
+    }
+  }
 }
 
 .eval-metrics-card {
@@ -283,6 +294,7 @@ function onSelectStep(step: EvalStep) {
   justify-content: space-between;
   align-items: stretch;
   flex-wrap: wrap;
+  flex-shrink: 0;
   border: 1px solid var(--eval-hairline);
   border-radius: var(--app-radius-md);
   background: var(--eval-surface);
@@ -405,6 +417,7 @@ function onSelectStep(step: EvalStep) {
 }
 
 .eval-error-line {
+  flex-shrink: 0;
   padding: var(--app-space-2) var(--app-space-3);
   border: 1px solid var(--td-error-color-2);
   border-left: 2px solid var(--td-error-color);
@@ -417,6 +430,7 @@ function onSelectStep(step: EvalStep) {
 .eval-inspector__bar {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .eval-view-seg {
@@ -472,29 +486,53 @@ function onSelectStep(step: EvalStep) {
 }
 
 .eval-split {
+  flex: 1;
+  min-height: 240px;
   display: grid;
-  grid-template-columns: 312px 1fr;
+  grid-template-columns: 312px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--app-space-5);
   align-items: start;
 
   @media (max-width: 1080px) {
+    flex: 0 0 auto;
+    min-height: auto;
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
   }
 }
 
 .eval-split__left {
+  box-sizing: border-box;
   border: 1px solid var(--eval-hairline);
   border-radius: var(--app-radius-md);
   background: var(--eval-canvas);
-  max-height: 640px;
+  max-height: 100%;
   overflow-y: auto;
+
+  @media (max-width: 1080px) {
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 
 .eval-split__right {
+  box-sizing: border-box;
   min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--app-space-4);
+
+  > * {
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 1080px) {
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 
 .eval-detail-head {
