@@ -1,6 +1,6 @@
-# zhuanzhuan / WeKnora2.0 项目开发流程与协作规范
+# WeKnora2.0 项目开发流程与协作规范
 
-本文件位于 `/Users/chenlv/Project/zhuanzhuan/weknora2.0/GEMINI.md`（GitHub 仓库现名 `reterwang/xiakehui-workbench`），适用于本仓库及所有子目录。执行任何任务、修改代码或发布操作前，必须先阅读并严格遵循本文件。
+本文件适用于本仓库及所有子目录。执行任何任务、修改代码或发布操作前，必须先阅读并严格遵循本文件。
 
 - **信息来源**：
   - 个人飞书《开发流程》文档（rev 801）：https://zhuanspirit.feishu.cn/wiki/Euetwa4yziajoCk2hxCcyZTtnRe
@@ -17,7 +17,7 @@
 
 - **禁止使用 subagent**：严禁创建、调用或委派给任何 subagent，所有任务由当前执行者亲自完成。
 - **上游来源与版权**：源自 `Tencent/WeKnora`（初始导入 v0.9.0）。保留上游许可证及版权声明；新增或变更 Git 远程地址须经用户确认。
-- **保护工作区与现场**：修改前检查仓库根目录、当前分支和工作区状态，阅读涉及文件及已有改动；**保留用户未提交的修改，严禁覆盖、丢弃或擅自回滚**。
+- **保护工作区与现场**：修改前检查仓库根目录、当前分支和工作区状态，阅读涉及文件及已有改动；**保留用户未提交的修改，严禁覆盖、丢弃或擅自回滚**。当前已在某个功能分支（如 `agy/feat/a`）上开发时，无论本地是否有未 commit 代码，若需并行开发新功能分支或新建 `fix` 分支修复线上 Bug，**必须新开独立 `git worktree` 工作区检出新分支**，禁止在当前目录直接切分支。
 - **默认环境判定**：未特别说明环境的反馈**默认指生产（线上）环境**（`https://xkhub.zhuanspirit.com` / `192.168.95.82`）。排查优先核对线上现象，区分线上实测与本地验证；默认环境**不等于**授权写入线上数据、修改配置或发布。
 - **改动范围与风格**：仅在需求范围内修改，遵循既有架构与代码风格；可改所需上游源码，避免无关重构、依赖升级或格式变动。
 - **上游同步原则**：同步上游时辨识版本、来源及本地差异，保护本地定制；少量文件哈希一致不能证明整个归档包可信。
@@ -32,12 +32,12 @@
 
 PDCA 确保需求、实现、验证和记录相互对应，可交替回访，不要求固定提问顺序、阶段口令或每阶段单独审批。
 
-| 阶段 | 应达到的结果 |
-| --- | --- |
-| **Plan：需求对齐** | 理解业务目标、上下游、范围和验收标准；先查仓库已有信息，仅就影响目标/范围/验收/重大风险的缺失项提问。复杂需求先用 `/plan` 或 `/grill-me` 对齐方案；涉及改表先查 `migrations/versioned/` 最新编号往后顺延，**PostgreSQL 和 SQLite 两套迁移一起补**。讨论/评审/询问时不擅自修改；实质范围变化先重新对齐。 |
-| **Do：代码实现** | 完成需求范围内的代码、配置或文档改动，与既有实现兼容；未实测通过前不提前 commit 或写 `CHANGELOG.md`。 |
-| **Check：验证自测** | 按风险选择测试、构建、静态检查或文档核对，优先复用已有验证（低风险文档不强制写测试）；入口以 `Makefile`、`frontend/package.json` 和模块文档为准。失败继续定位修复；受环境限制无法验证时如实记录，**不把构建、进程启动或提交等同于功能验收或发布成功**。 |
-| **Act：沉淀与提交** | **须先由用户实测验收并明确同意提交**：再将需求、关键改动、验证结论及后续事项写入 `docs/agentic-git/CHANGELOG.md` 顶部（递增批次号），统一完成本地 commit。 |
+| 阶段                | 应达到的结果                                                                                                                                                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Plan：需求对齐**  | 理解业务目标、上下游、范围和验收标准；先查仓库已有信息，仅就影响目标/范围/验收/重大风险的缺失项提问。复杂需求先用 `/plan` 或 `/grill-me` 对齐方案；涉及改表先查 `migrations/versioned/` 最新编号往后顺延，**PostgreSQL 和 SQLite 两套迁移一起补**。讨论/评审/询问时不擅自修改；实质范围变化先重新对齐。 |
+| **Do：代码实现**    | 完成需求范围内的代码、配置或文档改动，与既有实现兼容；未实测通过前不提前 commit 或写 `CHANGELOG.md`。                                                                                                                                                                                                   |
+| **Check：验证自测** | 按风险选择测试、构建、静态检查或文档核对，优先复用已有验证（低风险文档不强制写测试）；入口以 `Makefile`、`frontend/package.json` 和模块文档为准。失败继续定位修复；受环境限制无法验证时如实记录，**不把构建、进程启动或提交等同于功能验收或发布成功**。                                                 |
+| **Act：沉淀与提交** | **须先由用户实测验收并明确同意提交**：再将需求、关键改动、验证结论及后续事项写入 `docs/agentic-git/CHANGELOG.md` 顶部（递增批次号），统一完成本地 commit。                                                                                                                                              |
 
 - **迁移编号撞车处理**：合流别人代码后若 `migrations/versioned/` 编号被占（如 `000159`），将自己的 SQL 顺延一位（如 `000160`），并同步更新 **SQLite 迁移文件** 和 `internal/database/` 里写死版本号的测试断言。
 
@@ -56,6 +56,21 @@ git fetch origin
 git checkout -b agy/feat/功能简述 origin/main
 ```
 
+- **并行开发 / 线上插单修复必须使用 `git worktree` 隔离**：
+  - 当前工作区已处于某个功能分支（例如 `agy/feat/a`，**无论本地是否存在未 commit 的代码**）时，若出现以下任一情况，**禁止在当前目录直接切分支或靠 `git stash` 混用现场，必须新建独立 `git worktree` 工作区来检出新分支**：
+    1. 需要并行开发另一个新功能，新建类似 `agy/feat/b` 的分支；
+    2. 生产/上线环境版本出现 Bug，需要基于 `origin/main` 新建类似 `agy/fix/c` 的分支进行修复。
+  - 推荐在仓库外新建隔离目录并基于 `origin/main` 检出：
+    ```bash
+    git fetch origin
+    # 场景 1：并行开发新功能 feat/b
+    git worktree add -b agy/feat/b ../weknora2.0-feat-b origin/main
+    # 场景 2：线上插单修复 fix/c
+    git worktree add -b agy/fix/c ../weknora2.0-fix-c origin/main
+    # 查看当前所有 worktree
+    git worktree list
+    ```
+  - 该独立任务合入 `main` 后，先移除对应 `worktree` 再删本地分支：`git worktree remove ../weknora2.0-fix-c && git branch -d agy/fix/c`。
 - **仓库改名地址对不上**（`weknora2.0` → `xiakehui-workbench`）：经用户确认后执行：
   ```bash
   git remote set-url origin https://github.com/reterwang/xiakehui-workbench.git
@@ -99,6 +114,7 @@ npm run build
 ```
 
 **常见验证坑点**：
+
 - `make lint` 报找不到 `golangci-lint`：改跑 `go vet ./...`，并在提交说明里如实注明。
 - 新增数据库迁移文件：必跑 `go test -count=1 ./internal/database/...`。
 - Apifox 调 `127.0.0.1:8080` 连不上（本机 `nginx` 占用了 IPv4 `8080`）：改用 `http://localhost:8080/...` 或 `http://localhost:5173/...`。
@@ -121,6 +137,7 @@ make dev-frontend
 停服务：关前后端终端，再执行 `make dev-stop`。
 
 **首次一次性初始化清单**（仅空库首次配置）：
+
 1. **管理员邀请码与注册**：
    ```bash
    docker exec -i WeKnora-postgres-dev psql -U postgres -d WeKnora -c "select username, email, is_system_admin, is_active from users;"
@@ -208,13 +225,16 @@ make dev-frontend
      ```
    - **生产库名**：不是 `WeKnora`，而是 `weknora_copy82_migration_0166_r2`（业务账号 `weknora_app`）；不确定时用 `docker inspect` 查 `weknora-core82-zloop-app` 的 `DB_NAME` / `DB_USER`。
 4. **跑发布脚本（先备份、再换容器）**（参考 `scripts/deploy/official-release.py`，不动数据库与 Redis）：
+
    ```bash
    python3 /home/work/apps/weknora-official-xxxx/release-xxxx.py
    ```
+
    - **三大坑点**：
      - `pg_dump` 报 `permission denied for schema tiger`：改用超级用户 `-U postgres`（约 640MB，需等 1–2 分钟）。
      - 线上 **`AUTO_MIGRATE=false`**：有新增 SQL 须在脚本中显式升级并改版本号；未改表则把脚本期望版本对齐线上当前版本。
      - 体检报 `Connection refused` 误回滚：后端先起但前端 `nginx` 晚半秒监听 `8081`，脚本需等待重试，离线前端镜像须保留原启动脚本并加 `chmod -R a+rX /usr/share/nginx/html`。
+
 5. **线上验收 & 应急排查/回滚**：
    - 打开 `https://xkhub.zhuanspirit.com`，`Cmd + Shift + R` 强制刷新清缓存，点测新功能（含实际 MCP 请求）与老功能，把结果补记到 `docs/agentic-git/CHANGELOG.md`。
    - **一键回滚**（不丢上线期间新数据）：
@@ -230,7 +250,10 @@ make dev-frontend
    ```bash
    ssh -S /tmp/rig-share.sock -O exit chenlv@rig.zhuanos.com
    cd /Users/chenlv/Project/zhuanzhuan/weknora2.0
-   git checkout main && git pull --ff-only && git branch -d agy/你的任务名
+   git checkout main && git pull --ff-only
+   # 若在独立 worktree 开发，先清理 worktree 再删分支
+   # git worktree remove <worktree路径>
+   git branch -d agy/你的任务名
    ```
    不用本地服务时关前后端终端，运行 `make dev-stop`，按需清理仓库外临时打包文件夹与临时镜像。
 
