@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   extractStreamErrorMessage,
+  formatDateTime,
   formatDuration,
   formatPercent,
   formatStepTitle,
@@ -64,4 +65,12 @@ test('formatStepTitle maps legacy RAG rerank labels to Rerank 重排', () => {
   assert.equal(formatStepTitle('RAG 重排诊断'), 'Rerank 重排诊断')
   assert.equal(formatStepTitle('RAG 重排诊断明细'), 'Rerank 重排诊断明细')
   assert.equal(formatStepTitle('RAG 检索召回'), 'RAG 检索召回')
+})
+
+test('formatDateTime formats valid timestamps and falls back to em dash', () => {
+  const formatted = formatDateTime('2026-12-31T06:30:05.000Z')
+  assert.match(formatted, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.equal(formatDateTime(''), '—')
+  assert.equal(formatDateTime(null), '—')
+  assert.equal(formatDateTime('not-a-date'), '—')
 })

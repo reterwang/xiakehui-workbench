@@ -51,7 +51,7 @@
         :preset-tags="capabilities.attribution_tags"
         :can-edit="canEdit"
         @refresh-datasets="loadDatasets"
-        @refresh-runs="() => loadRuns(runsPage, runsPageSize)"
+        @refresh-runs="() => loadRuns(runsPage, runsPageSize, runsTypeFilter, runsKeyword)"
       />
       <DatasetsTab
         v-else-if="activeTab === 'datasets'"
@@ -71,6 +71,7 @@
         :page="runsPage"
         :page-size="runsPageSize"
         :run-type="runsTypeFilter"
+        :keyword="runsKeyword"
         :datasets="datasets"
         :chat-models="chatModels"
         :default-chat-model-id="defaultChatModelId"
@@ -78,9 +79,10 @@
         :can-edit="canEdit"
         :can-view-mcp-capture="canViewMcpReplay"
         :focus-run-id="focusRunId"
-        @refresh="() => loadRuns(runsPage, runsPageSize, runsTypeFilter)"
+        @refresh="() => loadRuns(runsPage, runsPageSize, runsTypeFilter, runsKeyword)"
         @page-change="onRunsPageChange"
         @type-change="onRunsTypeChange"
+        @keyword-change="onRunsKeywordChange"
       />
     </section>
   </main>
@@ -131,8 +133,9 @@ const datasets = ref<AIEvalDataset[]>([])
 const runs = ref<AIEvalRun[]>([])
 const runsTotal = ref(0)
 const runsPage = ref(1)
-const runsPageSize = ref(20)
+const runsPageSize = ref(10)
 const runsTypeFilter = ref('')
+const runsKeyword = ref('')
 
 const canEdit = computed(() => authStore.hasRole('contributor'))
 const canViewMcpReplay = computed(() => authStore.hasRole('admin'))
@@ -170,7 +173,7 @@ watch(
     syncTabFromRoute(paramTab, queryRunId)
     if (!initialMounted) return
     if (activeTab.value === 'datasets' && prevTab !== 'datasets') void loadDatasets()
-    if (activeTab.value === 'runs' && prevTab !== 'runs') void loadRuns(runsPage.value, runsPageSize.value)
+    if (activeTab.value === 'runs' && prevTab !== 'runs') void loadRuns(runsPage.value, runsPageSize.value, runsTypeFilter.value, runsKeyword.value)
   },
   { immediate: true },
 )
@@ -181,7 +184,7 @@ function onTabChange(tab: 'playground' | 'datasets' | 'runs') {
   // Drop one-shot replay/agent query params so switching tabs never re-triggers replay writes.
   void router.replace({ path: `/platform/evaluation/${tab}` })
   if (tab === 'datasets') void loadDatasets()
-  if (tab === 'runs') void loadRuns(runsPage.value, runsPageSize.value)
+  if (tab === 'runs') void loadRuns(runsPage.value, runsPageSize.value, runsTypeFilter.value, runsKeyword.value)
 }
 
 async function loadDatasets() {
@@ -200,7 +203,12 @@ async function loadDatasets() {
   }
 }
 
-async function loadRuns(page = 1, pageSize = runsPageSize.value, runType = runsTypeFilter.value) {
+async function loadRuns(
+  page = 1,
+  pageSize = runsPageSize.value,
+  runType = runsTypeFilter.value,
+  keyword = runsKeyword.value,
+) {
   runsAbortController?.abort()
   const controller = new AbortController()
   runsAbortController = controller
@@ -208,18 +216,30 @@ async function loadRuns(page = 1, pageSize = runsPageSize.value, runType = runsT
   runsPage.value = page
   runsPageSize.value = pageSize
   runsTypeFilter.value = runType
+  runsKeyword.value = keyword
+  const trimmedKeyword = keyword.trim()
   try {
     const res = await listEvalRuns(
       {
         run_type: runType || undefined,
+        keyword: trimmedKeyword || undefined,
         limit: pageSize,
         offset: (page - 1) * pageSize,
       },
       controller.signal,
     )
     if (reqSeq !== runsRequestSeq) return
-    runs.value = res.items || []
-    runsTotal.value = res.total ?? runs.value.length
+    const items = res.items || []
+    const total = res.total ?? items.length
+    if (items.length === 0 && page > 1 && total > 0) {
+      const lastValidPage = Math.max(1, Math.ceil(total / pageSize))
+      if (lastValidPage < page) {
+        void loadRuns(lastValidPage, pageSize, runType, keyword)
+        return
+      }
+    }
+    runs.value = items
+    runsTotal.value = total
   } catch (err) {
     if (controller.signal.aborted || reqSeq !== runsRequestSeq) return
     if ((err as { name?: string })?.name === 'CanceledError') return
@@ -229,17 +249,21 @@ async function loadRuns(page = 1, pageSize = runsPageSize.value, runType = runsT
 }
 
 function onRunsPageChange(page: number, pageSize: number) {
-  void loadRuns(page, pageSize, runsTypeFilter.value)
+  void loadRuns(page, pageSize, runsTypeFilter.value, runsKeyword.value)
 }
 
 function onRunsTypeChange(runType: string) {
-  void loadRuns(1, runsPageSize.value, runType)
+  void loadRuns(1, runsPageSize.value, runType, runsKeyword.value)
+}
+
+function onRunsKeywordChange(keyword: string) {
+  void loadRuns(1, runsPageSize.value, runsTypeFilter.value, keyword)
 }
 
 function onBatchStarted(run: AIEvalRun) {
   focusRunId.value = run.id
   activeTab.value = 'runs'
-  void loadRuns(1, runsPageSize.value, '')
+  void loadRuns(1, runsPageSize.value, '', '')
   void router.replace({ path: '/platform/evaluation/runs', query: { runId: run.id } })
 }
 

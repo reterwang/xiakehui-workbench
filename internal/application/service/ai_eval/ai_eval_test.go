@@ -1233,7 +1233,7 @@ func TestAutoCaptureSessionAggregationDedupeAndPermissions(t *testing.T) {
 	require.Equal(t, 2, webRun.TotalCases)
 	require.Equal(t, 2, webRun.CompletedCases)
 
-	_, mcpResults, err := svc.GetRunDetail(adminCtx, func() string {
+	_, mcpResults, mcpTotal, err := svc.GetRunDetail(adminCtx, func() string {
 		for _, r := range allRuns {
 			if r.RunType == types.EvalRunTypeMCPCall {
 				return r.ID
@@ -1242,7 +1242,26 @@ func TestAutoCaptureSessionAggregationDedupeAndPermissions(t *testing.T) {
 		return ""
 	}(), interfaces.AIEvalResultListQuery{})
 	require.NoError(t, err)
+	require.Equal(t, int64(1), mcpTotal)
 	require.Len(t, mcpResults, 1)
+
+	// Paginated GetRunDetail returns sliced page along with total count.
+	_, webPage1, webTotal, err := svc.GetRunDetail(adminCtx, webRun.ID, interfaces.AIEvalResultListQuery{
+		Limit:  1,
+		Offset: 0,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), webTotal)
+	require.Len(t, webPage1, 1)
+
+	_, webOutOfRange, webTotal2, err := svc.GetRunDetail(adminCtx, webRun.ID, interfaces.AIEvalResultListQuery{
+		Limit:  1,
+		Offset: 5,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), webTotal2)
+	require.Empty(t, webOutOfRange)
+	require.NotNil(t, webOutOfRange)
 	foundToolStep := false
 	for _, st := range mcpResults[0].StepsJSON {
 		if st.StepType == "tool_call" && st.ToolDetail != nil && st.ToolDetail.ToolName == "search_knowledge" {
@@ -1259,7 +1278,7 @@ func TestAutoCaptureSessionAggregationDedupeAndPermissions(t *testing.T) {
 
 	_, _, err = svc.ListRuns(user2Ctx, interfaces.AIEvalRunListQuery{RunType: types.EvalRunTypeMCPCall})
 	require.Error(t, err)
-	_, _, err = svc.GetRunDetail(user2Ctx, webRun.ID, interfaces.AIEvalResultListQuery{})
+	_, _, _, err = svc.GetRunDetail(user2Ctx, webRun.ID, interfaces.AIEvalResultListQuery{})
 	require.Error(t, err)
 	err = svc.DeleteRun(user2Ctx, webRun.ID)
 	require.Error(t, err)

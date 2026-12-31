@@ -295,6 +295,7 @@ func (h *AIEvaluationHandler) ListRuns(c *gin.Context) {
 		RunType:   strings.TrimSpace(c.Query("run_type")),
 		DatasetID: strings.TrimSpace(c.Query("dataset_id")),
 		Status:    strings.TrimSpace(c.Query("status")),
+		Keyword:   strings.TrimSpace(c.Query("keyword")),
 		Limit:     limit,
 		Offset:    offset,
 	})
@@ -323,11 +324,15 @@ func (h *AIEvaluationHandler) CreateBatchRun(c *gin.Context) {
 }
 
 func (h *AIEvaluationHandler) GetRunDetail(c *gin.Context) {
-	run, results, err := h.service.GetRunDetail(c.Request.Context(), c.Param("id"), interfaces.AIEvalResultListQuery{
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "0"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	run, results, resultsTotal, err := h.service.GetRunDetail(c.Request.Context(), c.Param("id"), interfaces.AIEvalResultListQuery{
 		Status:       strings.TrimSpace(c.Query("status")),
 		HumanVerdict: strings.TrimSpace(c.Query("human_verdict")),
 		Tag:          strings.TrimSpace(c.Query("tag")),
 		Keyword:      strings.TrimSpace(c.Query("keyword")),
+		Limit:        limit,
+		Offset:       offset,
 	})
 	if err != nil {
 		writeAIEvalError(c, err, func(string) *errors.AppError {
@@ -338,8 +343,9 @@ func (h *AIEvaluationHandler) GetRunDetail(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"run":     run,
-			"results": results,
+			"run":           run,
+			"results":       results,
+			"results_total": resultsTotal,
 		},
 	})
 }

@@ -87,6 +87,7 @@ type AIEvalRunListQuery struct {
 	RunType               string
 	DatasetID             string
 	Status                string
+	Keyword               string
 	Limit                 int
 	Offset                int
 	ViewerUserID          string
@@ -131,6 +132,8 @@ type AIEvalResultListQuery struct {
 	HumanVerdict string
 	Tag          string
 	Keyword      string
+	Limit        int
+	Offset       int
 }
 
 // AIEvalReplaySessionQuery filters historical sessions available for replay.
@@ -262,7 +265,7 @@ type AIEvaluationService interface {
 	ListRuns(ctx context.Context, q AIEvalRunListQuery) ([]*types.AIEvalRun, int64, error)
 	GetRunDetail(
 		ctx context.Context, runID string, q AIEvalResultListQuery,
-	) (*types.AIEvalRun, []*types.AIEvalResult, error)
+	) (*types.AIEvalRun, []*types.AIEvalResult, int64, error)
 	DeleteRun(ctx context.Context, runID string) error
 	BatchDeleteRuns(ctx context.Context, runIDs []string) (int64, error)
 	CancelRun(ctx context.Context, runID string) (*types.AIEvalRun, error)

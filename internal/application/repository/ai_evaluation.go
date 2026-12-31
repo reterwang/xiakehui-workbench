@@ -258,6 +258,16 @@ func (r *aiEvaluationRepository) ListRuns(
 	if q.Status != "" {
 		tx = tx.Where("status = ?", q.Status)
 	}
+	if kw := strings.TrimSpace(q.Keyword); kw != "" {
+		isPostgres := r.db.Dialector.Name() == "postgres"
+		pattern := "%" + escapeLikeKeyword(kw) + "%"
+		namePred := containsLikePredicate("ai_eval_runs.name", isPostgres)
+		queryPred := containsLikePredicate("ai_eval_results.query", isPostgres)
+		tx = tx.Where(
+			"("+namePred+" OR EXISTS (SELECT 1 FROM ai_eval_results WHERE ai_eval_results.tenant_id = ai_eval_runs.tenant_id AND ai_eval_results.run_id = ai_eval_runs.id AND "+queryPred+"))",
+			pattern, likeEscapeChar, pattern, likeEscapeChar,
+		)
+	}
 	var total int64
 	if err := tx.Count(&total).Error; err != nil {
 		return nil, 0, err
